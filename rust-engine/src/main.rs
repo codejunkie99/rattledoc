@@ -117,7 +117,9 @@ fn main() {
         }
         "--rpc" if args.len() >= 3 => {
             let mut input = Vec::new();
-            let _ = std::io::stdin().read_to_end(&mut input);
+            if args[2].starts_with("/api/render") || args[2].starts_with("/v1/render") {
+                let _ = std::io::stdin().read_to_end(&mut input);
+            }
             let (_ctype, resp) = server::handle_local_rpc(&args[2], &input);
             let mut out = std::io::stdout().lock();
             let _ = out.write_all(&resp);

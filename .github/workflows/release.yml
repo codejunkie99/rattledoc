@@ -36,9 +36,9 @@ jobs:
           lipo -create \
             target/aarch64-apple-darwin/release/rattledoc \
             target/x86_64-apple-darwin/release/rattledoc \
-            -output ../dist/rattledoc-macos-universal
-          chmod +x ../dist/rattledoc-macos-universal
-          lipo -info ../dist/rattledoc-macos-universal
+            -output ../dist/rattledoc-cli-macos-universal
+          chmod +x ../dist/rattledoc-cli-macos-universal
+          lipo -info ../dist/rattledoc-cli-macos-universal
 
       - name: Build Universal Native GPU Rune Studio App (arm64 + x86_64)
         working-directory: rune-app
@@ -48,17 +48,17 @@ jobs:
           lipo -create \
             target/aarch64-apple-darwin/release/RattleDoc \
             target/x86_64-apple-darwin/release/RattleDoc \
-            -output ../dist/RattleDoc-macos-universal
-          chmod +x ../dist/RattleDoc-macos-universal
-          lipo -info ../dist/RattleDoc-macos-universal
+            -output ../dist/RattleDoc-Studio-macos-universal
+          chmod +x ../dist/RattleDoc-Studio-macos-universal
+          lipo -info ../dist/RattleDoc-Studio-macos-universal
 
       - name: Smoke-test CLI engine (--rpc PDF & PNG)
         run: |
-          ./dist/rattledoc-macos-universal --rpc /api/templates > /tmp/tpls.json
+          ./dist/rattledoc-cli-macos-universal --rpc /api/templates < /dev/null > /tmp/tpls.json
           grep -q "pitch-deck" /tmp/tpls.json
-          ./dist/rattledoc-macos-universal --rpc /api/render/pdf <<< '{"template":"invoice"}' > /tmp/pdf.json
+          ./dist/rattledoc-cli-macos-universal --rpc /api/render/pdf <<< '{"template":"invoice"}' > /tmp/pdf.json
           grep -q "pdf_base64" /tmp/pdf.json
-          echo "macOS Universal engine smoke tests PASSED"
+          echo "macOS Universal CLI engine smoke tests PASSED"
 
       - name: Package Universal RattleDoc.app (Rune GPU) & drag-to-Applications .dmg
         run: |
@@ -66,12 +66,12 @@ jobs:
             --no-desktop \
             --no-open \
             --dest="$(pwd)/dist/RattleDoc.app" \
-            --app-bin="$(pwd)/dist/RattleDoc-macos-universal" \
-            --bin="$(pwd)/dist/rattledoc-macos-universal"
+            --app-bin="$(pwd)/dist/RattleDoc-Studio-macos-universal" \
+            --bin="$(pwd)/dist/rattledoc-cli-macos-universal"
           lipo -info dist/RattleDoc.app/Contents/MacOS/RattleDoc
           bash macos/build-dmg.sh "$(pwd)/dist/RattleDoc.app" "$(pwd)/dist/RattleDoc-macOS-Universal.dmg"
           (cd dist && zip -qry "RattleDoc-macOS-Universal-app.zip" RattleDoc.app)
-          rm -rf dist/RattleDoc.app dist/RattleDoc-macos-universal
+          rm -rf dist/RattleDoc.app dist/RattleDoc-Studio-macos-universal
           ls -lh dist/
 
       - name: Upload macOS Universal artifacts
@@ -102,10 +102,10 @@ jobs:
           cargo build --release --manifest-path rust-engine/Cargo.toml --target x86_64-unknown-linux-gnu
           cargo build --release --manifest-path rune-app/Cargo.toml --target x86_64-unknown-linux-gnu
           mkdir -p dist
-          cp rust-engine/target/x86_64-unknown-linux-gnu/release/rattledoc dist/rattledoc-linux-x64
-          cp rune-app/target/x86_64-unknown-linux-gnu/release/RattleDoc dist/RattleDoc-linux-x64
-          chmod +x dist/rattledoc-linux-x64 dist/RattleDoc-linux-x64
-          ./dist/rattledoc-linux-x64 --rpc /api/render/pdf <<< '{"template":"invoice"}' | grep -q "pdf_base64"
+          cp rust-engine/target/x86_64-unknown-linux-gnu/release/rattledoc dist/rattledoc-cli-linux-x64
+          cp rune-app/target/x86_64-unknown-linux-gnu/release/RattleDoc dist/RattleDoc-Studio-linux-x64
+          chmod +x dist/rattledoc-cli-linux-x64 dist/RattleDoc-Studio-linux-x64
+          ./dist/rattledoc-cli-linux-x64 --rpc /api/render/pdf <<< '{"template":"invoice"}' | grep -q "pdf_base64"
           ls -lh dist/
 
       - name: Upload Linux artifacts
@@ -134,9 +134,9 @@ jobs:
           cargo build --release --manifest-path rust-engine/Cargo.toml --target x86_64-pc-windows-msvc
           cargo build --release --manifest-path rune-app/Cargo.toml --target x86_64-pc-windows-msvc
           mkdir -p dist
-          cp rust-engine/target/x86_64-pc-windows-msvc/release/rattledoc.exe dist/rattledoc-windows-x64.exe
-          cp rune-app/target/x86_64-pc-windows-msvc/release/RattleDoc.exe dist/RattleDoc-windows-x64.exe
-          MSYS_NO_PATHCONV=1 ./dist/rattledoc-windows-x64.exe --rpc /api/render/pdf <<< '{"template":"invoice"}' | grep -q "pdf_base64"
+          cp rust-engine/target/x86_64-pc-windows-msvc/release/rattledoc.exe dist/rattledoc-cli-windows-x64.exe
+          cp rune-app/target/x86_64-pc-windows-msvc/release/RattleDoc.exe dist/RattleDoc-Studio-windows-x64.exe
+          MSYS_NO_PATHCONV=1 ./dist/rattledoc-cli-windows-x64.exe --rpc /api/render/pdf <<< '{"template":"invoice"}' | grep -q "pdf_base64"
           ls -lh dist/
 
       - name: Upload Windows artifacts
