@@ -1,0 +1,215 @@
+{
+  "timestamp_utc": "2026-12-19T15:49:12Z",
+  "rattle_bin": "/home/antigravity/rattle-engine/bin/rattle-doc",
+  "footprints": {
+    "rattle-doc": {
+      "footprint_mb": 1.641,
+      "detail": "Standalone ELF binary (1,720,320 bytes, 0 runtime deps)"
+    },
+    "reportlab": {
+      "footprint_mb": 8.1,
+      "detail": "reportlab pkg (8.1 MB) + Python 3.12 runtime"
+    },
+    "weasyprint": {
+      "footprint_mb": 14.5,
+      "detail": "weasyprint + Pango/Cairo/HarfBuzz/fontTools (+ Python runtime)"
+    },
+    "chrome-headless": {
+      "footprint_mb": 458.3,
+      "detail": "/opt/google/chrome (458.3 MB)"
+    },
+    "playwright-chrome": {
+      "footprint_mb": 483.3,
+      "detail": "Chrome (458.3 MB) + Playwright driver + Python"
+    }
+  },
+  "results": [
+    {
+      "engine": "rattle-doc",
+      "workload": "report",
+      "runs": 5,
+      "min_ms": 19.2,
+      "p50_ms": 19.31,
+      "p95_ms": 19.86,
+      "peak_rss_mb": 13.0,
+      "output_bytes": 43446,
+      "valid": true
+    },
+    {
+      "engine": "reportlab",
+      "workload": "report",
+      "runs": 5,
+      "min_ms": 287.81,
+      "p50_ms": 292.28,
+      "p95_ms": 300.11,
+      "peak_rss_mb": 22.6,
+      "output_bytes": 6819,
+      "valid": true
+    },
+    {
+      "engine": "weasyprint",
+      "workload": "report",
+      "runs": 5,
+      "min_ms": 1374.54,
+      "p50_ms": 1413.76,
+      "p95_ms": 1444.43,
+      "peak_rss_mb": 59.8,
+      "output_bytes": 32406,
+      "valid": true
+    },
+    {
+      "engine": "chrome-headless",
+      "workload": "report",
+      "runs": 3,
+      "min_ms": 964.2,
+      "p50_ms": 1009.06,
+      "p95_ms": 1033.55,
+      "peak_rss_mb": 143.6,
+      "output_bytes": 129024,
+      "valid": true
+    },
+    {
+      "engine": "playwright-chrome",
+      "workload": "report",
+      "runs": 3,
+      "min_ms": 1502.01,
+      "p50_ms": 1558.91,
+      "p95_ms": 1564.25,
+      "peak_rss_mb": 124.1,
+      "output_bytes": 73029,
+      "valid": true
+    },
+    {
+      "engine": "rattle-doc",
+      "workload": "deck",
+      "runs": 5,
+      "min_ms": 8.79,
+      "p50_ms": 8.85,
+      "p95_ms": 9.03,
+      "peak_rss_mb": 13.0,
+      "output_bytes": 23519,
+      "valid": true
+    },
+    {
+      "engine": "reportlab",
+      "workload": "deck",
+      "runs": 5,
+      "min_ms": 270.87,
+      "p50_ms": 272.32,
+      "p95_ms": 276.59,
+      "peak_rss_mb": 22.4,
+      "output_bytes": 7023,
+      "valid": true
+    },
+    {
+      "engine": "weasyprint",
+      "workload": "deck",
+      "runs": 5,
+      "min_ms": 1245.02,
+      "p50_ms": 1266.38,
+      "p95_ms": 1282.29,
+      "peak_rss_mb": 55.6,
+      "output_bytes": 25294,
+      "valid": true
+    },
+    {
+      "engine": "chrome-headless",
+      "workload": "deck",
+      "runs": 3,
+      "min_ms": 993.19,
+      "p50_ms": 1012.3,
+      "p95_ms": 1022.52,
+      "peak_rss_mb": 142.6,
+      "output_bytes": 87030,
+      "valid": true
+    },
+    {
+      "engine": "playwright-chrome",
+      "workload": "deck",
+      "runs": 3,
+      "min_ms": 1402.99,
+      "p50_ms": 1436.49,
+      "p95_ms": 1484.67,
+      "peak_rss_mb": 123.7,
+      "output_bytes": 64376,
+      "valid": true
+    },
+    {
+      "engine": "rattle-doc",
+      "workload": "invoice",
+      "runs": 5,
+      "min_ms": 4.91,
+      "p50_ms": 5.07,
+      "p95_ms": 5.09,
+      "peak_rss_mb": 13.0,
+      "output_bytes": 11115,
+      "valid": true
+    },
+    {
+      "engine": "reportlab",
+      "workload": "invoice",
+      "runs": 5,
+      "min_ms": 266.91,
+      "p50_ms": 273.45,
+      "p95_ms": 286.54,
+      "peak_rss_mb": 22.5,
+      "output_bytes": 3039,
+      "valid": true
+    },
+    {
+      "engine": "weasyprint",
+      "workload": "invoice",
+      "runs": 5,
+      "min_ms": 994.38,
+      "p50_ms": 1016.66,
+      "p95_ms": 1036.04,
+      "peak_rss_mb": 53.9,
+      "output_bytes": 17106,
+      "valid": true
+    },
+    {
+      "engine": "chrome-headless",
+      "workload": "invoice",
+      "runs": 3,
+      "min_ms": 940.04,
+      "p50_ms": 956.42,
+      "p95_ms": 957.75,
+      "peak_rss_mb": 142.0,
+      "output_bytes": 54835,
+      "valid": true
+    },
+    {
+      "engine": "playwright-chrome",
+      "workload": "invoice",
+      "runs": 3,
+      "min_ms": 1400.44,
+      "p50_ms": 1493.98,
+      "p95_ms": 1509.3,
+      "peak_rss_mb": 123.7,
+      "output_bytes": 39216,
+      "valid": true
+    },
+    {
+      "engine": "rattle-doc",
+      "workload": "deck-png",
+      "runs": 5,
+      "min_ms": 2849.97,
+      "p50_ms": 2850.86,
+      "p95_ms": 2896.19,
+      "peak_rss_mb": 27.9,
+      "output_bytes": 13828990,
+      "valid": true
+    },
+    {
+      "engine": "playwright-chrome",
+      "workload": "deck-png",
+      "runs": 3,
+      "min_ms": 1966.06,
+      "p50_ms": 2004.8,
+      "p95_ms": 2025.75,
+      "peak_rss_mb": 128.7,
+      "output_bytes": 298541,
+      "valid": true
+    }
+  ]
+}

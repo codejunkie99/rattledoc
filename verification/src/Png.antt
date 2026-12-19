@@ -1,0 +1,208 @@
+-- Pillar 5: Zero Framebuffer Out-Of-Bounds Writes & Valid PNG Framing
+-- Formal verification of:
+--   1. Framebuffer pixel indexing bounds for RGB (stride 3) & RGBA (stride 4)
+--   2. Pixel non-overlap & 4096x4096 framebuffer size u32 overflow-freedom
+--   3. Integer Porter-Duff src-over alpha blending range (<= 255) & algebraic identities
+--   4. PNG zlib stored-block framing (len + nlen == 65535, FCHECK % 31 == 0, chunk progress)
+--   5. Scanline buffer sizing H * (1 + W * 3) bounds & chunk framing lengths
+
+from Prim.Native.Nat use min, suc, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from native.Nat use
+    div-lt_iff_lt-mul, mul-add, mul-le-mul, mul-le-mul_right, mul_comm, suc-mul
+from std.Path use refl, sym, ◌≡◌
+
+-- ============================================================================
+-- 1. Framebuffer Indexing Theorems (RGB Stride 3 & RGBA Stride 4)
+-- ============================================================================
+
+abbrev pub MAX_FB_DIM : ℕ
+MAX_FB_DIM = 4096
+
+abbrev pub U32_MAX : ℕ
+U32_MAX = 4294967295
+
+abbrev pub rgb_index : ℕ → ℕ → ℕ → ℕ
+rgb_index W x y = (y * W + x) * 3
+
+abbrev pub rgba_index : ℕ → ℕ → ℕ → ℕ
+rgba_index W x y = (y * W + x) * 4
+
+-- Core linear pixel index bound: x < W and y < H => y * W + x < W * H
+pub pixel_linear_index_lt :
+  (W H x y : ℕ) → x < W → y < H → y * W + x < W * H
+pixel_linear_index_lt W H x y hx hy =
+  let h1 : y * W + x + 1 ≤ y * W + W = omega hx in
+  let h2 : y * W + W ≡ suc y * W = sym (suc-mul y W) in
+  let h3 : suc y * W ≤ H * W = mul-le-mul_right W hy in
+  let h4 : H * W ≡ W * H = mul_comm H W in
+  omega (h1, h2, h3, h4)
+
+-- Zero OOB pixel writes theorem (RGB stride 3):
+-- For x < W, y < H, idx = (y * W + x) * 3 satisfies idx + 2 < W * H * 3 (i.e. idx + 3 <= W * H * 3).
+pub rgb_framebuffer_in_bounds :
+  (W H x y : ℕ) → x < W → y < H →
+  (rgb_index W x y + 2 < W * H * 3) × (rgb_index W x y + 3 ≤ W * H * 3)
+rgb_framebuffer_in_bounds W H x y hx hy =
+  let hlin : y * W + x < W * H = pixel_linear_index_lt W H x y hx hy in
+  let hmul : suc (y * W + x) * 3 ≤ W * H * 3 = mul-le-mul_right 3 hlin in
+  let hstep : suc (y * W + x) * 3 ≡ (y * W + x) * 3 + 3 = suc-mul (y * W + x) 3 in
+  (omega (hmul, hstep), omega (hmul, hstep))
+
+-- Zero OOB pixel writes theorem (RGBA stride 4):
+-- For x < W, y < H, idx = (y * W + x) * 4 satisfies idx + 3 < W * H * 4 (i.e. idx + 4 <= W * H * 4).
+pub rgba_framebuffer_in_bounds :
+  (W H x y : ℕ) → x < W → y < H →
+  (rgba_index W x y + 3 < W * H * 4) × (rgba_index W x y + 4 ≤ W * H * 4)
+rgba_framebuffer_in_bounds W H x y hx hy =
+  let hlin : y * W + x < W * H = pixel_linear_index_lt W H x y hx hy in
+  let hmul : suc (y * W + x) * 4 ≤ W * H * 4 = mul-le-mul_right 4 hlin in
+  let hstep : suc (y * W + x) * 4 ≡ (y * W + x) * 4 + 4 = suc-mul (y * W + x) 4 in
+  (omega (hmul, hstep), omega (hmul, hstep))
+
+-- Framebuffer byte-size u32 overflow-freedom for up to 4096 x 4096 images
+pub framebuffer_size_no_overflow :
+  (W H : ℕ) → W ≤ MAX_FB_DIM → H ≤ MAX_FB_DIM →
+  (W * H * 3 ≤ 50331648) ×
+  (W * H * 3 < U32_MAX) ×
+  (W * H * 4 ≤ 67108864) ×
+  (W * H * 4 < U32_MAX)
+framebuffer_size_no_overflow W H hw hh =
+  let hwh : W * H ≤ 4096 * 4096 = mul-le-mul hw hh in
+  let h3 : W * H * 3 ≤ 4096 * 4096 * 3 = mul-le-mul_right 3 hwh in
+  let h4 : W * H * 4 ≤ 4096 * 4096 * 4 = mul-le-mul_right 4 hwh in
+  (omega h3, omega h3, omega h4, omega h4)
+
+-- Clipped raster rectangle bounds theorem: every pixel (px, py) iterated by fill_rect
+-- over [min x W, min (x + w) W) x [min y H, min (y + h) H) is strictly within (W, H).
+pub clipped_pixel_in_bounds :
+  (W H x y w h px py : ℕ) →
+  min x W ≤ px → px < min (x + w) W →
+  min y H ≤ py → py < min (y + h) H →
+  (px < W) × (py < H) × (rgb_index W px py + 2 < W * H * 3)
+clipped_pixel_in_bounds W H x y w h px py _ hpx _ hpy =
+  let hx : px < W = omega hpx in
+  let hy : py < H = omega hpy in
+  (hx, hy, (rgb_framebuffer_in_bounds W H px py hx hy).0)
+
+-- ============================================================================
+-- 2. Integer Porter-Duff Alpha Blending Range Theorem
+-- ============================================================================
+
+-- Porter-Duff src-over integer channel blend (rounded half-up):
+-- blend(src, dst, alpha) = (src * alpha + dst * (255 - alpha) + 127) / 255
+abbrev pub blend_channel : ℕ → ℕ → ℕ → ℕ
+blend_channel src dst alpha = (src * alpha + dst * (255 - alpha) + 127) / 255
+
+-- Main alpha blending range theorem:
+-- For any src, dst, alpha <= 255, blend_channel src dst alpha <= 255 (fits in u8, zero overflow!).
+pub alpha_blend_fits_u8 :
+  (src dst alpha : ℕ) →
+  src ≤ 255 → dst ≤ 255 → alpha ≤ 255 →
+  (src * alpha + dst * (255 - alpha) + 127 ≤ 65152) ×
+  (blend_channel src dst alpha ≤ 255)
+alpha_blend_fits_u8 src dst alpha hs hd ha =
+  let h1 : src * alpha ≤ 255 * alpha = mul-le-mul_right alpha hs in
+  let h2 : dst * (255 - alpha) ≤ 255 * (255 - alpha) = mul-le-mul_right (255 - alpha) hd in
+  let hsum : 255 * alpha + 255 * (255 - alpha) ≡ 255 * (alpha + (255 - alpha)) =
+    sym (mul-add 255 alpha (255 - alpha)) in
+  let h255 : alpha + (255 - alpha) ≡ 255 = omega ha in
+  let hnum : src * alpha + dst * (255 - alpha) + 127 ≤ 65152 =
+    omega (h1, h2, hsum, h255) in
+  let hlt : src * alpha + dst * (255 - alpha) + 127 < 256 * 255 = omega hnum in
+  let hdiv : blend_channel src dst alpha < 256 =
+    (div-lt_iff_lt-mul {k = 255} {x = src * alpha + dst * (255 - alpha) + 127} {y = 256} omega).1 hlt in
+  (hnum, omega hdiv)
+
+-- Opaque fast-path identity: alpha == 255 yields exact src
+pub alpha_blend_opaque :
+  (src dst : ℕ) → src ≤ 255 → blend_channel src dst 255 ≡ src
+alpha_blend_opaque src dst hs = grind
+
+-- Fully transparent identity: alpha == 0 yields exact dst
+pub alpha_blend_transparent :
+  (src dst : ℕ) → dst ≤ 255 → blend_channel src dst 0 ≡ dst
+alpha_blend_transparent src dst hd = grind
+
+-- Idempotence: blending a channel value over itself preserves it for any alpha <= 255
+pub alpha_blend_idempotent :
+  (c alpha : ℕ) → c ≤ 255 → alpha ≤ 255 → blend_channel c c alpha ≡ c
+alpha_blend_idempotent c alpha hc ha =
+  let hdist : c * alpha + c * (255 - alpha) ≡ c * (alpha + (255 - alpha)) =
+    sym (mul-add c alpha (255 - alpha)) in
+  let h255 : alpha + (255 - alpha) ≡ 255 = omega ha in
+  grind (hdist, h255)
+
+-- ============================================================================
+-- 3. PNG Zlib Stored-Block Framing & Scanline Buffer Bounds
+-- ============================================================================
+
+abbrev pub ZLIB_MAX_BLOCK : ℕ
+ZLIB_MAX_BLOCK = 65535
+
+abbrev pub zlib_nlen : ℕ → ℕ
+zlib_nlen len = ZLIB_MAX_BLOCK - len
+
+-- RFC 1951 stored-block complement invariant: len + nlen == 65535 and nlen <= 65535
+pub zlib_stored_block_valid :
+  (len : ℕ) → len ≤ ZLIB_MAX_BLOCK →
+  (len + zlib_nlen len ≡ ZLIB_MAX_BLOCK) × (zlib_nlen len ≤ ZLIB_MAX_BLOCK)
+zlib_stored_block_valid len h = (omega h, omega h)
+
+-- RFC 1950 zlib header FCHECK invariant for CMF=0x78 (120), FLG=0x01 (1)
+pub zlib_header_fcheck_valid : (120 * 256 + 1) % 31 ≡ 0
+zlib_header_fcheck_valid = refl
+
+-- Stored-block splitting loop termination measure:
+-- Every chunk takes `min 65535 rem` bytes, strictly decreasing `rem` whenever `rem > 0`.
+pub zlib_chunk_progress :
+  (rem : ℕ) → 0 < rem →
+  let chunk = min ZLIB_MAX_BLOCK rem in
+  (1 ≤ chunk) × (chunk ≤ ZLIB_MAX_BLOCK) × (chunk ≤ rem) × (rem - chunk < rem)
+zlib_chunk_progress rem hrem = (omega, omega, omega, omega)
+
+-- PNG raw scanline buffer size: H * (1 + W * 3) (1 filter byte + W*3 RGB bytes per row)
+abbrev pub scanline_stride : ℕ → ℕ
+scanline_stride W = 1 + W * 3
+
+abbrev pub scanline_buf_size : ℕ → ℕ → ℕ
+scanline_buf_size W H = H * scanline_stride W
+
+-- Every scanline row y < H and pixel x < W fits strictly inside H * (1 + W * 3):
+--   filter byte at `y * stride < H * stride`
+--   RGB bytes at `y * stride + 1 + x * 3 .. + 2 < H * stride`
+pub scanline_row_and_pixel_in_bounds :
+  (W H x y : ℕ) → x < W → y < H →
+  let stride = scanline_stride W in
+  let row_start = y * stride in
+  let pix_off = row_start + 1 + x * 3 in
+  (row_start < scanline_buf_size W H) ×
+  (row_start + stride ≤ scanline_buf_size W H) ×
+  (pix_off + 2 < scanline_buf_size W H)
+scanline_row_and_pixel_in_bounds W H x y hx hy =
+  let stride = scanline_stride W in
+  let hrow1 : y * stride + stride ≡ suc y * stride = sym (suc-mul y stride) in
+  let hrow2 : suc y * stride ≤ H * stride = mul-le-mul_right stride hy in
+  let hrow : y * stride + stride ≤ H * stride = omega (hrow1, hrow2) in
+  let hx3 : suc x * 3 ≤ W * 3 = mul-le-mul_right 3 hx in
+  let hxstep : suc x * 3 ≡ x * 3 + 3 = suc-mul x 3 in
+  (omega hrow, hrow, omega (hrow, hx3, hxstep))
+
+-- Scanline buffer size fits in u32 for up to 4096 x 4096 RGB images
+pub scanline_buf_no_overflow :
+  (W H : ℕ) → W ≤ MAX_FB_DIM → H ≤ MAX_FB_DIM →
+  (scanline_buf_size W H ≤ 50335744) × (scanline_buf_size W H < U32_MAX)
+scanline_buf_no_overflow W H hw hh =
+  let hstride : scanline_stride W ≤ scanline_stride 4096 = omega hw in
+  let hsize : H * scanline_stride W ≤ 4096 * scanline_stride 4096 = mul-le-mul hh hstride in
+  (omega hsize, omega hsize)
+
+-- PNG chunk framing length (4-byte BE len + 4-byte type + data_len + 4-byte CRC32)
+abbrev pub png_chunk_total_len : ℕ → ℕ
+png_chunk_total_len data_len = 4 + 4 + data_len + 4
+
+pub png_chunk_framing_valid :
+  (data_len : ℕ) →
+  (png_chunk_total_len data_len ≡ 12 + data_len) ×
+  (png_chunk_total_len 13 ≡ 25) ×
+  (png_chunk_total_len 0 ≡ 12)
+png_chunk_framing_valid data_len = (omega, refl, refl)

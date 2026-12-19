@@ -1,0 +1,1114 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RattleDoc</title>
+<link rel="icon" type="image/png" href="/favicon.png">
+<style>
+  :root {
+    /* Emil Kowalski custom easing curves (never ease-in, never CSS built-in defaults for UI) */
+    --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+    --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+    --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
+
+    /* Light Liquid Glass palette */
+    --ink: #0f172a;
+    --ink-2: #475569;
+    --ink-3: #64748b;
+    --ink-4: #94a3b8;
+
+    --glass-surface: rgba(255, 255, 255, 0.58);
+    --glass-elevated: rgba(255, 255, 255, 0.76);
+    --glass-subtle: rgba(255, 255, 255, 0.42);
+    --glass-hover: rgba(255, 255, 255, 0.84);
+    --glass-border: rgba(255, 255, 255, 0.78);
+    --hairline: rgba(15, 23, 42, 0.075);
+    --hairline-strong: rgba(15, 23, 42, 0.12);
+
+    --accent: #0071e3;
+    --emerald: #059669;
+    --amber: #d97706;
+    --danger: #dc2626;
+
+    --shadow-glass:
+      0 1px 1px rgba(15, 23, 42, 0.03),
+      0 10px 30px -8px rgba(15, 23, 42, 0.07),
+      inset 0 1px 0 rgba(255, 255, 255, 0.92),
+      inset 0 0 0 1px rgba(255, 255, 255, 0.46);
+    --shadow-pill:
+      0 1px 2px rgba(15, 23, 42, 0.06),
+      0 4px 12px -2px rgba(15, 23, 42, 0.05),
+      inset 0 1px 0 rgba(255, 255, 255, 0.95);
+    --shadow-popover:
+      0 12px 36px -6px rgba(15, 23, 42, 0.12),
+      0 2px 6px rgba(15, 23, 42, 0.05),
+      inset 0 1px 0 rgba(255, 255, 255, 0.96);
+
+    --sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "Inter", system-ui, sans-serif;
+    --mono: "SF Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+
+    /* Concentric radii: outer = inner + padding */
+    --r-shell: 20px;
+    --r-inner: 14px;
+    --r-control: 10px;
+    --r-pill: 999px;
+  }
+
+  * { box-sizing: border-box; }
+
+  html, body {
+    height: 100%;
+    margin: 0;
+    color: var(--ink);
+    font-family: var(--sans);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    overflow: hidden;
+    background:
+      radial-gradient(64% 58% at 14% 8%, rgba(186, 230, 253, 0.48) 0%, rgba(186, 230, 253, 0) 70%),
+      radial-gradient(52% 52% at 88% 12%, rgba(209, 250, 229, 0.42) 0%, rgba(209, 250, 229, 0) 68%),
+      radial-gradient(58% 60% at 72% 94%, rgba(224, 231, 255, 0.45) 0%, rgba(224, 231, 255, 0) 72%),
+      radial-gradient(45% 48% at 18% 88%, rgba(254, 243, 199, 0.28) 0%, rgba(254, 243, 199, 0) 70%),
+      #f4f6fa;
+  }
+
+  .app {
+    height: 100%;
+    padding: 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+
+  /* Liquid Glass floating top bar */
+  .topbar {
+    height: 54px;
+    padding: 0 10px 0 12px;
+    border-radius: 16px;
+    background: var(--glass-surface);
+    backdrop-filter: blur(18px) saturate(185%);
+    -webkit-backdrop-filter: blur(18px) saturate(185%);
+    border: 1px solid var(--hairline);
+    box-shadow: var(--shadow-glass);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-shrink: 0;
+  }
+
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+  }
+
+  .brand img {
+    width: 30px;
+    height: 30px;
+    border-radius: 8px;
+    flex-shrink: 0;
+  }
+
+  .brand-name {
+    font-size: 14.5px;
+    font-weight: 600;
+    letter-spacing: -0.02em;
+    color: var(--ink);
+    line-height: 1.1;
+  }
+
+  .brand-meta {
+    font-size: 11.5px;
+    color: var(--ink-3);
+    letter-spacing: -0.005em;
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* Origin-aware custom liquid-glass template picker */
+  .picker-wrap {
+    position: relative;
+  }
+
+  .btn {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    height: 34px;
+    padding: 0 12px;
+    border-radius: var(--r-control);
+    border: 1px solid var(--hairline);
+    background: var(--glass-elevated);
+    backdrop-filter: blur(12px) saturate(160%);
+    -webkit-backdrop-filter: blur(12px) saturate(160%);
+    box-shadow: var(--shadow-pill);
+    color: var(--ink);
+    font-family: var(--sans);
+    font-size: 13px;
+    font-weight: 500;
+    letter-spacing: -0.01em;
+    cursor: pointer;
+    user-select: none;
+    transition:
+      transform 150ms var(--ease-out),
+      background-color 150ms ease,
+      border-color 150ms ease,
+      box-shadow 150ms ease;
+  }
+
+  .btn:hover:not(:disabled) {
+    background: rgba(255, 255, 255, 0.94);
+    border-color: var(--hairline-strong);
+  }
+
+  /* Emil Kowalski tactile button press */
+  .btn:active:not(:disabled) {
+    transform: scale(0.97);
+  }
+
+  .btn:disabled {
+    opacity: 0.45;
+    cursor: default;
+  }
+
+  .btn.primary {
+    background: linear-gradient(180deg, rgba(15, 23, 42, 0.90) 0%, rgba(15, 23, 42, 0.98) 100%);
+    color: #fff;
+    border-color: rgba(15, 23, 42, 0.85);
+    box-shadow:
+      0 1px 2px rgba(15, 23, 42, 0.16),
+      0 6px 16px -4px rgba(15, 23, 42, 0.24),
+      inset 0 1px 0 rgba(255, 255, 255, 0.22);
+  }
+
+  .btn.primary:hover:not(:disabled) {
+    background: linear-gradient(180deg, rgba(30, 41, 59, 0.94) 0%, rgba(15, 23, 42, 1) 100%);
+  }
+
+  .btn.ghost {
+    background: transparent;
+    border-color: transparent;
+    box-shadow: none;
+    backdrop-filter: none;
+    color: var(--ink-2);
+  }
+
+  .btn.ghost:hover:not(:disabled) {
+    background: rgba(15, 23, 42, 0.045);
+    border-color: transparent;
+    color: var(--ink);
+  }
+
+  /* Blur-masked button label morph (Emil Kowalski pattern) */
+  .btn-label {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    transition: filter 180ms ease, opacity 180ms ease;
+  }
+  .btn-label.morphing {
+    filter: blur(2px);
+    opacity: 0.55;
+  }
+
+  .controls {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+  }
+
+  .runtime-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    height: 30px;
+    padding: 0 11px;
+    border-radius: var(--r-pill);
+    background: rgba(255, 255, 255, 0.52);
+    border: 1px solid var(--hairline);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.9);
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--ink-2);
+    letter-spacing: -0.01em;
+    cursor: pointer;
+    transition: transform 150ms var(--ease-out), background-color 150ms ease;
+  }
+  .runtime-pill:hover { background: rgba(255, 255, 255, 0.8); }
+  .runtime-pill:active { transform: scale(0.97); }
+
+  .status-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--amber);
+    flex-shrink: 0;
+  }
+  .status-dot.ready {
+    background: var(--emerald);
+  }
+
+  /* Origin-aware dropdown popover (never scale(0), scales from top-left trigger) */
+  .popover {
+    position: absolute;
+    top: calc(100% + 7px);
+    left: 0;
+    min-width: 210px;
+    padding: 5px;
+    border-radius: 14px;
+    background: rgba(255, 255, 255, 0.86);
+    backdrop-filter: blur(18px) saturate(185%);
+    -webkit-backdrop-filter: blur(18px) saturate(185%);
+    border: 1px solid var(--hairline);
+    box-shadow: var(--shadow-popover);
+    transform-origin: top left;
+    opacity: 0;
+    transform: translateY(-4px) scale(0.96);
+    pointer-events: none;
+    z-index: 40;
+    transition:
+      opacity 160ms var(--ease-out),
+      transform 160ms var(--ease-out);
+  }
+
+  .popover.open {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+    pointer-events: auto;
+  }
+
+  .pop-item {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 8px 10px;
+    border: 0;
+    border-radius: 9px;
+    background: transparent;
+    color: var(--ink);
+    font-family: var(--sans);
+    font-size: 13px;
+    font-weight: 500;
+    text-align: left;
+    cursor: pointer;
+    transition: background-color 120ms ease, transform 120ms var(--ease-out);
+  }
+  .pop-item:hover { background: rgba(15, 23, 42, 0.055); }
+  .pop-item:active { transform: scale(0.98); }
+  .pop-item .tag {
+    font-size: 11px;
+    color: var(--ink-3);
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* Main split workspace: two floating translucent liquid-glass panels */
+  .workspace {
+    flex: 1;
+    min-height: 0;
+    display: grid;
+    grid-template-columns: 42% 58%;
+    gap: 12px;
+  }
+
+  .glass-panel {
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    border-radius: var(--r-shell);
+    background: var(--glass-surface);
+    backdrop-filter: blur(18px) saturate(185%);
+    -webkit-backdrop-filter: blur(18px) saturate(185%);
+    border: 1px solid var(--hairline);
+    box-shadow: var(--shadow-glass);
+    overflow: hidden;
+  }
+
+  .panel-head {
+    height: 48px;
+    padding: 0 14px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    border-bottom: 1px solid var(--hairline);
+    background: rgba(255, 255, 255, 0.34);
+    flex-shrink: 0;
+  }
+
+  .panel-title {
+    font-size: 12.5px;
+    font-weight: 600;
+    color: var(--ink-2);
+    letter-spacing: -0.01em;
+    display: flex;
+    align-items: center;
+    gap: 7px;
+  }
+
+  .kbd {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px 6px;
+    border-radius: 6px;
+    background: rgba(255, 255, 255, 0.72);
+    border: 1px solid var(--hairline);
+    box-shadow: 0 1px 0 rgba(15, 23, 42, 0.04);
+    font-family: var(--mono);
+    font-size: 11px;
+    color: var(--ink-3);
+  }
+
+  /* Emil Kowalski clip-path segmented tabs */
+  .tabs-shell {
+    position: relative;
+    display: inline-flex;
+    padding: 3px;
+    border-radius: 11px;
+    background: rgba(15, 23, 42, 0.045);
+    border: 1px solid rgba(15, 23, 42, 0.04);
+  }
+
+  .tabs-layer {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+  }
+
+  .tab-btn {
+    position: relative;
+    height: 28px;
+    padding: 0 11px;
+    border: 0;
+    border-radius: 8px;
+    background: transparent;
+    color: var(--ink-3);
+    font-family: var(--sans);
+    font-size: 12.5px;
+    font-weight: 500;
+    letter-spacing: -0.01em;
+    cursor: pointer;
+    user-select: none;
+    transition: color 150ms ease, transform 140ms var(--ease-out);
+  }
+  .tab-btn:hover { color: var(--ink); }
+  .tab-btn:active { transform: scale(0.97); }
+
+  .tabs-active-overlay {
+    position: absolute;
+    inset: 3px;
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    pointer-events: none;
+    background: rgba(255, 255, 255, 0.92);
+    border-radius: 8px;
+    box-shadow:
+      0 1px 3px rgba(15, 23, 42, 0.08),
+      inset 0 1px 0 rgba(255, 255, 255, 1);
+    clip-path: inset(0 75% 0 0 round 8px);
+    transition: clip-path 240ms var(--ease-out);
+  }
+
+  .tabs-active-overlay span {
+    height: 28px;
+    padding: 0 11px;
+    display: inline-flex;
+    align-items: center;
+    font-size: 12.5px;
+    font-weight: 500;
+    letter-spacing: -0.01em;
+    color: var(--ink);
+    white-space: nowrap;
+  }
+
+  /* Notice banner (preview mode) */
+  .notice {
+    margin: 10px 12px 0;
+    padding: 9px 12px;
+    border-radius: 12px;
+    background: rgba(255, 251, 235, 0.72);
+    border: 1px solid rgba(217, 119, 6, 0.18);
+    color: #92400e;
+    font-size: 12px;
+    line-height: 1.45;
+    display: none;
+  }
+  .notice.show { display: block; }
+
+  /* Minimalist translucent editor */
+  textarea#editor {
+    flex: 1;
+    width: 100%;
+    border: 0;
+    outline: none;
+    resize: none;
+    background: transparent;
+    color: var(--ink);
+    padding: 16px 18px;
+    font-family: var(--mono);
+    font-size: 12.5px;
+    line-height: 1.65;
+    tab-size: 2;
+  }
+
+  .panel-foot {
+    height: 36px;
+    padding: 0 16px;
+    border-top: 1px solid var(--hairline);
+    background: rgba(255, 255, 255, 0.30);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 11.5px;
+    color: var(--ink-3);
+    font-variant-numeric: tabular-nums;
+    flex-shrink: 0;
+  }
+
+  /* Right views */
+  .view {
+    flex: 1;
+    min-height: 0;
+    display: none;
+    overflow: auto;
+  }
+  .view.active {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .pdf-wrap {
+    flex: 1;
+    padding: 10px;
+    display: flex;
+  }
+
+  #pdfFrame {
+    width: 100%;
+    height: 100%;
+    border: 1px solid var(--hairline);
+    border-radius: var(--r-inner);
+    background: rgba(255, 255, 255, 0.72);
+  }
+
+  /* PNG gallery */
+  .slides-grid {
+    padding: 16px;
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(360px, 1fr));
+    gap: 14px;
+  }
+
+  .slide-card {
+    border-radius: var(--r-inner);
+    background: rgba(255, 255, 255, 0.72);
+    border: 1px solid var(--hairline);
+    box-shadow: var(--shadow-pill);
+    overflow: hidden;
+    transition: transform 200ms var(--ease-out), box-shadow 200ms var(--ease-out);
+  }
+  .slide-card:hover {
+    transform: translateY(-2px);
+    box-shadow: var(--shadow-popover);
+  }
+  .slide-card img { width: 100%; display: block; }
+  .slide-cap {
+    padding: 9px 12px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 12px;
+    color: var(--ink-3);
+    border-top: 1px solid var(--hairline);
+  }
+  .slide-cap a {
+    color: var(--accent);
+    text-decoration: none;
+    font-weight: 500;
+  }
+
+  /* Benchmarks & Proofs */
+  .doc-pad {
+    padding: 20px 22px 28px;
+  }
+
+  .stat-strip {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 10px;
+    margin-bottom: 18px;
+  }
+
+  .stat {
+    padding: 13px 14px;
+    border-radius: var(--r-inner);
+    background: rgba(255, 255, 255, 0.66);
+    border: 1px solid var(--hairline);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.9);
+  }
+  .stat .k {
+    font-size: 11px;
+    font-weight: 500;
+    color: var(--ink-3);
+    letter-spacing: -0.005em;
+  }
+  .stat .v {
+    margin-top: 4px;
+    font-size: 20px;
+    font-weight: 650;
+    letter-spacing: -0.03em;
+    color: var(--ink);
+    font-variant-numeric: tabular-nums;
+  }
+  .stat .s {
+    margin-top: 2px;
+    font-size: 11.5px;
+    color: var(--emerald);
+    font-weight: 500;
+  }
+
+  .sec-title {
+    margin: 0 0 4px;
+    font-size: 14px;
+    font-weight: 600;
+    letter-spacing: -0.02em;
+  }
+  .sec-sub {
+    font-size: 12px;
+    color: var(--ink-3);
+    margin-bottom: 12px;
+  }
+
+  .table-card {
+    border-radius: var(--r-inner);
+    background: rgba(255, 255, 255, 0.66);
+    border: 1px solid var(--hairline);
+    overflow: hidden;
+  }
+
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 12.5px;
+    font-variant-numeric: tabular-nums;
+  }
+  th, td {
+    padding: 9px 12px;
+    text-align: left;
+    border-bottom: 1px solid var(--hairline);
+  }
+  tr:last-child td { border-bottom: 0; }
+  th {
+    font-size: 11.5px;
+    font-weight: 600;
+    color: var(--ink-3);
+    background: rgba(255, 255, 255, 0.55);
+  }
+  tr.hl td {
+    background: rgba(16, 185, 129, 0.06);
+    font-weight: 600;
+  }
+
+  pre.proofs {
+    margin: 0;
+    padding: 16px 18px;
+    border-radius: var(--r-inner);
+    background: rgba(255, 255, 255, 0.68);
+    border: 1px solid var(--hairline);
+    font-family: var(--mono);
+    font-size: 11.8px;
+    line-height: 1.6;
+    color: var(--ink-2);
+    white-space: pre-wrap;
+  }
+
+  /* Emil Kowalski Sonner-style floating translucent liquid glass toast */
+  .toast-stack {
+    position: fixed;
+    right: 22px;
+    bottom: 22px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    z-index: 60;
+    pointer-events: none;
+  }
+
+  .toast {
+    pointer-events: auto;
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    padding: 10px 14px;
+    border-radius: 13px;
+    background: rgba(255, 255, 255, 0.86);
+    backdrop-filter: blur(18px) saturate(185%);
+    -webkit-backdrop-filter: blur(18px) saturate(185%);
+    border: 1px solid var(--hairline);
+    box-shadow: var(--shadow-popover);
+    font-size: 12.5px;
+    font-weight: 500;
+    color: var(--ink);
+    font-variant-numeric: tabular-nums;
+    opacity: 1;
+    transform: translateY(0) scale(1);
+    transition: transform 360ms var(--ease-out), opacity 280ms var(--ease-out);
+  }
+
+  @starting-style {
+    .toast {
+      opacity: 0;
+      transform: translateY(100%) scale(0.96);
+    }
+  }
+
+  .toast.leaving {
+    opacity: 0;
+    transform: translateY(18px) scale(0.96);
+  }
+
+  /* Fast crisp spinner (perceived speed) */
+  .spin {
+    width: 12px;
+    height: 12px;
+    border: 1.75px solid rgba(255, 255, 255, 0.35);
+    border-top-color: #fff;
+    border-radius: 50%;
+    animation: spin 520ms linear infinite;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  /* Instant-after-first tooltip */
+  [data-tip] { position: relative; }
+  .tooltip-box {
+    position: fixed;
+    padding: 5px 9px;
+    border-radius: 8px;
+    background: rgba(15, 23, 42, 0.88);
+    backdrop-filter: blur(10px);
+    color: #fff;
+    font-size: 11.5px;
+    font-weight: 500;
+    pointer-events: none;
+    z-index: 80;
+    opacity: 0;
+    transform: translateY(3px) scale(0.97);
+    transform-origin: top center;
+    transition: opacity 125ms var(--ease-out), transform 125ms var(--ease-out);
+  }
+  .tooltip-box.show {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+  .tooltip-box[data-instant="true"] {
+    transition-duration: 0ms;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after {
+      transition-duration: 0ms !important;
+      animation-duration: 0ms !important;
+    }
+  }
+
+  @media (max-width: 960px) {
+    .workspace { grid-template-columns: 1fr; }
+    .stat-strip { grid-template-columns: repeat(2, 1fr); }
+  }
+</style>
+</head>
+<body>
+<div class="app">
+  <header class="topbar">
+    <div class="brand">
+      <img src="/icon.png" alt="RattleDoc">
+      <div>
+        <div class="brand-name">RattleDoc</div>
+        <div class="brand-meta">Anthropic Rattle · 1.64 MiB Verified Layout Engine</div>
+      </div>
+    </div>
+
+    <button class="runtime-pill" id="runtimePill" data-tip="Click to re-check Docker / native Rattle runtime">
+      <span class="status-dot" id="runtimeDot"></span>
+      <span id="runtimeLabel">Detecting runtime…</span>
+    </button>
+
+    <div class="controls">
+      <div class="picker-wrap">
+        <button class="btn" id="pickerBtn" aria-haspopup="listbox" aria-expanded="false">
+          <span id="pickerText">Report (A4)</span>
+          <svg width="11" height="11" viewBox="0 0 12 12" fill="none"><path d="M3 4.5L6 7.5L9 4.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </button>
+        <div class="popover" id="pickerMenu" role="listbox">
+          <button class="pop-item" data-example="report"><span>Report</span><span class="tag">3p · A4</span></button>
+          <button class="pop-item" data-example="deck"><span>Pitch Deck</span><span class="tag">5 slides · 16:9</span></button>
+          <button class="pop-item" data-example="invoice"><span>Invoice</span><span class="tag">1p · A4</span></button>
+        </div>
+      </div>
+
+      <button class="btn primary" id="btnRenderPdf" data-tip="Compile vector PDF (⌘Enter)">
+        <span class="btn-label" id="pdfBtnLabel">Render PDF</span>
+      </button>
+      <button class="btn" id="btnRenderPng" data-tip="Rasterize 1280×720 RGB PNG slides">
+        <span class="btn-label" id="pngBtnLabel">PNG Slides</span>
+      </button>
+      <button class="btn" id="btnDownloadPdf" disabled data-tip="Save current PDF">Export</button>
+      <button class="btn ghost" id="btnQuit" data-tip="Quit local server">Quit</button>
+    </div>
+  </header>
+
+  <main class="workspace">
+    <section class="glass-panel">
+      <div class="panel-head">
+        <div class="panel-title">
+          <span>Document</span>
+          <span style="color:var(--ink-4);font-weight:400">.rdoc</span>
+        </div>
+        <span class="kbd">⌘ Enter</span>
+      </div>
+      <div class="notice" id="previewBanner"></div>
+      <textarea id="editor" spellcheck="false" aria-label="RattleDoc source editor"></textarea>
+      <div class="panel-foot">
+        <span id="statusText">Ready</span>
+        <span id="metricText">86 AnTT theorems · 0 holes · 0 axioms</span>
+      </div>
+    </section>
+
+    <section class="glass-panel">
+      <div class="panel-head">
+        <div class="tabs-shell" id="tabsShell" role="tablist">
+          <div class="tabs-layer">
+            <button class="tab-btn" data-tab="pdf" role="tab">Vector PDF</button>
+            <button class="tab-btn" data-tab="png" role="tab">PNG Slides</button>
+            <button class="tab-btn" data-tab="bench" role="tab">Benchmarks</button>
+            <button class="tab-btn" data-tab="proofs" role="tab">Proofs</button>
+          </div>
+          <div class="tabs-active-overlay" id="tabsOverlay" aria-hidden="true">
+            <span>Vector PDF</span>
+            <span>PNG Slides</span>
+            <span>Benchmarks</span>
+            <span>Proofs</span>
+          </div>
+        </div>
+        <span id="latencyReadout" style="font-size:12px;color:var(--ink-3);font-variant-numeric:tabular-nums"></span>
+      </div>
+
+      <div class="view active" id="view-pdf">
+        <div class="pdf-wrap">
+          <iframe id="pdfFrame" title="Rendered PDF Preview"></iframe>
+        </div>
+      </div>
+
+      <div class="view" id="view-png">
+        <div class="slides-grid" id="slidesGrid"></div>
+      </div>
+
+      <div class="view" id="view-bench">
+        <div class="doc-pad">
+          <div class="stat-strip">
+            <div class="stat"><div class="k">Invoice PDF p50</div><div class="v">5.07 ms</div><div class="s">294.7× vs Playwright</div></div>
+            <div class="stat"><div class="k">5-Slide Deck PDF</div><div class="v">8.85 ms</div><div class="s">162.3× vs Playwright</div></div>
+            <div class="stat"><div class="k">Binary Size</div><div class="v">1.64 MiB</div><div class="s">Zero libc · 295× smaller</div></div>
+            <div class="stat"><div class="k">Peak RSS</div><div class="v">13.0 MB</div><div class="s">10× less than Chrome</div></div>
+          </div>
+          <h3 class="sec-title">Head-to-Head Cold-Start Benchmarks</h3>
+          <div class="sec-sub">Measured with exact Linux <code>os.wait4</code> wall latency &amp; peak RSS across 17 validated outputs.</div>
+          <div class="table-card">
+            <table>
+              <thead><tr><th>Workload</th><th>Engine</th><th>p50 (ms)</th><th>RSS (MB)</th><th>Status</th></tr></thead>
+              <tbody id="benchBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <div class="view" id="view-proofs">
+        <div class="doc-pad">
+          <h3 class="sec-title">Machine-Checked AnTT Verification Suite</h3>
+          <div class="sec-sub">7 modules · 171 declarations · 86 theorems · dual-kernel verified by <code>antt-core</code> across 1,585 items.</div>
+          <pre class="proofs" id="proofsPre">Loading verification catalog…</pre>
+        </div>
+      </div>
+    </section>
+  </main>
+</div>
+
+<div class="toast-stack" id="toastStack" aria-live="polite"></div>
+<div class="tooltip-box" id="tooltipBox" role="tooltip"></div>
+
+<script>
+  const $ = id => document.getElementById(id);
+  let runtimeReady = false;
+  let lastPdfBlobUrl = null;
+  let currentExample = "report";
+  let activeTab = "pdf";
+
+  const EXAMPLE_LABELS = {
+    report: "Report (A4)",
+    deck: "Pitch Deck (16:9)",
+    invoice: "Invoice (A4)"
+  };
+
+  /* Sonner-style interruptible glass toast */
+  function toast(message, accentColor) {
+    const stack = $("toastStack");
+    const el = document.createElement("div");
+    el.className = "toast";
+    el.innerHTML = `<span style="width:7px;height:7px;border-radius:50%;background:${accentColor || 'var(--emerald)'};flex-shrink:0"></span><span>${message}</span>`;
+    stack.appendChild(el);
+    while (stack.children.length > 3) stack.firstElementChild.remove();
+    setTimeout(() => {
+      el.classList.add("leaving");
+      setTimeout(() => el.remove(), 300);
+    }, 2600);
+  }
+
+  /* Emil Kowalski clip-path segmented tab indicator */
+  function updateTabClip(name) {
+    const shell = $("tabsShell");
+    const overlay = $("tabsOverlay");
+    const btn = shell.querySelector(`.tab-btn[data-tab="${name}"]`);
+    if (!btn) return;
+    const sr = overlay.getBoundingClientRect();
+    const br = btn.getBoundingClientRect();
+    const left = Math.max(0, br.left - sr.left);
+    const right = Math.max(0, sr.right - br.right);
+    overlay.style.clipPath = `inset(0 ${right}px 0 ${left}px round 8px)`;
+  }
+
+  function setTab(name) {
+    activeTab = name;
+    document.querySelectorAll(".view").forEach(v => v.classList.toggle("active", v.id === "view-" + name));
+    updateTabClip(name);
+  }
+
+  document.querySelectorAll(".tab-btn").forEach(btn => {
+    btn.addEventListener("click", () => setTab(btn.dataset.tab));
+  });
+  window.addEventListener("resize", () => updateTabClip(activeTab));
+
+  /* Origin-aware template dropdown */
+  const pickerBtn = $("pickerBtn");
+  const pickerMenu = $("pickerMenu");
+  function setPicker(open) {
+    pickerMenu.classList.toggle("open", open);
+    pickerBtn.setAttribute("aria-expanded", String(open));
+  }
+  pickerBtn.addEventListener("click", e => {
+    e.stopPropagation();
+    setPicker(!pickerMenu.classList.contains("open"));
+  });
+  document.addEventListener("click", () => setPicker(false));
+  document.addEventListener("keydown", e => {
+    if (e.key === "Escape") setPicker(false);
+  });
+  pickerMenu.querySelectorAll(".pop-item").forEach(item => {
+    item.addEventListener("click", () => {
+      const ex = item.dataset.example;
+      $("pickerText").textContent = EXAMPLE_LABELS[ex] || ex;
+      setPicker(false);
+      loadExample(ex);
+    });
+  });
+
+  /* Emil Kowalski instant-after-first tooltip group */
+  const tipBox = $("tooltipBox");
+  let tipTimer = null;
+  let tipWarm = false;
+  let tipCoolTimer = null;
+
+  document.querySelectorAll("[data-tip]").forEach(el => {
+    el.addEventListener("mouseenter", () => {
+      clearTimeout(tipTimer);
+      clearTimeout(tipCoolTimer);
+      const show = () => {
+        tipBox.textContent = el.dataset.tip;
+        tipBox.dataset.instant = tipWarm ? "true" : "false";
+        const r = el.getBoundingClientRect();
+        tipBox.style.left = `${Math.round(r.left + r.width / 2 - tipBox.offsetWidth / 2)}px`;
+        tipBox.style.top = `${Math.round(r.bottom + 8)}px`;
+        tipBox.classList.add("show");
+        tipWarm = true;
+      };
+      if (tipWarm) show();
+      else tipTimer = setTimeout(show, 380);
+    });
+    el.addEventListener("mouseleave", () => {
+      clearTimeout(tipTimer);
+      tipBox.classList.remove("show");
+      tipCoolTimer = setTimeout(() => { tipWarm = false; }, 350);
+    });
+  });
+
+  /* Blur-masked button label helper */
+  function setBtnLabel(el, html) {
+    el.classList.add("morphing");
+    setTimeout(() => {
+      el.innerHTML = html;
+      el.classList.remove("morphing");
+    }, 90);
+  }
+
+  async function refreshStatus(announce = false) {
+    const res = await fetch("/api/status");
+    const data = await res.json();
+    runtimeReady = !!data.runtime.ready;
+    $("runtimeDot").classList.toggle("ready", runtimeReady);
+    $("runtimeLabel").textContent = runtimeReady ? "Rattle ELF Ready" : "Preview Mode";
+    const banner = $("previewBanner");
+    if (!runtimeReady) {
+      banner.innerHTML = `<strong>Preview Mode on macOS:</strong> ${data.runtime.detail} Pre-rendered Rattle PDFs and PNG slides remain browsable below.`;
+      banner.classList.add("show");
+    } else {
+      banner.classList.remove("show");
+    }
+    if (announce) toast(data.runtime.label, runtimeReady ? "var(--emerald)" : "var(--amber)");
+  }
+
+  async function loadExample(name) {
+    currentExample = name;
+    const res = await fetch(`/api/example/${encodeURIComponent(name)}`);
+    const data = await res.json();
+    $("editor").value = data.content || "";
+    if (runtimeReady) {
+      await doRenderPdf(false);
+    } else {
+      const url = `/api/prerendered/pdf/${encodeURIComponent(name)}`;
+      $("pdfFrame").src = url;
+      lastPdfBlobUrl = url;
+      $("btnDownloadPdf").disabled = false;
+      $("statusText").textContent = `Showing pre-rendered ${name}.pdf`;
+      $("latencyReadout").textContent = "Pre-rendered";
+    }
+  }
+
+  async function doRenderPdf(showToast = true) {
+    if (!runtimeReady) {
+      $("pdfFrame").src = `/api/prerendered/pdf/${encodeURIComponent(currentExample)}`;
+      if (showToast) toast("Start Docker or OrbStack for live edits", "var(--amber)");
+      return;
+    }
+    const label = $("pdfBtnLabel");
+    setBtnLabel(label, `<span class="spin"></span>Rendering`);
+    $("statusText").textContent = "Compiling vector PDF…";
+    const res = await fetch("/api/render/pdf", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ rdoc: $("editor").value })
+    });
+    const data = await res.json();
+    setBtnLabel(label, `Render PDF`);
+    if (!res.ok) {
+      $("statusText").textContent = `Error: ${data.error}`;
+      toast(data.error || "Render failed", "var(--danger)");
+      return;
+    }
+    const bytes = Uint8Array.from(atob(data.pdf_base64), c => c.charCodeAt(0));
+    const blob = new Blob([bytes], { type: "application/pdf" });
+    if (lastPdfBlobUrl && lastPdfBlobUrl.startsWith("blob:")) URL.revokeObjectURL(lastPdfBlobUrl);
+    lastPdfBlobUrl = URL.createObjectURL(blob);
+    $("pdfFrame").src = lastPdfBlobUrl;
+    $("btnDownloadPdf").disabled = false;
+    const kb = (data.size_bytes / 1024).toFixed(1);
+    const ms = data.elapsed_ms.toFixed(1);
+    $("statusText").textContent = `Compiled ${kb} KB PDF`;
+    $("latencyReadout").textContent = `${ms} ms · ${kb} KB`;
+    setTab("pdf");
+    if (showToast) toast(`PDF compiled in ${ms} ms (${kb} KB)`);
+  }
+
+  async function doRenderPngs() {
+    setTab("png");
+    const grid = $("slidesGrid");
+    if (!runtimeReady) {
+      const res = await fetch("/api/prerendered/slides");
+      const data = await res.json();
+      grid.innerHTML = (data.slides || []).map(s =>
+        `<div class="slide-card"><img src="${s.url}" alt="${s.name}"><div class="slide-cap"><span>${s.name}</span><span>1280×720 RGB</span></div></div>`
+      ).join("");
+      $("statusText").textContent = `Loaded ${(data.slides || []).length} pre-rendered slides`;
+      return;
+    }
+    const label = $("pngBtnLabel");
+    setBtnLabel(label, `Rasterizing…`);
+    $("statusText").textContent = "Rasterizing PNG slides…";
+    const res = await fetch("/api/render/png", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ rdoc: $("editor").value })
+    });
+    const data = await res.json();
+    setBtnLabel(label, `PNG Slides`);
+    if (!res.ok) {
+      toast(data.error || "PNG render failed", "var(--danger)");
+      return;
+    }
+    grid.innerHTML = data.slides.map(s =>
+      `<div class="slide-card"><img src="${s.data_url}" alt="${s.name}"><div class="slide-cap"><span>${s.name}</span><a href="${s.data_url}" download="${s.name}">Download</a></div></div>`
+    ).join("");
+    const ms = data.elapsed_ms.toFixed(0);
+    $("statusText").textContent = `Rasterized ${data.slides.length} slide(s)`;
+    $("latencyReadout").textContent = `${ms} ms · ${data.slides.length} PNGs`;
+    toast(`Rasterized ${data.slides.length} PNG slide(s) in ${ms} ms`);
+  }
+
+  async function loadMeta() {
+    try {
+      const br = await fetch("/api/benchmarks");
+      const b = await br.json();
+      $("benchBody").innerHTML = (b.results || []).map(r => {
+        const isRattle = String(r.engine || "").includes("rattle");
+        return `<tr class="${isRattle ? 'hl' : ''}"><td>${r.workload}</td><td>${r.engine}</td><td>${Number(r.p50_ms).toFixed(2)}</td><td>${Number(r.peak_rss_mb).toFixed(1)}</td><td style="color:${r.valid ? 'var(--emerald)' : 'var(--danger)'}">${r.valid ? 'PASS' : 'FAIL'}</td></tr>`;
+      }).join("");
+    } catch (_) {}
+    try {
+      const vr = await fetch("/api/verification");
+      const v = await vr.json();
+      $("proofsPre").textContent = v.markdown || "Verification catalog unavailable.";
+    } catch (_) {}
+    try {
+      const sr = await fetch("/api/prerendered/slides");
+      const s = await sr.json();
+      $("slidesGrid").innerHTML = (s.slides || []).map(x =>
+        `<div class="slide-card"><img src="${x.url}" alt="${x.name}"><div class="slide-cap"><span>${x.name}</span><span>1280×720 RGB</span></div></div>`
+      ).join("");
+    } catch (_) {}
+  }
+
+  $("runtimePill").addEventListener("click", () => refreshStatus(true));
+  $("btnRenderPdf").addEventListener("click", () => doRenderPdf(true));
+  $("btnRenderPng").addEventListener("click", doRenderPngs);
+  $("btnDownloadPdf").addEventListener("click", () => {
+    if (!lastPdfBlobUrl) return;
+    const a = document.createElement("a");
+    a.href = lastPdfBlobUrl;
+    a.download = `${currentExample}.pdf`;
+    a.click();
+    toast(`Exported ${currentExample}.pdf`);
+  });
+  $("btnQuit").addEventListener("click", async () => {
+    await fetch("/api/quit", { method: "POST" });
+    document.body.innerHTML = `<div style="display:grid;place-items:center;height:100%;font-family:var(--sans);color:var(--ink-3);text-align:center"><div><div style="font-size:16px;font-weight:600;color:var(--ink);margin-bottom:6px">RattleDoc closed</div><div style="font-size:13px">Relaunch anytime from Applications or Spotlight.</div></div></div>`;
+  });
+  /* Frequent keyboard action: instant execution, zero decorative delay */
+  $("editor").addEventListener("keydown", e => {
+    if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
+      e.preventDefault();
+      doRenderPdf(false);
+    }
+  });
+
+  (async () => {
+    requestAnimationFrame(() => updateTabClip("pdf"));
+    await refreshStatus(false);
+    await loadExample("report");
+    await loadMeta();
+  })();
+</script>
+</body>
+</html>

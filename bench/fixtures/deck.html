@@ -1,0 +1,140 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>RattleDoc Engine Architecture</title>
+<style>
+  @page { size: 960pt 540pt; margin: 0; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: Helvetica, Arial, sans-serif; color: #1E293B; }
+  .slide {
+    width: 960pt; height: 540pt; padding: 40pt 44pt 36pt 44pt;
+    position: relative; page-break-after: always; break-after: page;
+    background: #FFFFFF; overflow: hidden;
+  }
+  .slide:last-child { page-break-after: auto; break-after: auto; }
+  .cover { background: #0C4A6E; color: #FFFFFF; display: flex; flex-direction: column; justify-content: center; border-left: 14pt solid #0284C7; }
+  .cover .badge { font-size: 11pt; font-weight: bold; letter-spacing: 1.5pt; color: #7DD3FC; margin-bottom: 14pt; }
+  .cover h1 { font-size: 38pt; margin: 0 0 14pt 0; color: #FFFFFF; line-height: 1.15; }
+  .cover .sub { font-size: 18pt; color: #E0F2FE; margin-bottom: 24pt; }
+  .cover .meta { font-size: 12pt; color: #BAE6FD; }
+  h1.title { font-size: 24pt; color: #0C4A6E; margin: 0 0 18pt 0; padding-bottom: 8pt; border-bottom: 2pt solid #BAE6FD; }
+  h2 { font-size: 16pt; color: #0C4A6E; margin: 0 0 10pt 0; }
+  .footer { position: absolute; left: 44pt; right: 44pt; bottom: 18pt; font-size: 10pt; color: #64748B; display: flex; justify-content: space-between; border-top: 1pt solid #BAE6FD; padding-top: 6pt; }
+  .kpi-grid { display: flex; gap: 16pt; margin-bottom: 24pt; }
+  .kpi { flex: 1; background: #F0F9FF; border: 1pt solid #BAE6FD; border-top: 4pt solid #0284C7; border-radius: 6pt; padding: 16pt; }
+  .kpi.up { border-top-color: #16A34A; }
+  .kpi-label { font-size: 11pt; color: #64748B; margin-bottom: 6pt; }
+  .kpi-val { font-size: 26pt; font-weight: bold; color: #0C4A6E; }
+  .kpi-delta { font-size: 11pt; color: #16A34A; margin-top: 4pt; }
+  .kpi.neutral .kpi-delta { color: #64748B; }
+  .callout { background: #EFF6FF; border: 1pt solid #BFDBFE; border-left: 5pt solid #0284C7; border-radius: 6pt; padding: 16pt 18pt; font-size: 13.5pt; line-height: 1.45; }
+  .callout.success { background: #F0FDF4; border-color: #BBF7D0; border-left-color: #16A34A; margin-top: 18pt; }
+  .callout-title { font-weight: bold; color: #0C4A6E; margin-bottom: 6pt; font-size: 14.5pt; }
+  .cols { display: flex; gap: 28pt; }
+  .col { flex: 1; font-size: 14pt; line-height: 1.5; }
+  ol { margin: 0; padding-left: 20pt; }
+  li { margin-bottom: 8pt; }
+  pre { background: #F0F9FF; border: 1pt solid #BAE6FD; border-radius: 6pt; padding: 16pt; font-family: Courier, monospace; font-size: 11.5pt; line-height: 1.4; margin: 0; }
+  .vchart { background: #F0F9FF; border: 1pt solid #BAE6FD; border-radius: 6pt; padding: 20pt; height: 340pt; display: flex; flex-direction: column; }
+  .vchart-title { font-weight: bold; font-size: 14pt; color: #0C4A6E; margin-bottom: 14pt; }
+  .vbars { flex: 1; display: flex; align-items: flex-end; justify-content: space-around; padding: 16pt 24pt 8pt 24pt; border-bottom: 1.5pt solid #94A3B8; }
+  .vbar-col { display: flex; flex-direction: column; align-items: center; width: 120pt; height: 100%; justify-content: flex-end; }
+  .vbar-val { font-weight: bold; font-size: 13pt; margin-bottom: 6pt; color: #0C4A6E; }
+  .vbar { width: 72pt; border-radius: 4pt 4pt 0 0; }
+  .vbar-lbl { margin-top: 10pt; font-size: 13pt; color: #1E293B; }
+  table { width: 100%; border-collapse: collapse; font-size: 12pt; }
+  th { background: #0C4A6E; color: #FFFFFF; padding: 10pt 12pt; text-align: left; }
+  td { padding: 10pt 12pt; border-bottom: 1pt solid #BAE6FD; }
+  tbody tr:nth-child(even) { background: #F0F9FF; }
+  .r { text-align: right; }
+</style>
+</head>
+<body>
+  <section class="slide cover">
+    <div class="badge">ARCHITECTURE DECK</div>
+    <h1>Formally Verified Document Layout</h1>
+    <div class="sub">Zero-dependency vector PDF 1.4 &amp; PNG slide rendering in 3 milliseconds</div>
+    <div class="meta">Rattle + AnTT Architecture | December 2026</div>
+  </section>
+
+  <section class="slide">
+    <h1 class="title">Key Performance &amp; Assurance Targets</h1>
+    <div class="kpi-grid">
+      <div class="kpi up"><div class="kpi-label">PDF Render Time</div><div class="kpi-val">2.8 ms</div><div class="kpi-delta">Cold-start CLI</div></div>
+      <div class="kpi up"><div class="kpi-label">Slide PNG Export</div><div class="kpi-val">6.2 ms</div><div class="kpi-delta">1280x720 RGB8</div></div>
+      <div class="kpi neutral"><div class="kpi-label">Binary Footprint</div><div class="kpi-val">0.96 MB</div><div class="kpi-delta">Static x86-64</div></div>
+      <div class="kpi up"><div class="kpi-label">Core Proof Scope</div><div class="kpi-val">100%</div><div class="kpi-delta">Total AnTT core</div></div>
+    </div>
+    <div class="callout">
+      <div class="callout-title">Why Pure Integer Fixed-Point?</div>
+      Modeling coordinates in unsigned centipoints (<code>1 pt = 100 cpt</code>) maps directly to natural numbers (<code>Nat</code>) in AnTT, enabling automated proof discharge while eliminating floating-point drift across PDF and PNG exports.
+    </div>
+    <div class="footer"><span>RattleDoc Engine</span><span>Slide 2 / 5</span></div>
+  </section>
+
+  <section class="slide">
+    <h1 class="title">Modular Architecture &amp; Verified Pipeline</h1>
+    <div class="cols">
+      <div class="col">
+        <h2>Six-Crate Design</h2>
+        <ol>
+          <li><strong>model</strong>: Frozen IR &amp; <code>PageDims</code> invariants</li>
+          <li><strong>metrics</strong>: Exact Standard 14 AFM tables</li>
+          <li><strong>parser</strong>: Zero-crash <code>.rdoc</code> scanner</li>
+          <li><strong>layout</strong>: Pagination, tables, slides, charts</li>
+          <li><strong>pdf</strong>: Vector PDF 1.4 + monotonic <code>xref</code></li>
+          <li><strong>png</strong>: RGB8 rasterizer + embedded atlas</li>
+        </ol>
+      </div>
+      <div class="col">
+        <h2>Verified Core Contract</h2>
+        <pre>#[total]
+pub fn emit_pdf(
+    scene: &amp;DisplayList
+) -&gt; Vec&lt;u8&gt;
+    requires { valid_scene scene }
+    ensures  { valid_pdf_1_4 result }
+{
+    // Deterministic 6 + 2*N objects
+    // Exact 20-byte xref table
+    write_document(scene)
+}</pre>
+      </div>
+    </div>
+    <div class="footer"><span>RattleDoc Engine</span><span>Slide 3 / 5</span></div>
+  </section>
+
+  <section class="slide">
+    <h1 class="title">Cold-Start Latency Benchmark (5-Page Report)</h1>
+    <div class="vchart">
+      <div class="vchart-title">End-to-End PDF Render Time (ms, Lower is Better)</div>
+      <div class="vbars">
+        <div class="vbar-col"><div class="vbar-val">3 ms</div><div class="vbar" style="height:4pt;background:#16A34A;"></div><div class="vbar-lbl">RattleDoc</div></div>
+        <div class="vbar-col"><div class="vbar-val">85 ms</div><div class="vbar" style="height:22pt;background:#0284C7;"></div><div class="vbar-lbl">ReportLab</div></div>
+        <div class="vbar-col"><div class="vbar-val">410 ms</div><div class="vbar" style="height:105pt;background:#D97706;"></div><div class="vbar-lbl">WeasyPrint</div></div>
+        <div class="vbar-col"><div class="vbar-val">890 ms</div><div class="vbar" style="height:215pt;background:#DC2626;"></div><div class="vbar-lbl">Chrome</div></div>
+      </div>
+    </div>
+    <div class="footer"><span>RattleDoc Engine</span><span>Slide 4 / 5</span></div>
+  </section>
+
+  <section class="slide">
+    <h1 class="title">Verification &amp; Export Matrix</h1>
+    <table>
+      <thead><tr><th>Output Target</th><th>Format Specification</th><th>Verified Invariants</th><th class="r">Target Time</th></tr></thead>
+      <tbody>
+        <tr><td>Vector PDF</td><td>PDF 1.4 + Standard 14 Type1</td><td>Monotonic xref, balanced strings</td><td class="r">2.8 ms</td></tr>
+        <tr><td>Slide PNG</td><td>1280x720 / 1600x900 RGB8</td><td>Bounds-proven pixels, CRC-32</td><td class="r">6.2 ms</td></tr>
+        <tr><td>Report PNG</td><td>150 DPI A4 / Letter RGB8</td><td>Stored zlib + Adler-32 framing</td><td class="r">11.5 ms</td></tr>
+        <tr><td>Multi-Page Flow</td><td>Orphan/widow + header repeat</td><td>Page containment, col sum exact</td><td class="r">0.9 ms</td></tr>
+      </tbody>
+    </table>
+    <div class="callout success">
+      <div class="callout-title">Ready for Autonomous Agent Workflows</div>
+      Pipe <code>.rdoc</code> over stdin and emit crisp PDFs and slide PNGs in milliseconds with zero browser runtime, zero font files, and mathematically verified safety guarantees.
+    </div>
+    <div class="footer"><span>RattleDoc Engine</span><span>Slide 5 / 5</span></div>
+  </section>
+</body>
+</html>

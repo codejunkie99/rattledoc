@@ -1,0 +1,214 @@
+-- Pillar 6: Master Verification Suite Entry Point
+-- Imports and re-exports all main safety & correctness theorems across the five
+-- RattleDoc verification pillars and bundles them into a single typed witness record
+-- (`rattledoc_verified_suite`) so one `antt check` + `antt-core` invocation verifies
+-- the entire engine proof suite end-to-end with zero dead bindings.
+
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from native.List use length
+from std.List use List, ◌∷◌
+from std.Path use ◌≡◌
+
+-- Pillar 1: Typography & Word-Wrapping Safety
+pub from rattledoc.Metrics use
+    AllBounded, FontId, MAX_AFM_WIDTH, MAX_FONT_SIZE_CPT, MAX_TEXT_RUN_LEN, MIN_AFM_WIDTH,
+    MIN_FONT_SIZE_CPT, U32_MAX, U64_MAX, afm_to_cpt, afm_to_cpt_monotone, afm_to_cpt_pos,
+    afm_to_cpt_pos_min_size, afm_to_cpt_run_overflow_free, afm_to_cpt_single_char_bound,
+    baseline_in_line_box, baseline_y_cpt, greedy_wrap_step, greedy_wrap_strict_progress,
+    nonempty_run_pos_width, sum_widths, sum_widths_append, sum_widths_lower, sum_widths_upper,
+    take_rest_line_conserves_len, test_vector_currency_sans, test_vector_hello_bold,
+    test_vector_hello_sans, test_vector_mono_fn, test_vector_watm_sans,
+    unbreakable_500_char_token_progress, wrap_consume, wrap_consume_bounds,
+    wrap_step_strict_progress
+
+-- Pillar 2: Zero-Crash Parsing & Bounded Depth
+pub from rattledoc.Parser use
+    DirectiveKind, PageDims, TextSlice, ValidPageDims, ValidSlice, all_presets_positive_content,
+    alloc_slice, alloc_slice_valid, clamp_nat, clamp_nat_bounds, content_height, content_width,
+    inline_scanner_measure_decreases, line_scanner_measure_decreases, make_page_dims,
+    make_page_dims_valid, next_depth, parser_depth_bounded, parser_trace_depth_bounded, run_depth,
+    sanitize_ascii, sanitize_ascii_printable, scan_inline_next, scan_line_next,
+    slice_preserved_on_append, subslice_valid, valid_page_dims_pos_content
+
+-- Pillar 3: Zero Layout Crashes, Page Containment, Table Conservation, Pagination & Charts
+pub from rattledoc.Layout use
+    AllGe, CursorValid, PageState, Rect, RectFits, RoundedRect, RoundedRectFits, absorb_remainder,
+    bezier_k, bezier_k_le_r, chart_bar_fits_page, chart_bar_scaling_bound, chart_bar_scaling_full,
+    chart_bar_scaling_zero, clamp_radius, clamp_radius_valid, clamp_rect, clamp_rect_fits,
+    clamp_rounded_rect, clamp_rounded_rect_fits, distribute_uniform, paginate_all, paginate_step,
+    pagination_all_finite, pagination_forward_progress, scale_bar, sum_list,
+    table_proportional_conservation, table_uniform_conservation
+
+-- Pillar 4: PDF 1.4 Framing & Xref Integrity
+pub from rattledoc.Pdf use
+    AllLt, AllPos, AllPrintableAscii, PDF_HEADER_LEN, SafePdfEscaped, StrictlyIncreasing,
+    emit_offsets, emit_offsets_count, emit_offsets_ge_start, emit_offsets_lt_xref,
+    emit_offsets_strictly_increasing, emit_offsets_xref_pos, escape_pdf_byte, escape_pdf_string,
+    escape_pdf_string_len_bound, escape_pdf_string_printable, escape_pdf_string_safe, flip_y,
+    make_xref_entry, pdf_obj_count, pdf_point_y_flip_safe, pdf_xref_integrity, pdf_xref_size_valid,
+    pdf_y_flip_involution, pdf_y_flip_safe, sum_lens, xref_entry_exact_20_bytes
+
+-- Pillar 5: Zero Framebuffer Out-Of-Bounds Writes & Valid PNG Framing
+pub from rattledoc.Png use
+    MAX_FB_DIM, ZLIB_MAX_BLOCK, alpha_blend_fits_u8, alpha_blend_idempotent, alpha_blend_opaque,
+    alpha_blend_transparent, blend_channel, clipped_pixel_in_bounds, framebuffer_size_no_overflow,
+    pixel_linear_index_lt, png_chunk_framing_valid, png_chunk_total_len, rgb_framebuffer_in_bounds,
+    rgb_index, rgba_framebuffer_in_bounds, rgba_index, scanline_buf_no_overflow, scanline_buf_size,
+    scanline_row_and_pixel_in_bounds, scanline_stride, zlib_chunk_progress,
+    zlib_header_fcheck_valid, zlib_nlen, zlib_stored_block_valid
+
+-- Master Certificate Record: genuinely stores proof terms for all 5 pillars so the
+-- independent slow kernel (`antt-core --show rattledoc.All.rattledoc_verified_suite`)
+-- checks every flagship invariant and its entire transitive dependency cone.
+pub record RattleDocProofSuite : Type 0 where
+  -- Pillar 1: Metrics & Word-Wrapping
+  pub p1_char_bound :
+    (w s : ℕ) → w ≤ MAX_AFM_WIDTH → s ≤ MAX_FONT_SIZE_CPT →
+    (afm_to_cpt w s ≤ 14616) × (afm_to_cpt w s < U32_MAX)
+  pub p1_char_pos :
+    (w s : ℕ) → MIN_AFM_WIDTH ≤ w → MIN_FONT_SIZE_CPT ≤ s →
+    (89 ≤ afm_to_cpt w s) × (0 < afm_to_cpt w s)
+  pub p1_run_overflow_free :
+    (ws : List ℕ) (s : ℕ) →
+    AllBounded MIN_AFM_WIDTH MAX_AFM_WIDTH ws →
+    length ws ≤ MAX_TEXT_RUN_LEN → s ≤ MAX_FONT_SIZE_CPT →
+    (sum_widths ws * s + 500 ≤ 957874176500) ×
+    (sum_widths ws * s + 500 < U64_MAX) ×
+    (afm_to_cpt (sum_widths ws) s ≤ 957874176) ×
+    (afm_to_cpt (sum_widths ws) s < U32_MAX)
+  pub p1_wrap_progress :
+    (max_w sep first_w : ℕ) (rest : List ℕ) →
+    let res = greedy_wrap_step max_w sep first_w rest in
+    (1 ≤ length res.0) ×
+    (length res.0 + length res.1 ≡ length (first_w ∷ rest)) ×
+    (length res.1 < length (first_w ∷ rest))
+  pub p1_unbreakable_500 :
+    (rest : List ℕ) →
+    let res = greedy_wrap_step 49928 278 507500 rest in
+    (1 ≤ length res.0) × (length res.1 < length (507500 ∷ rest))
+
+  -- Pillar 2: Zero-Crash Parser & Bounded Depth
+  pub p2_page_dims_valid :
+    (raw_w raw_h raw_m raw_f : ℕ) →
+    let d = make_page_dims raw_w raw_h raw_m raw_f in
+    ValidPageDims d × (5000 ≤ content_width d) × (5000 ≤ content_height d)
+  pub p2_slice_valid :
+    (buf_len chunk_len : ℕ) →
+    ValidSlice (buf_len + chunk_len) (alloc_slice buf_len chunk_len)
+  pub p2_depth_trace :
+    (d : ℕ) (ks : List DirectiveKind) → d ≤ 2 → run_depth d ks ≤ 2
+  pub p2_line_scan_term :
+    (pos input_len line_body_len : ℕ) → pos < input_len →
+    let pos' = scan_line_next pos input_len line_body_len in
+    (pos < pos') × (pos' ≤ input_len) × (input_len - pos' < input_len - pos)
+  pub p2_inline_scan_term :
+    (idx line_end tok_len : ℕ) → idx < line_end →
+    let idx' = scan_inline_next idx line_end tok_len in
+    (idx < idx') × (idx' ≤ line_end) × (line_end - idx' < line_end - idx)
+
+  -- Pillar 3: Layout Containment, Table Conservation, Pagination & Charts
+  pub p3_rounded_rect_fits :
+    (pw ph : ℕ) (rr : RoundedRect) → RoundedRectFits pw ph (clamp_rounded_rect pw ph rr)
+  pub p3_bezier_no_underflow :
+    (r : ℕ) → bezier_k r ≤ r
+  pub p3_table_uniform :
+    (n content_w : ℕ) → 1 ≤ n → n ≤ content_w →
+    let cols = distribute_uniform n content_w in
+    (length cols ≡ n) × (sum_list cols ≡ content_w) × AllGe 1 cols
+  pub p3_table_proportional :
+    (content_w : ℕ) (cols : List ℕ) →
+    1 ≤ length cols → AllGe 1 cols → sum_list cols ≤ content_w →
+    let res = absorb_remainder (content_w - sum_list cols) cols in
+    (length res ≡ length cols) × (sum_list res ≡ content_w) × AllGe 1 res
+  pub p3_pagination_finite :
+    (top bot : ℕ) (st : PageState) (bs : List ℕ) →
+    top < bot → CursorValid top bot st →
+    let final = paginate_all top bot st bs in
+    (final.row_idx ≡ st.row_idx + length bs) ×
+    CursorValid top bot final ×
+    (final.page_idx ≤ st.page_idx + length bs)
+  pub p3_chart_scaling :
+    (val max_bar_len max_val : ℕ) → val ≤ max_val → 0 < max_val →
+    scale_bar val max_bar_len max_val ≤ max_bar_len
+
+  -- Pillar 4: PDF 1.4 Framing & Xref Integrity
+  pub p4_y_flip_safe :
+    (page_h y h : ℕ) → y + h ≤ page_h →
+    (flip_y page_h y h ≤ page_h) ×
+    (flip_y page_h y h + h ≤ page_h) ×
+    (flip_y page_h y h + y + h ≡ page_h)
+  pub p4_xref_integrity :
+    (lens : List ℕ) → AllPos lens →
+    let res = emit_offsets PDF_HEADER_LEN lens in
+    (length res.0 ≡ length lens) ×
+    (res.1 ≡ PDF_HEADER_LEN + sum_lens lens) ×
+    rattledoc.Pdf.AllGe PDF_HEADER_LEN res.0 ×
+    AllLt res.1 res.0 ×
+    StrictlyIncreasing res.0
+  pub p4_xref_20_bytes :
+    (off10 gen5 : List ℕ) (tag : ℕ) →
+    length off10 ≡ 10 → length gen5 ≡ 5 →
+    length (make_xref_entry off10 gen5 tag) ≡ 20
+  pub p4_escape_len :
+    (bs : List ℕ) →
+    (length bs ≤ length (escape_pdf_string bs)) ×
+    (length (escape_pdf_string bs) ≤ 2 * length bs)
+  pub p4_escape_printable :
+    (bs : List ℕ) → AllPrintableAscii (escape_pdf_string bs)
+  pub p4_escape_safe :
+    (bs : List ℕ) → SafePdfEscaped (escape_pdf_string bs)
+
+  -- Pillar 5: Zero Framebuffer OOB Writes & Valid PNG Framing
+  pub p5_rgb_bounds :
+    (W H x y : ℕ) → x < W → y < H →
+    (rgb_index W x y + 2 < W * H * 3) × (rgb_index W x y + 3 ≤ W * H * 3)
+  pub p5_rgba_bounds :
+    (W H x y : ℕ) → x < W → y < H →
+    (rgba_index W x y + 3 < W * H * 4) × (rgba_index W x y + 4 ≤ W * H * 4)
+  pub p5_alpha_u8 :
+    (src dst alpha : ℕ) → src ≤ 255 → dst ≤ 255 → alpha ≤ 255 →
+    (src * alpha + dst * (255 - alpha) + 127 ≤ 65152) ×
+    (blend_channel src dst alpha ≤ 255)
+  pub p5_zlib_stored :
+    (len : ℕ) → len ≤ ZLIB_MAX_BLOCK →
+    (len + zlib_nlen len ≡ ZLIB_MAX_BLOCK) × (zlib_nlen len ≤ ZLIB_MAX_BLOCK)
+  pub p5_scanline_bounds :
+    (W H x y : ℕ) → x < W → y < H →
+    let stride = scanline_stride W in
+    let row_start = y * stride in
+    let pix_off = row_start + 1 + x * 3 in
+    (row_start < scanline_buf_size W H) ×
+    (row_start + stride ≤ scanline_buf_size W H) ×
+    (pix_off + 2 < scanline_buf_size W H)
+
+pub rattledoc_verified_suite : RattleDocProofSuite
+rattledoc_verified_suite =
+  record {
+    p1_char_bound = afm_to_cpt_single_char_bound;
+    p1_char_pos = afm_to_cpt_pos;
+    p1_run_overflow_free = afm_to_cpt_run_overflow_free;
+    p1_wrap_progress = greedy_wrap_strict_progress;
+    p1_unbreakable_500 = unbreakable_500_char_token_progress;
+    p2_page_dims_valid = make_page_dims_valid;
+    p2_slice_valid = alloc_slice_valid;
+    p2_depth_trace = parser_trace_depth_bounded;
+    p2_line_scan_term = line_scanner_measure_decreases;
+    p2_inline_scan_term = inline_scanner_measure_decreases;
+    p3_rounded_rect_fits = clamp_rounded_rect_fits;
+    p3_bezier_no_underflow = bezier_k_le_r;
+    p3_table_uniform = table_uniform_conservation;
+    p3_table_proportional = table_proportional_conservation;
+    p3_pagination_finite = pagination_all_finite;
+    p3_chart_scaling = chart_bar_scaling_bound;
+    p4_y_flip_safe = pdf_y_flip_safe;
+    p4_xref_integrity = pdf_xref_integrity;
+    p4_xref_20_bytes = xref_entry_exact_20_bytes;
+    p4_escape_len = escape_pdf_string_len_bound;
+    p4_escape_printable = escape_pdf_string_printable;
+    p4_escape_safe = escape_pdf_string_safe;
+    p5_rgb_bounds = rgb_framebuffer_in_bounds;
+    p5_rgba_bounds = rgba_framebuffer_in_bounds;
+    p5_alpha_u8 = alpha_blend_fits_u8;
+    p5_zlib_stored = zlib_stored_block_valid;
+    p5_scanline_bounds = scanline_row_and_pixel_in_bounds
+  }

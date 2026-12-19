@@ -1,0 +1,28 @@
+---
+mode: report
+page: a4
+margin: 48
+font_size: 10
+header: Header with (parens) and \backslashes\ and {page}/{pages}
+footer: Footer (((escaped))) \\ end | Page {page} of {pages}
+---
+
+# SupercalifragilisticexpialidociousMegaUltraHyperLongUnbreakableHeadingTokenWithoutAnySpaces0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz
+
+This paragraph contains a 500-character unbreakable URL/hash token and PDF string delimiter traps `(((\\\)))`: https://example.com/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa (end) \backslash\.
+
+:::columns 3
+NarrowColumnUnbreakableTokenAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+:::col
+NarrowColumnTwo(((((((((())))))))))\\\\\\\\\\01234567890123456789012345678901234567890123456789
+:::col
+Normal text next to huge tokens with **bold(parens)** and `code\slash` inline.
+:::
+
+:::chart hbar
+title: Extreme Bar Values (0 and huge)
+unit: ops
+Zero Bar | 0 | #2563EB
+Huge Bar | 999999999 | #16A34A
+Medium Bar | 123456789 | #D97706
+:::

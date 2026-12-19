@@ -1,0 +1,12 @@
+core /home/antigravity/rattle-upstream/rattle/library/core/src/lib.rt
+global /home/antigravity/rattle-upstream/rattle/library/global/src/lib.rt
+alloc /home/antigravity/rattle-upstream/rattle/library/alloc/src/lib.rt global
+bump /home/antigravity/rattle-upstream/rattle/library/bump/src/lib.rt
+os /home/antigravity/rattle-engine/crates/os/src/lib.rt global alloc
+model /home/antigravity/rattle-engine/crates/model/src/lib.rt global alloc
+metrics /home/antigravity/rattle-engine/crates/metrics/src/lib.rt global alloc model
+parser /home/antigravity/rattle-engine/crates/parser/src/lib.rt global alloc model
+layout /home/antigravity/rattle-engine/crates/layout/src/lib.rt global alloc model metrics
+pdf /home/antigravity/rattle-engine/crates/pdf/src/lib.rt global alloc model metrics
+png /home/antigravity/rattle-engine/crates/png/src/lib.rt global alloc model metrics
+cli /home/antigravity/rattle-engine/crates/cli/src/main.rt global alloc bump os model metrics parser layout pdf png

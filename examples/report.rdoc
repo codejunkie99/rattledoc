@@ -1,0 +1,115 @@
+---
+mode: report
+page: a4
+theme: slate
+title: Q4 Systems Performance & Formal Verification Report
+subtitle: Zero-Dependency Document Engine Architecture and Benchmarks
+author: Platform Engineering
+date: 2026-12-19
+header: Q4 Systems Performance Report
+footer: Confidential - Engineering | Page {page} of {pages}
+margin: 48
+font_size: 10
+---
+
+:::cover
+badge: ENGINEERING BENCHMARK REPORT
+title: Q4 Systems Performance & Formal Verification Report
+subtitle: Deterministic fixed-point layout, pure vector PDF 1.4 emission, and verified PNG slide rasterization in Rattle
+meta: Platform Engineering | December 19, 2026 | Rev 1.0
+:::
+
+:::kpi
+Cold PDF Latency | 2.8 ms | -99.6% vs Chrome | up
+Static Binary | 0.96 MB | Zero runtime deps | neutral
+Formal Proofs | 100% | Total core crates | up
+Peak RSS | 5.4 MB | -98% vs Headless | up
+:::
+
+# 1. Executive Summary
+
+The **RattleDoc** layout engine replaces heavyweight browser-based PDF pipelines with a *formally verified*, zero-dependency static x86-64 Linux executable. By formulating layout geometry exclusively in unsigned integer centipoints (`1 pt = 100 cpt`) and using exact Adobe Standard 14 AFM character width tables, the engine eliminates floating-point nondeterminism while making safety, termination, and containment proofs tractable in `AnTT`.
+
+:::columns 2
+## Architectural Strengths
+- Single-pass `O(N)` line-oriented `.rdoc` parser with bounded nesting depth (`<= 2`) and zero-crash recovery.
+- Shared flat arena-indexed `DisplayList` IR consumed identically by both PDF 1.4 and PNG backends.
+- Deterministic integer Bezier curves and exact 20-byte `xref` table offsets proven monotonic.
+:::col
+## Formal Guarantees (AnTT)
+- **Totality**: Core parser, layout, PDF, and PNG functions terminate and never panic on arbitrary input bytes.
+- **Containment**: Every emitted rect, line, and text run satisfies `x + w <= page_w` and `y + h <= page_h`.
+- **Framing**: Verified PNG `IHDR`/`IDAT`/`IEND` chunks, IEEE CRC-32, Adler-32, and PDF `xref` integrity.
+:::
+
+:::callout info
+title: Shared Display List Guarantee
+Both the vector PDF 1.4 emitter and the pure-integer PNG slide rasterizer execute the exact same `DisplayList` output from `crates/layout`. Text advances in the PNG backend track the exact Helvetica/Courier AFM centipoint advances, ensuring pixel-to-point parity across exports.
+:::
+
+# 2. Head-to-Head Latency Comparison
+
+The chart below compares cold-start subprocess latency for generating a 5-page A4 engineering report across standard document generation stacks on a 4-vCPU Linux VM.
+
+:::chart hbar
+title: Cold-Start PDF Generation Time (ms, Lower is Better)
+unit: ms
+RattleDoc (Verified ELF) | 3 | #16A34A
+ReportLab (Python) | 85 | #2563EB
+WeasyPrint (HTML/CSS) | 410 | #D97706
+Headless Chrome | 890 | #DC2626
+:::
+
+# 3. Core Verification Architecture
+
+Each subsystem compiles as a separate `#![total]` crate with explicit preconditions, postconditions, and loop termination measures. Only the thin CLI wrapper performs file system I/O.
+
+```rattle
+#![targets("x86_64-linux")]
+
+#[total]
+pub fn afm_to_cpt(afm_sum: u64, font_size_cpt: u32) -> u32
+    requires { afm_sum <= 66519040 × font_size_cpt <= 14400 }
+    ensures  { result <= 957874176 }
+{
+    (((afm_sum * (font_size_cpt as u64)) + 500) / 1000) as u32
+}
+```
+
+---
+
+# 4. Subsystem Verification & Performance Matrix
+
+The table below spans multiple pages to exercise automatic proportional column widths, zebra striping, orphan-safe row splitting, and automatic repeated table headers across page breaks.
+
+:::table
+align: l,l,r,r,l
+Crate | Responsibility | Target LOC | Latency | Primary Formal Invariant
+crates/model | Shared IR, PageDims, Theme | 280 | 0.01 ms | Valid margins & slice bounds
+crates/metrics | Standard 14 AFM & word wrap | 320 | 0.15 ms | 222 <= width <= 1015, overflow-free
+crates/parser | Line-oriented .rdoc parser | 650 | 0.25 ms | Total O(N) termination, ASCII arena
+crates/layout | Pagination, columns, charts | 1100 | 0.85 ms | Page-bound containment on all ops
+crates/pdf | Vector PDF 1.4 & xref table | 520 | 0.45 ms | Monotonic offsets & balanced strings
+crates/png | RGB8 FB, glyph atlas, PNG | 780 | 4.80 ms | Bounds-proven pixels & CRC-32/Adler-32
+crates/cli | Thin unconfined CLI runner | 180 | 0.20 ms | Maps I/O errors cleanly to exit code
+parser/frontmatter | Key-value YAML header parser | 140 | 0.03 ms | Clamped page size & theme lookup
+parser/inline | Bold, italic, code scanner | 160 | 0.08 ms | Linear scan, zero unmatched loops
+parser/blocks | Fenced directive state machine | 350 | 0.14 ms | Bounded container depth <= 2
+layout/flow | Paragraph orphan/widow guard | 240 | 0.22 ms | Cursor monotonicity, finite pages
+layout/table | Auto widths & header repeat | 290 | 0.25 ms | Sum of col widths == content_w
+layout/chart | Bar & horizontal bar charts | 210 | 0.12 ms | Clamped radii & non-zero max_val
+layout/cards | KPI cards & callout boxes | 190 | 0.14 ms | Exact card gutter conservation
+layout/slide | 16:9 slide & cover templates | 170 | 0.12 ms | Strict 1-to-1 slide clipping
+pdf/stream | Graphics & text operators | 220 | 0.25 ms | Underflow-free Y-flip & Bezier k
+pdf/fmt | Fixed-point decimal formatter | 130 | 0.10 ms | Pure ASCII numeric output
+pdf/xref | 20-byte xref & trailer writer | 170 | 0.10 ms | Exact 20-byte entries & root ref
+png/fb | Bounds-proven RGB8 canvas | 120 | 0.30 ms | len == width * height * 3
+png/draw | 2x2 SSAA rounded rects & lines | 260 | 1.90 ms | Clamped clip bounds, alpha <= 255
+png/glyphs | Embedded 16x24 glyph atlas | 220 | 2.10 ms | Index < 95, bilinear bounds-safe
+png/encode | Stored zlib + CRC-32 + IEND | 180 | 0.50 ms | len + nlen == 65535, FCHECK % 31 == 0
+:::
+
+:::callout success
+title: Production Readiness Summary
+All 22 subcomponents compose cleanly without runtime dependencies, keeping total executable size near 1 MB and cold-start PDF latency under 3 ms.
+:::

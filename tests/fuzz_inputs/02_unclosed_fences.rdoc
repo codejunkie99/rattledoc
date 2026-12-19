@@ -1,0 +1,25 @@
+---
+mode: report
+title: Unclosed Frontmatter Test
+subtitle: Missing closing triple-dash should not hang or panic
+
+# Heading Inside Unclosed Blocks
+
+Paragraph with **unclosed bold and *unclosed italic and `unclosed code and ***triple*** stars.
+
+:::columns 99
+## Col 1
+- Bullet with **nested `weird` *markers
+:::col
+:::callout warn
+title: Nested Callout Inside Column
+Body without closing fence
+:::table
+align: l,r,c,x,z,l,r
+Col A | Col B | Col C
+Row 1 | Only Two Cells
+Row 2 | A | B | C | D | Extra | Cells | Ignored
+```rust
+fn unclosed_code_block() {
+    let s = "((( \\\\ unclosed )";
+    // EOF reached while still inside code fence, table, callout, and columns

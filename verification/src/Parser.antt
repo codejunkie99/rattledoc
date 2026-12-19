@@ -1,0 +1,230 @@
+-- Pillar 2: Zero-Crash Parsing & Bounded Depth
+-- Formal verification of clamped PageDims invariants (no underflow / div-by-zero),
+-- arena slice validity & monotonic preservation, printable ASCII sanitization,
+-- bounded container nesting depth (<= 2), and strict linear scanner termination measures.
+
+from Prim.Native.Nat use max, min, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from native.Bool use eqb, leb, ltb
+from std.Bool use cond
+from std.List use List, [], ◌∷◌
+from std.Path use ◌≡◌
+
+-- ============================================================================
+-- 1. Clamped PageDims Invariant (No Underflow / Division-by-Zero in Layout)
+-- ============================================================================
+
+abbrev pub MIN_MARGIN_CPT : ℕ
+MIN_MARGIN_CPT = 1800
+
+abbrev pub MAX_MARGIN_CPT : ℕ
+MAX_MARGIN_CPT = 14400
+
+abbrev pub MIN_FONT_CPT : ℕ
+MIN_FONT_CPT = 700
+
+abbrev pub MAX_FONT_CPT : ℕ
+MAX_FONT_CPT = 2400
+
+abbrev pub MIN_PAGE_DIM_CPT : ℕ
+MIN_PAGE_DIM_CPT = 33800
+
+abbrev pub MAX_PAGE_DIM_CPT : ℕ
+MAX_PAGE_DIM_CPT = 200000
+
+abbrev pub clamp_nat : ℕ → ℕ → ℕ → ℕ
+clamp_nat lo hi x = min hi (max lo x)
+
+pub clamp_nat_bounds :
+  (lo hi x : ℕ) → lo ≤ hi →
+  (lo ≤ clamp_nat lo hi x) × (clamp_nat lo hi x ≤ hi)
+clamp_nat_bounds lo hi x h = (omega, omega)
+
+pub record PageDims : Type 0 where
+  pub width : ℕ
+  pub height : ℕ
+  pub margin : ℕ
+  pub font_size : ℕ
+
+abbrev pub content_width : PageDims → ℕ
+content_width d = d.width - 2 * d.margin
+
+abbrev pub content_height : PageDims → ℕ
+content_height d = d.height - 2 * d.margin
+
+abbrev pub ValidPageDims : PageDims → Type 0
+ValidPageDims d =
+  (MIN_MARGIN_CPT ≤ d.margin) ×
+  (d.margin ≤ MAX_MARGIN_CPT) ×
+  (MIN_FONT_CPT ≤ d.font_size) ×
+  (d.font_size ≤ MAX_FONT_CPT) ×
+  (2 * d.margin < d.width) ×
+  (2 * d.margin < d.height)
+
+-- Core positive viewport theorem: any valid PageDims guarantees strictly positive
+-- content_width and content_height with exact non-underflowing subtraction.
+pub valid_page_dims_pos_content :
+  (d : PageDims) → ValidPageDims d →
+  (0 < content_width d) ×
+  (0 < content_height d) ×
+  (content_width d + 2 * d.margin ≡ d.width) ×
+  (content_height d + 2 * d.margin ≡ d.height)
+valid_page_dims_pos_content d hv =
+  (omega hv.4, omega hv.5, omega hv.4, omega hv.5)
+
+-- Clamping constructor for arbitrary (possibly adversarial/zero/huge) frontmatter values
+abbrev pub make_page_dims : ℕ → ℕ → ℕ → ℕ → PageDims
+make_page_dims raw_w raw_h raw_margin raw_font =
+  record {
+    width = clamp_nat MIN_PAGE_DIM_CPT MAX_PAGE_DIM_CPT raw_w;
+    height = clamp_nat MIN_PAGE_DIM_CPT MAX_PAGE_DIM_CPT raw_h;
+    margin = clamp_nat MIN_MARGIN_CPT MAX_MARGIN_CPT raw_margin;
+    font_size = clamp_nat MIN_FONT_CPT MAX_FONT_CPT raw_font
+  }
+
+-- Clamping arbitrary inputs ALWAYS produces ValidPageDims with content box >= 5000 cpt (50 pt)
+pub make_page_dims_valid :
+  (raw_w raw_h raw_m raw_f : ℕ) →
+  let d = make_page_dims raw_w raw_h raw_m raw_f
+  in ValidPageDims d × (5000 ≤ content_width d) × (5000 ≤ content_height d)
+make_page_dims_valid raw_w raw_h raw_m raw_f =
+  ((omega, omega, omega, omega, omega, omega), omega, omega)
+
+-- Standard presets (A4, US Letter, 16:9 Widescreen Deck) are valid for ANY clamped margin
+abbrev pub preset_a4 : ℕ → ℕ → PageDims
+preset_a4 raw_m raw_f = make_page_dims 59528 84189 raw_m raw_f
+
+abbrev pub preset_letter : ℕ → ℕ → PageDims
+preset_letter raw_m raw_f = make_page_dims 61200 79200 raw_m raw_f
+
+abbrev pub preset_16x9 : ℕ → ℕ → PageDims
+preset_16x9 raw_m raw_f = make_page_dims 96000 54000 raw_m raw_f
+
+pub all_presets_positive_content :
+  (raw_m raw_f : ℕ) →
+  (0 < content_width (preset_a4 raw_m raw_f)) ×
+  (0 < content_height (preset_a4 raw_m raw_f)) ×
+  (0 < content_width (preset_letter raw_m raw_f)) ×
+  (0 < content_height (preset_letter raw_m raw_f)) ×
+  (0 < content_width (preset_16x9 raw_m raw_f)) ×
+  (0 < content_height (preset_16x9 raw_m raw_f))
+all_presets_positive_content raw_m raw_f = (omega, omega, omega, omega, omega, omega)
+
+-- ============================================================================
+-- 2. Flat Arena Slice Validity & Printable ASCII Sanitization
+-- ============================================================================
+
+pub record TextSlice : Type 0 where
+  pub start : ℕ
+  pub len : ℕ
+
+abbrev pub ValidSlice : ℕ → TextSlice → Type 0
+ValidSlice buf_len s = s.start + s.len ≤ buf_len
+
+-- Appending a new chunk of length `chunk_len` to an arena of length `buf_len`
+abbrev pub alloc_slice : ℕ → ℕ → TextSlice
+alloc_slice buf_len chunk_len = record { start = buf_len; len = chunk_len }
+
+pub alloc_slice_valid :
+  (buf_len chunk_len : ℕ) →
+  ValidSlice (buf_len + chunk_len) (alloc_slice buf_len chunk_len)
+alloc_slice_valid buf_len chunk_len = omega
+
+-- Monotonicity: appending future bytes to the arena preserves validity of all earlier slices
+pub slice_preserved_on_append :
+  (buf_len extra : ℕ) (s : TextSlice) →
+  ValidSlice buf_len s →
+  ValidSlice (buf_len + extra) s
+slice_preserved_on_append buf_len extra s h = omega h
+
+-- Taking a subslice (off, sub_len) inside an existing valid slice remains valid
+pub subslice_valid :
+  (buf_len off sub_len : ℕ) (s : TextSlice) →
+  ValidSlice buf_len s →
+  off + sub_len ≤ s.len →
+  ValidSlice buf_len (record { start = s.start + off; len = sub_len })
+subslice_valid buf_len off sub_len s hv hsub = omega (hv, hsub)
+
+-- Printable ASCII sanitization: every byte stored in text_arena lies in 32..=126
+abbrev pub sanitize_ascii : ℕ → ℕ
+sanitize_ascii b = cond (leb 32 b) (cond (leb b 126) b 32) 32
+
+pub sanitize_ascii_printable :
+  (b : ℕ) → (32 ≤ sanitize_ascii b) × (sanitize_ascii b ≤ 126)
+sanitize_ascii_printable b = grind
+
+-- ============================================================================
+-- 3. Bounded Container Nesting Depth (depth <= 2)
+-- ============================================================================
+
+pub data DirectiveKind : Type 0 where
+  DirColumns : DirectiveKind   -- :::columns N (outer container only, depth 0 -> 1)
+  DirFence : DirectiveKind     -- :::table / :::kpi / :::chart / :::callout / ``` (leaf fence, depth < 2 -> depth + 1)
+  DirClose : DirectiveKind     -- ::: / ``` closing fence (decrements depth, saturating at 0)
+  DirPlain : DirectiveKind     -- headings, paragraphs, bullets, unknown lines (preserves depth)
+
+-- State transition for container nesting depth:
+-- Depth 0 -> DirColumns enters 1, DirFence enters 1.
+-- Depth 1 -> DirFence enters 2; nested DirColumns falls back to text (stays 1).
+-- Depth 2 -> Any open falls back to text (stays 2); DirClose returns to 1.
+abbrev pub next_depth : ℕ → DirectiveKind → ℕ
+next_depth d DirColumns = cond (eqb d 0) 1 d
+next_depth d DirFence = cond (ltb d 2) (d + 1) d
+next_depth d DirClose = d - 1
+next_depth d DirPlain = d
+
+-- Depth invariant theorem: starting from any depth <= 2, EVERY directive transition
+-- preserves depth <= 2 (zero unbounded recursion / stack overflow!).
+pub parser_depth_bounded :
+  (d : ℕ) (k : DirectiveKind) → d ≤ 2 → next_depth d k ≤ 2
+parser_depth_bounded d DirColumns hd = grind
+parser_depth_bounded d DirFence hd = grind
+parser_depth_bounded d DirClose hd = omega hd
+parser_depth_bounded d DirPlain hd = hd
+
+-- Inductive trace depth bound: ANY sequence of directives starting from depth <= 2 stays <= 2
+abbrev pub run_depth : ℕ → List DirectiveKind → ℕ
+run_depth d [] = d
+run_depth d (k ∷ ks) = run_depth (next_depth d k) ks
+
+pub parser_trace_depth_bounded :
+  (d : ℕ) (ks : List DirectiveKind) → d ≤ 2 → run_depth d ks ≤ 2
+parser_trace_depth_bounded d [] hd = hd
+parser_trace_depth_bounded d (k ∷ ks) hd =
+  parser_trace_depth_bounded (next_depth d k) ks (parser_depth_bounded d k hd)
+
+-- ============================================================================
+-- 4. Linear Scanner Termination Measures (Outer Line & Inner Inline Span)
+-- ============================================================================
+
+-- Outer line scanner step: given current byte offset `pos < input_len` and
+-- `line_body_len` bytes before '\n' (or EOF), advancing past the line plus delimiter
+-- takes `step = min (input_len - pos) (line_body_len + 1)` bytes.
+abbrev pub scan_line_next : ℕ → ℕ → ℕ → ℕ
+scan_line_next pos input_len line_body_len =
+  pos + min (input_len - pos) (line_body_len + 1)
+
+-- Outer line scanner termination theorem:
+-- On every step while pos < input_len, the termination measure (input_len - pos)
+-- strictly decreases and pos' never overshoots input_len.
+pub line_scanner_measure_decreases :
+  (pos input_len line_body_len : ℕ) →
+  pos < input_len →
+  let pos' = scan_line_next pos input_len line_body_len
+  in (pos < pos') × (pos' ≤ input_len) × (input_len - pos' < input_len - pos)
+line_scanner_measure_decreases pos input_len line_body_len hlt = (omega, omega, omega)
+
+-- Inline span scanner step (**bold**, *italic*, `code`, or plain byte):
+-- Consumes `tok_len` in {1, 2} bytes (clamped to remaining line bytes).
+abbrev pub scan_inline_next : ℕ → ℕ → ℕ → ℕ
+scan_inline_next idx line_end tok_len =
+  idx + min (line_end - idx) (max 1 tok_len)
+
+-- Inline span scanner termination theorem:
+-- On every token step while idx < line_end, (line_end - idx) strictly decreases
+-- and idx' stays within line_end (guaranteed O(N) termination even on unmatched delimiters).
+pub inline_scanner_measure_decreases :
+  (idx line_end tok_len : ℕ) →
+  idx < line_end →
+  let idx' = scan_inline_next idx line_end tok_len
+  in (idx < idx') × (idx' ≤ line_end) × (line_end - idx' < line_end - idx)
+inline_scanner_measure_decreases idx line_end tok_len hlt = (omega, omega, omega)

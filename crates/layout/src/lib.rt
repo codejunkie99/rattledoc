@@ -1,0 +1,35 @@
+#![targets("x86_64-linux")]
+#![total]
+
+mod blocks;
+mod cards;
+mod chart;
+mod chrome;
+mod cursor;
+mod invoice;
+mod table;
+mod text;
+
+use model::{DisplayList, Document};
+use crate::blocks::layout_block;
+use crate::chrome::apply_chrome;
+use crate::cursor::LayoutCtx;
+
+pub use crate::chart::scale_bar;
+pub use crate::table::compute_col_widths;
+
+/// Lays out a parsed RattleDoc `Document` into a backend-agnostic `DisplayList`
+/// using pure unsigned integer centipoint geometry (`1 pt = 100 cpt`).
+/// Always emits at least 1 page and clamps every primitive strictly within page bounds.
+pub fn layout_document(doc: &Document) -> DisplayList
+    ensures { 1 ≤ length result.pages }
+{
+    let mut ctx = LayoutCtx::new(doc);
+    let mut i: usize = 0;
+    while i < doc.blocks.len() {
+        layout_block(&mut ctx, doc, doc.blocks[i]);
+        i += 1;
+    }
+    apply_chrome(&mut ctx, doc);
+    ctx.dl
+}

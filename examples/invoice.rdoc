@@ -1,0 +1,44 @@
+---
+mode: invoice
+page: a4
+theme: slate
+title: INVOICE
+footer: Acme Verified Systems Inc. | billing@acme-verified.io | Page {page} of {pages}
+margin: 48
+font_size: 10
+---
+
+:::invoice
+number: INV-2026-0419
+issued: 2026-12-19
+due: 2027-01-18
+currency: $
+from: Acme Verified Systems Inc.; 548 Market Street, Suite 400; San Francisco, CA 94104; EIN 84-2910482
+to: Orbital Robotics Corporation; Attn: Accounts Payable; 1200 Innovation Parkway; Austin, TX 78701
+terms: Net 30 via ACH or Domestic Wire Transfer
+:::
+
+---
+
+# Line Items
+
+:::table
+align: l,r,r,r
+Description | Qty | Unit Price | Amount
+Formal Verification Audit - Core Layout Engine | 40 hrs | $250.00 | $10,000.00
+RattleDoc Enterprise License (Annual Site Seat) | 1 | $4,800.00 | $4,800.00
+PDF 1.4 & PNG Rasterizer Custom Theme Integration | 12 hrs | $200.00 | $2,400.00
+On-Call Verification & CI Pipeline Support (Q1) | 1 | $1,500.00 | $1,500.00
+:::
+
+:::totals
+Subtotal | $18,700.00
+Volume Discount (5%) | -$935.00
+Sales Tax (8.25%) | $1,465.61
+Total Due | $19,230.61
+:::
+
+:::callout quote
+title: Payment Instructions & Remittance
+Please include invoice number **INV-2026-0419** in the wire memo field. Domestic Wire / ACH Routing: `021000021`, Account: `8842-1904-22` (Silicon Valley Commercial Bank). Late balances accrue `1.5%` monthly after the due date.
+:::

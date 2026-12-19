@@ -1,0 +1,32 @@
+#![targets("x86_64-linux")]
+#![total]
+
+mod blocks;
+mod fenced;
+mod frontmatter;
+mod inline;
+mod util;
+
+use model::Document;
+
+/// Parses RattleDoc v1 (`.rdoc`) bytes into a flat arena-indexed `Document`.
+/// Guaranteed total, panic-free, bounded nesting depth (`<= 2`), and valid `PageDims`.
+pub fn parse_document(input: &[u8]) -> Document
+    ensures {
+        20000 ≤ result.meta.dims.width × result.meta.dims.width ≤ 200000
+        × 20000 ≤ result.meta.dims.height × result.meta.dims.height ≤ 200000
+        × 1800 ≤ result.meta.dims.margin × result.meta.dims.margin ≤ 14400
+        × 700 ≤ result.meta.dims.font_size × result.meta.dims.font_size ≤ 2400
+        × 2 * result.meta.dims.margin < result.meta.dims.width
+        × 2 * result.meta.dims.margin < result.meta.dims.height
+    }
+{
+    let mut doc = Document::new();
+    let mut start: usize = 0;
+    if input.len() >= 3 && input[0] == 0xEF && input[1] == 0xBB && input[2] == 0xBF {
+        start = 3;
+    }
+    let body_start = frontmatter::parse_frontmatter(&mut doc, input, start);
+    blocks::parse_body(&mut doc, input, body_start);
+    doc
+}

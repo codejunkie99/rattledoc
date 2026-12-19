@@ -1,0 +1,139 @@
+#![targets("x86_64-linux")]
+
+use alloc::vec::Vec;
+use bump::PerThread;
+use model::DisplayList;
+
+#[global_allocator]
+static HEAP: PerThread = PerThread;
+
+fn bytes_eq(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut i: usize = 0;
+    while i < a.len() {
+        if a[i] != b[i] {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+fn print_usage() {
+    os::write_stdout(b"rattle-doc 0.1.0 (Anthropic Rattle verified layout engine)\n");
+    os::write_stdout(b"Usage:\n");
+    os::write_stdout(b"  rattle-doc --pdf  <in.rdoc|-> <out.pdf|->\n");
+    os::write_stdout(b"  rattle-doc --png  <in.rdoc|-> <out_dir>   (out_dir must exist)\n");
+    os::write_stdout(b"  rattle-doc --both <in.rdoc|-> <out.pdf|-> <out_dir>  (out_dir must exist)\n");
+    os::write_stdout(b"  rattle-doc --version\n");
+    os::write_stdout(b"  rattle-doc --help\n");
+}
+
+fn read_input(path: &[u8]) -> Result<Vec<u8>, u32> {
+    if bytes_eq(path, b"-") {
+        Ok(os::read_stdin())
+    } else {
+        os::read_file(path)
+    }
+}
+
+fn write_pdf_out(out_path: &[u8], dl: &DisplayList) -> bool {
+    let bytes = pdf::emit_pdf(dl);
+    if bytes_eq(out_path, b"-") {
+        os::write_stdout(&bytes)
+    } else {
+        match os::write_file(out_path, &bytes) {
+            Ok(()) => true,
+            Err(_) => {
+                os::write_stderr(b"error: failed to write PDF output file\n");
+                false
+            }
+        }
+    }
+}
+
+fn write_png_dir(out_dir: &[u8], dl: &DisplayList) -> bool {
+    let count = dl.pages.len();
+    let mut i: usize = 0;
+    while i < count {
+        let (pw, ph) = png::default_pixel_dims(&dl.pages[i]);
+        let png_bytes = png::render_page_png(dl, i, pw, ph);
+        let slide_path = os::join_slide_path(out_dir, (i + 1) as u32);
+        match os::write_file(&slide_path, &png_bytes) {
+            Ok(()) => {}
+            Err(_) => {
+                os::write_stderr(b"error: failed to write PNG slide (ensure output directory exists)\n");
+                return false;
+            }
+        }
+        i += 1;
+    }
+    true
+}
+
+fn run_pipeline(in_path: &[u8], do_pdf: bool, pdf_out: &[u8], do_png: bool, png_dir: &[u8]) -> u8 {
+    let input = match read_input(in_path) {
+        Ok(bytes) => bytes,
+        Err(_) => {
+            os::write_stderr(b"error: failed to read input file\n");
+            return 1;
+        }
+    };
+    let doc = parser::parse_document(&input);
+    let dl = layout::layout_document(&doc);
+
+    if do_pdf {
+        if !write_pdf_out(pdf_out, &dl) {
+            return 1;
+        }
+    }
+    if do_png {
+        if !write_png_dir(png_dir, &dl) {
+            return 1;
+        }
+    }
+    0
+}
+
+fn main() -> u8 {
+    let args = os::get_args();
+    if args.len() < 2 {
+        print_usage();
+        return 1;
+    }
+    let cmd = args[1];
+    if bytes_eq(cmd, b"--help") || bytes_eq(cmd, b"-h") {
+        print_usage();
+        return 0;
+    }
+    if bytes_eq(cmd, b"--version") || bytes_eq(cmd, b"-V") {
+        os::write_stdout(b"rattle-doc 0.1.0 (Anthropic Rattle verified layout engine)\n");
+        return 0;
+    }
+    if bytes_eq(cmd, b"--pdf") {
+        if args.len() != 4 {
+            os::write_stderr(b"error: usage: rattle-doc --pdf <in.rdoc|-> <out.pdf|->\n");
+            return 1;
+        }
+        return run_pipeline(args[2], true, args[3], false, b"");
+    }
+    if bytes_eq(cmd, b"--png") {
+        if args.len() != 4 {
+            os::write_stderr(b"error: usage: rattle-doc --png <in.rdoc|-> <out_dir>\n");
+            return 1;
+        }
+        return run_pipeline(args[2], false, b"", true, args[3]);
+    }
+    if bytes_eq(cmd, b"--both") {
+        if args.len() != 5 {
+            os::write_stderr(b"error: usage: rattle-doc --both <in.rdoc|-> <out.pdf|-> <out_dir>\n");
+            return 1;
+        }
+        return run_pipeline(args[2], true, args[3], true, args[4]);
+    }
+
+    os::write_stderr(b"error: unknown flag (run with --help)\n");
+    1
+}

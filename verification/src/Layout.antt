@@ -1,0 +1,341 @@
+-- Pillar 3: Zero Layout Crashes, Page Containment, Table Conservation, Pagination & Charts
+-- Formal verification of:
+--   1. Rect & RoundedRect page-bound containment and total clamping combinators
+--   2. Bezier handle offset underflow-freedom for rounded rectangles
+--   3. Table column-width distribution conservation (uniform + general remainder absorption)
+--   4. Pagination forward-progress, cursor invariant & finite page bound
+--   5. Vector bar chart scaling bounds & zero out-of-bounds drawing
+
+from Prim.Native.Nat use min, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from native.Bool use leb, ltb
+from native.List use length
+from native.Nat use
+    div-add-mod, div-le_of_le-mul, le-div_iff_mul-le, mod-lt, mul-div_cancel, mul-le-mul_right,
+    suc-mul
+from std.Bool use cond
+from std.List use List, [], ◌∷◌
+from std.Path use refl, ◌∙◌, ◌≡◌
+
+-- ============================================================================
+-- 1. Rect / RoundedRect Page-Bound Containment & Clamping Combinators
+-- ============================================================================
+
+pub record Rect : Type 0 where
+  pub x : ℕ
+  pub y : ℕ
+  pub w : ℕ
+  pub h : ℕ
+
+pub record RoundedRect : Type 0 where
+  pub x : ℕ
+  pub y : ℕ
+  pub w : ℕ
+  pub h : ℕ
+  pub r : ℕ
+
+abbrev pub RectFits : ℕ → ℕ → Rect → Type 0
+RectFits page_w page_h rc = (rc.x + rc.w ≤ page_w) × (rc.y + rc.h ≤ page_h)
+
+abbrev pub RoundedRectFits : ℕ → ℕ → RoundedRect → Type 0
+RoundedRectFits page_w page_h rr =
+  (rr.x + rr.w ≤ page_w) ×
+  (rr.y + rr.h ≤ page_h) ×
+  (2 * rr.r ≤ min rr.w rr.h)
+
+-- Total clamping combinators (safe on arbitrary out-of-bounds coordinates / radii)
+abbrev pub clamp_rect : ℕ → ℕ → Rect → Rect
+clamp_rect page_w page_h rc =
+  let cx = min rc.x page_w in
+  let cy = min rc.y page_h in
+  let cw = min rc.w (page_w - cx) in
+  let ch = min rc.h (page_h - cy) in
+  record { x = cx; y = cy; w = cw; h = ch }
+
+abbrev pub clamp_radius : ℕ → ℕ → ℕ → ℕ
+clamp_radius r w h = min r (min (w / 2) (h / 2))
+
+abbrev pub clamp_rounded_rect : ℕ → ℕ → RoundedRect → RoundedRect
+clamp_rounded_rect page_w page_h rr =
+  let base = clamp_rect page_w page_h (record { x = rr.x; y = rr.y; w = rr.w; h = rr.h }) in
+  let cr = clamp_radius rr.r base.w base.h in
+  record { x = base.x; y = base.y; w = base.w; h = base.h; r = cr }
+
+-- Theorem: clamp_rect ALWAYS produces a page-contained rectangle for arbitrary inputs
+pub clamp_rect_fits :
+  (page_w page_h : ℕ) (rc : Rect) →
+  RectFits page_w page_h (clamp_rect page_w page_h rc)
+clamp_rect_fits page_w page_h rc = (omega, omega)
+
+-- Theorem: clamp_radius ALWAYS satisfies 2 * r <= w, 2 * r <= h, and 2 * r <= min w h
+pub clamp_radius_valid :
+  (r w h : ℕ) →
+  (2 * clamp_radius r w h ≤ w) ×
+  (2 * clamp_radius r w h ≤ h) ×
+  (2 * clamp_radius r w h ≤ min w h)
+clamp_radius_valid r w h = (omega, omega, omega)
+
+-- Theorem: clamp_rounded_rect ALWAYS satisfies RoundedRectFits for arbitrary inputs
+pub clamp_rounded_rect_fits :
+  (page_w page_h : ℕ) (rr : RoundedRect) →
+  RoundedRectFits page_w page_h (clamp_rounded_rect page_w page_h rr)
+clamp_rounded_rect_fits page_w page_h rr = (omega, omega, omega)
+
+-- Bezier handle offset k = (r * 5523 + 5000) / 10000 (ARCHITECTURE.md §3.3):
+-- Always satisfies k <= r, guaranteeing zero underflow in PDF cubic Bezier coordinates
+-- (x0 + r - k), (y0 + r - k), (x1 - r + k), (y1 - r + k).
+abbrev pub bezier_k : ℕ → ℕ
+bezier_k r = (r * 5523 + 5000) / 10000
+
+pub bezier_k_le_r : (r : ℕ) → bezier_k r ≤ r
+bezier_k_le_r r = omega
+
+-- ============================================================================
+-- 2. Table Column-Width Distribution Conservation Theorem
+-- ============================================================================
+
+abbrev pub sum_list : List ℕ → ℕ
+sum_list [] = 0
+sum_list (x ∷ xs) = x + sum_list xs
+
+pub data AllGe (lo : ℕ) : List ℕ → Type 0 where
+  ag_nil : AllGe lo []
+  ag_cons : {x : ℕ} {xs : List ℕ} → lo ≤ x → AllGe lo xs → AllGe lo (x ∷ xs)
+
+-- Build n columns where the first `rem` columns receive `base + 1` and the rest receive `base`
+abbrev pub build_cols : ℕ → ℕ → ℕ → List ℕ
+build_cols zero base rem = []
+build_cols (suc k) base zero = base ∷ build_cols k base zero
+build_cols (suc k) base (suc r) = (base + 1) ∷ build_cols k base r
+
+-- Uniform distribution of `content_w` across `n` columns with remainder absorption
+abbrev pub distribute_uniform : ℕ → ℕ → List ℕ
+distribute_uniform n content_w = build_cols n (content_w / n) (content_w % n)
+
+pub build_cols_len : (k base rem : ℕ) → length (build_cols k base rem) ≡ k
+build_cols_len zero base rem = refl
+build_cols_len (suc k) base zero = omega (build_cols_len k base zero)
+build_cols_len (suc k) base (suc r) = omega (build_cols_len k base r)
+
+pub build_cols_sum :
+  (k base rem : ℕ) → rem ≤ k →
+  sum_list (build_cols k base rem) ≡ k * base + rem
+build_cols_sum zero base zero _ = omega
+build_cols_sum zero base (suc r) h = absurd omega
+build_cols_sum (suc k) base zero _ =
+  let ih = build_cols_sum k base zero omega in
+  let hm : suc k * base ≡ k * base + base = suc-mul k base in
+  omega (ih, hm)
+build_cols_sum (suc k) base (suc r) h =
+  let ih = build_cols_sum k base r omega in
+  let hm : suc k * base ≡ k * base + base = suc-mul k base in
+  omega (ih, hm)
+
+pub build_cols_all_ge :
+  (k base rem lo : ℕ) → lo ≤ base →
+  AllGe lo (build_cols k base rem)
+build_cols_all_ge zero base rem lo _ = ag_nil
+build_cols_all_ge (suc k) base zero lo hlo =
+  ag_cons hlo (build_cols_all_ge k base zero lo hlo)
+build_cols_all_ge (suc k) base (suc r) lo hlo =
+  ag_cons (omega hlo) (build_cols_all_ge k base r lo hlo)
+
+-- Uniform table column-width distribution conservation theorem:
+-- Given n >= 1 columns and content_w >= n:
+--   1. length == n
+--   2. sum(col_widths) == content_w (exact conservation, zero pixel/cpt drift!)
+--   3. every col_w >= 1
+pub table_uniform_conservation :
+  (n content_w : ℕ) →
+  1 ≤ n →
+  n ≤ content_w →
+  let cols = distribute_uniform n content_w in
+  (length cols ≡ n) ×
+  (sum_list cols ≡ content_w) ×
+  AllGe 1 cols
+table_uniform_conservation n content_w hn hcw =
+  let hrem_lt : content_w % n < n = mod-lt content_w omega in
+  let hrem_le : content_w % n ≤ n = omega hrem_lt in
+  let hsum1 : sum_list (distribute_uniform n content_w) ≡ n * (content_w / n) + content_w % n =
+    build_cols_sum n (content_w / n) (content_w % n) hrem_le in
+  let hdivmod : n * (content_w / n) + content_w % n ≡ content_w = div-add-mod content_w n in
+  let hbase : 1 ≤ content_w / n = (le-div_iff_mul-le {k = n} {x = 1} {y = content_w} omega).1 (omega hcw) in
+  (build_cols_len n (content_w / n) (content_w % n),
+   hsum1 ∙ hdivmod,
+   build_cols_all_ge n (content_w / n) (content_w % n) 1 hbase)
+
+-- General proportional table remainder absorption:
+-- Given any existing positive column list `cols` with sum(cols) <= content_w,
+-- add `q` to every column and `+1` to the first `r` columns (where rem = content_w - sum(cols),
+-- q = rem / length cols, r = rem % length cols).
+abbrev pub add_each_with_rem : ℕ → ℕ → List ℕ → List ℕ
+add_each_with_rem q r [] = []
+add_each_with_rem q zero (c ∷ cs) = (c + q) ∷ add_each_with_rem q zero cs
+add_each_with_rem q (suc r) (c ∷ cs) = (c + q + 1) ∷ add_each_with_rem q r cs
+
+abbrev pub absorb_remainder : ℕ → List ℕ → List ℕ
+absorb_remainder rem cols =
+  let n = length cols in
+  add_each_with_rem (rem / n) (rem % n) cols
+
+pub add_each_len : (q r : ℕ) (cs : List ℕ) → length (add_each_with_rem q r cs) ≡ length cs
+add_each_len q r [] = refl
+add_each_len q zero (c ∷ cs) = omega (add_each_len q zero cs)
+add_each_len q (suc r) (c ∷ cs) = omega (add_each_len q r cs)
+
+pub add_each_sum :
+  (q r : ℕ) (cs : List ℕ) → r ≤ length cs →
+  sum_list (add_each_with_rem q r cs) ≡ sum_list cs + length cs * q + r
+add_each_sum q zero [] _ = omega
+add_each_sum q (suc r) [] h = absurd omega
+add_each_sum q zero (c ∷ cs) _ =
+  let ih = add_each_sum q zero cs omega in
+  let hm : suc (length cs) * q ≡ length cs * q + q = suc-mul (length cs) q in
+  omega (ih, hm)
+add_each_sum q (suc r) (c ∷ cs) h =
+  let ih = add_each_sum q r cs omega in
+  let hm : suc (length cs) * q ≡ length cs * q + q = suc-mul (length cs) q in
+  omega (ih, hm)
+
+pub add_each_all_ge :
+  (q r lo : ℕ) (cs : List ℕ) → AllGe lo cs → AllGe lo (add_each_with_rem q r cs)
+add_each_all_ge q r lo [] ag_nil = ag_nil
+add_each_all_ge q zero lo (c ∷ cs) (ag_cons hc rest) =
+  ag_cons (omega hc) (add_each_all_ge q zero lo cs rest)
+add_each_all_ge q (suc r) lo (c ∷ cs) (ag_cons hc rest) =
+  ag_cons (omega hc) (add_each_all_ge q r lo cs rest)
+
+-- General proportional table conservation theorem:
+-- For ANY non-empty column list `cols` with all col >= 1 and sum(cols) <= content_w,
+-- absorbing `rem = content_w - sum(cols)` produces exact `sum == content_w`, preserves
+-- column count, and keeps every `col >= 1`!
+pub table_proportional_conservation :
+  (content_w : ℕ) (cols : List ℕ) →
+  1 ≤ length cols →
+  AllGe 1 cols →
+  sum_list cols ≤ content_w →
+  let res = absorb_remainder (content_w - sum_list cols) cols in
+  (length res ≡ length cols) ×
+  (sum_list res ≡ content_w) ×
+  AllGe 1 res
+table_proportional_conservation content_w cols hlen hall hle =
+  let rem = content_w - sum_list cols in
+  let n = length cols in
+  let hrem_lt : rem % n < n = mod-lt rem omega in
+  let hsum1 : sum_list (absorb_remainder rem cols) ≡ sum_list cols + n * (rem / n) + rem % n =
+    add_each_sum (rem / n) (rem % n) cols (omega hrem_lt) in
+  let hdivmod : n * (rem / n) + rem % n ≡ rem = div-add-mod rem n in
+  (add_each_len (rem / n) (rem % n) cols,
+   omega (hsum1, hdivmod, hle),
+   add_each_all_ge (rem / n) (rem % n) 1 cols hall)
+
+-- ============================================================================
+-- 3. Pagination Forward-Progress & Termination Theorem
+-- ============================================================================
+
+pub record PageState : Type 0 where
+  pub page_idx : ℕ
+  pub cursor_y : ℕ
+  pub row_idx : ℕ
+
+abbrev pub CursorValid : ℕ → ℕ → PageState → Type 0
+CursorValid top bot st = (top ≤ st.cursor_y) × (st.cursor_y ≤ bot)
+
+-- Single pagination placement step for a block/row of height `block_h`:
+--   Case 1: fits on current page (cursor_y + block_h <= bot) -> place here, advance row_idx.
+--   Case 2: doesn't fit AND cursor_y > top -> break to fresh page, place at top (clamped to bot), advance row_idx.
+--   Case 3: doesn't fit AND cursor_y == top (oversized single block > content_h) ->
+--           emit clamped on current fresh page (cursor_y = bot), advance row_idx!
+abbrev pub paginate_step : ℕ → ℕ → PageState → ℕ → PageState
+paginate_step top bot st block_h =
+  cond (leb (st.cursor_y + block_h) bot)
+    (record { page_idx = st.page_idx; cursor_y = st.cursor_y + block_h; row_idx = st.row_idx + 1 })
+    (cond (ltb top st.cursor_y)
+      (record { page_idx = st.page_idx + 1; cursor_y = min bot (top + block_h); row_idx = st.row_idx + 1 })
+      (record { page_idx = st.page_idx; cursor_y = bot; row_idx = st.row_idx + 1 }))
+
+-- Pagination forward-progress, cursor safety & finite-page theorem:
+-- Even if `block_h > bot - top`, EVERY step strictly advances `row_idx` (decreasing remaining
+-- rows `total_rows - row_idx`), preserves `top <= cursor_y <= bot`, and adds at most 1 page.
+pub pagination_forward_progress :
+  (top bot total_rows block_h : ℕ) (st : PageState) →
+  top < bot →
+  CursorValid top bot st →
+  st.row_idx < total_rows →
+  let st' = paginate_step top bot st block_h in
+  (st.row_idx < st'.row_idx) ×
+  (total_rows - st'.row_idx < total_rows - st.row_idx) ×
+  CursorValid top bot st' ×
+  (st'.page_idx ≤ st.page_idx + 1)
+pagination_forward_progress top bot total_rows block_h st htb hcur hrow =
+  (grind, grind, (grind, grind), grind)
+
+-- Multi-step pagination over an arbitrary list of block heights (including oversized blocks > bot - top)
+abbrev pub paginate_all : ℕ → ℕ → PageState → List ℕ → PageState
+paginate_all top bot st [] = st
+paginate_all top bot st (h ∷ hs) = paginate_all top bot (paginate_step top bot st h) hs
+
+-- Finite page count & full row completion theorem across any sequence of blocks:
+-- After processing all `bs`, row_idx advances by exact `length bs`, cursor stays valid,
+-- and page_idx <= initial page_idx + length bs (strictly finite page count!).
+pub pagination_all_finite :
+  (top bot : ℕ) (st : PageState) (bs : List ℕ) →
+  top < bot →
+  CursorValid top bot st →
+  let final = paginate_all top bot st bs in
+  (final.row_idx ≡ st.row_idx + length bs) ×
+  CursorValid top bot final ×
+  (final.page_idx ≤ st.page_idx + length bs)
+pagination_all_finite top bot st [] htb hcur = (omega, hcur, omega)
+pagination_all_finite top bot st (h ∷ hs) htb hcur =
+  let st1 = paginate_step top bot st h in
+  let hrow1 : st1.row_idx ≡ st.row_idx + 1 = grind in
+  let hcur1 : CursorValid top bot st1 = (grind, grind) in
+  let hpg1 : st1.page_idx ≤ st.page_idx + 1 = grind in
+  let ih = pagination_all_finite top bot st1 hs htb hcur1 in
+  (omega (ih.0, hrow1), ih.1, omega (ih.2, hpg1))
+
+-- ============================================================================
+-- 4. Vector Bar Chart Scaling Theorem
+-- ============================================================================
+
+abbrev pub scale_bar : ℕ → ℕ → ℕ → ℕ
+scale_bar val max_bar_len max_val = (val * max_bar_len) / max_val
+
+-- Core chart bar scaling theorem:
+-- Whenever val <= max_val and max_val > 0, bar_len = (val * max_bar_len) / max_val <= max_bar_len.
+pub chart_bar_scaling_bound :
+  (val max_bar_len max_val : ℕ) →
+  val ≤ max_val →
+  0 < max_val →
+  scale_bar val max_bar_len max_val ≤ max_bar_len
+chart_bar_scaling_bound val max_bar_len max_val hle hpos =
+  let h1 : val * max_bar_len ≤ max_val * max_bar_len = mul-le-mul_right max_bar_len hle in
+  div-le_of_le-mul max_val h1
+
+-- Full-value bar reaches exact max_bar_len
+pub chart_bar_scaling_full :
+  (max_bar_len max_val : ℕ) →
+  0 < max_val →
+  scale_bar max_bar_len max_val max_val ≡ max_bar_len
+chart_bar_scaling_full max_bar_len max_val hpos =
+  mul-div_cancel max_bar_len hpos
+
+-- Zero-value bar has zero length
+pub chart_bar_scaling_zero :
+  (max_bar_len max_val : ℕ) →
+  scale_bar 0 max_bar_len max_val ≡ 0
+chart_bar_scaling_zero max_bar_len max_val = grind
+
+-- End-to-end chart bar containment: a bar placed inside a valid plot area
+-- ALWAYS fits within the page bounds!
+pub chart_bar_fits_page :
+  (page_w page_h plot_x bar_y max_bar_len bar_h val max_val : ℕ) →
+  plot_x + max_bar_len ≤ page_w →
+  bar_y + bar_h ≤ page_h →
+  val ≤ max_val →
+  0 < max_val →
+  RectFits page_w page_h
+    (record { x = plot_x; y = bar_y; w = scale_bar val max_bar_len max_val; h = bar_h })
+chart_bar_fits_page pw ph px by_ max_len bh val max_val hpx hby hle hpos =
+  let hbar = chart_bar_scaling_bound val max_len max_val hle hpos in
+  (omega (hpx, hbar), hby)

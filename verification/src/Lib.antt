@@ -1,0 +1,9 @@
+-- RattleDoc Formal Verification Suite — Root Module
+-- Declares the five safety & correctness pillars plus the master All aggregator.
+
+pub mod Metrics
+pub mod Parser
+pub mod Layout
+pub mod Pdf
+pub mod Png
+pub mod All

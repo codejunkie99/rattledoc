@@ -1,0 +1,95 @@
+---
+mode: deck
+page: 16x9
+theme: ocean
+title: RattleDoc Engine Architecture
+subtitle: Formally Verified PDF & Slide Generation for AI Agents
+author: Systems Architecture Swarm
+date: 2026-12-19
+footer: RattleDoc Engine | Slide {page} / {pages}
+margin: 40
+font_size: 14
+---
+
+:::cover
+badge: ARCHITECTURE DECK
+title: Formally Verified Document Layout
+subtitle: Zero-dependency vector PDF 1.4 & PNG slide rendering in 3 milliseconds
+meta: Rattle + AnTT Architecture | December 2026
+:::
+
+===
+
+# Key Performance & Assurance Targets
+
+:::kpi
+PDF Render Time | 2.8 ms | Cold-start CLI | up
+Slide PNG Export | 6.2 ms | 1280x720 RGB8 | up
+Binary Footprint | 0.96 MB | Static x86-64 | neutral
+Core Proof Scope | 100% | Total AnTT core | up
+:::
+
+:::callout info
+title: Why Pure Integer Fixed-Point?
+Modeling coordinates in unsigned centipoints (`1 pt = 100 cpt`) maps directly to natural numbers (`Nat`) in AnTT, enabling automated proof discharge while eliminating floating-point drift across PDF and PNG exports.
+:::
+
+===
+
+# Modular Architecture & Verified Pipeline
+
+:::columns 2
+## Six-Crate Design
+1. **model**: Frozen IR & `PageDims` invariants
+2. **metrics**: Exact Standard 14 AFM tables
+3. **parser**: Zero-crash `.rdoc` scanner
+4. **layout**: Pagination, tables, slides, charts
+5. **pdf**: Vector PDF 1.4 + monotonic `xref`
+6. **png**: RGB8 rasterizer + embedded atlas
+:::col
+## Verified Core Contract
+```rattle
+#[total]
+pub fn emit_pdf(
+    scene: &DisplayList
+) -> Vec<u8>
+    requires { valid_scene scene }
+    ensures  { valid_pdf_1_4 result }
+{
+    // Deterministic 6 + 2*N objects
+    // Exact 20-byte xref table
+    write_document(scene)
+}
+```
+:::
+
+===
+
+# Cold-Start Latency Benchmark (5-Page Report)
+
+:::chart bar
+title: End-to-End PDF Render Time (ms, Lower is Better)
+unit: ms
+RattleDoc | 3 | #16A34A
+ReportLab | 85 | #0284C7
+WeasyPrint | 410 | #D97706
+Chrome | 890 | #DC2626
+:::
+
+===
+
+# Verification & Export Matrix
+
+:::table
+align: l,l,c,r
+Output Target | Format Specification | Verified Invariants | Target Time
+Vector PDF | PDF 1.4 + Standard 14 Type1 | Monotonic xref, balanced strings | 2.8 ms
+Slide PNG | 1280x720 / 1600x900 RGB8 | Bounds-proven pixels, CRC-32 | 6.2 ms
+Report PNG | 150 DPI A4 / Letter RGB8 | Stored zlib + Adler-32 framing | 11.5 ms
+Multi-Page Flow | Orphan/widow + header repeat | Page containment, col sum exact | 0.9 ms
+:::
+
+:::callout success
+title: Ready for Autonomous Agent Workflows
+Pipe `.rdoc` over stdin and emit crisp PDFs and slide PNGs in milliseconds with zero browser runtime, zero font files, and mathematically verified safety guarantees.
+:::

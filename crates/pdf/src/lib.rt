@@ -1,0 +1,20 @@
+#![targets("x86_64-linux")]
+#![total]
+
+pub mod format;
+pub mod ops;
+pub mod writer;
+
+use alloc::vec::Vec;
+use model::DisplayList;
+
+/// Emits a self-contained, pure-vector PDF 1.4 document from a verified `DisplayList`.
+///
+/// Uses deterministic pure integer arithmetic (zero floats, zero external dependencies),
+/// exact 20-byte xref table entries with strictly increasing byte offsets, and balanced
+/// printable-ASCII PDF literal string escaping matching `verification/src/Pdf.antt`.
+pub fn emit_pdf(dl: &DisplayList) -> Vec<u8>
+    ensures { 15 ≤ length result }
+{
+    writer::write_pdf(dl)
+}

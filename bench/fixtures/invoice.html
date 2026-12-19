@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>INVOICE INV-2026-0419</title>
+<style>
+  @page {
+    size: A4;
+    margin: 48pt;
+    @bottom-left { content: "Acme Verified Systems Inc. | billing@acme-verified.io"; font: 8pt Helvetica, Arial, sans-serif; color: #64748B; }
+    @bottom-right { content: "Page " counter(page) " of " counter(pages); font: 8pt Helvetica, Arial, sans-serif; color: #64748B; }
+  }
+  * { box-sizing: border-box; }
+  body { font-family: Helvetica, Arial, sans-serif; font-size: 10pt; line-height: 1.45; color: #1E293B; margin: 0; }
+  .inv-head { display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 18pt; }
+  .inv-title { font-size: 26pt; font-weight: bold; color: #0F172A; letter-spacing: 1pt; }
+  .inv-meta { text-align: right; font-size: 9.5pt; color: #334155; }
+  .inv-meta strong { color: #0F172A; }
+  .parties { display: flex; gap: 24pt; margin-bottom: 18pt; background: #F4F6F9; border: 1pt solid #CBD5E1; border-radius: 5pt; padding: 12pt 14pt; }
+  .party { flex: 1; }
+  .party-label { font-size: 8pt; font-weight: bold; text-transform: uppercase; letter-spacing: 0.8pt; color: #64748B; margin-bottom: 4pt; }
+  hr { border: 0; border-top: 1pt solid #CBD5E1; margin: 14pt 0; }
+  h1 { font-size: 14pt; color: #0F172A; margin: 10pt 0 8pt 0; }
+  table { width: 100%; border-collapse: collapse; margin-bottom: 16pt; font-size: 9.5pt; }
+  th { background: #0F172A; color: #FFFFFF; padding: 7pt 8pt; text-align: left; }
+  td { padding: 7pt 8pt; border-bottom: 0.5pt solid #CBD5E1; }
+  tbody tr:nth-child(even) { background: #F4F6F9; }
+  .r { text-align: right; }
+  .totals-wrap { display: flex; justify-content: flex-end; margin-bottom: 20pt; }
+  .totals { width: 230pt; border-collapse: collapse; }
+  .totals td { padding: 5pt 8pt; border-bottom: 0.5pt solid #CBD5E1; }
+  .totals tr.grand td { font-weight: bold; font-size: 11pt; color: #0F172A; border-top: 1.5pt solid #0F172A; border-bottom: 1.5pt solid #0F172A; background: #F4F6F9; }
+  .callout { background: #F4F6F9; border: 1pt solid #CBD5E1; border-left: 4pt solid #2563EB; border-radius: 4pt; padding: 10pt 12pt; }
+  .callout-title { font-weight: bold; color: #0F172A; margin-bottom: 4pt; }
+  code { font-family: Courier, monospace; font-size: 9pt; }
+</style>
+</head>
+<body>
+  <div class="inv-head">
+    <div class="inv-title">INVOICE</div>
+    <div class="inv-meta">
+      <div><strong>Invoice #:</strong> INV-2026-0419</div>
+      <div><strong>Issued:</strong> 2026-12-19</div>
+      <div><strong>Due:</strong> 2027-01-18</div>
+      <div><strong>Terms:</strong> Net 30 via ACH or Domestic Wire Transfer</div>
+    </div>
+  </div>
+
+  <div class="parties">
+    <div class="party">
+      <div class="party-label">Bill From</div>
+      <strong>Acme Verified Systems Inc.</strong><br>
+      548 Market Street, Suite 400<br>
+      San Francisco, CA 94104<br>
+      EIN 84-2910482
+    </div>
+    <div class="party">
+      <div class="party-label">Bill To</div>
+      <strong>Orbital Robotics Corporation</strong><br>
+      Attn: Accounts Payable<br>
+      1200 Innovation Parkway<br>
+      Austin, TX 78701
+    </div>
+  </div>
+
+  <hr>
+
+  <h1>Line Items</h1>
+  <table>
+    <thead>
+      <tr><th>Description</th><th class="r">Qty</th><th class="r">Unit Price</th><th class="r">Amount</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>Formal Verification Audit - Core Layout Engine</td><td class="r">40 hrs</td><td class="r">$250.00</td><td class="r">$10,000.00</td></tr>
+      <tr><td>RattleDoc Enterprise License (Annual Site Seat)</td><td class="r">1</td><td class="r">$4,800.00</td><td class="r">$4,800.00</td></tr>
+      <tr><td>PDF 1.4 &amp; PNG Rasterizer Custom Theme Integration</td><td class="r">12 hrs</td><td class="r">$200.00</td><td class="r">$2,400.00</td></tr>
+      <tr><td>On-Call Verification &amp; CI Pipeline Support (Q1)</td><td class="r">1</td><td class="r">$1,500.00</td><td class="r">$1,500.00</td></tr>
+    </tbody>
+  </table>
+
+  <div class="totals-wrap">
+    <table class="totals">
+      <tr><td>Subtotal</td><td class="r">$18,700.00</td></tr>
+      <tr><td>Volume Discount (5%)</td><td class="r">-$935.00</td></tr>
+      <tr><td>Sales Tax (8.25%)</td><td class="r">$1,465.61</td></tr>
+      <tr class="grand"><td>Total Due</td><td class="r">$19,230.61</td></tr>
+    </table>
+  </div>
+
+  <div class="callout">
+    <div class="callout-title">Payment Instructions &amp; Remittance</div>
+    Please include invoice number <strong>INV-2026-0419</strong> in the wire memo field. Domestic Wire / ACH Routing: <code>021000021</code>, Account: <code>8842-1904-22</code> (Silicon Valley Commercial Bank). Late balances accrue <code>1.5%</code> monthly after the due date.
+  </div>
+</body>
+</html>

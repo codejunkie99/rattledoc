@@ -1,0 +1,159 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Q4 Systems Performance &amp; Formal Verification Report</title>
+<style>
+  @page {
+    size: A4;
+    margin: 48pt 48pt 52pt 48pt;
+    @top-left { content: "Q4 Systems Performance Report"; font: 8pt Helvetica, Arial, sans-serif; color: #64748B; }
+    @bottom-left { content: "Confidential - Engineering"; font: 8pt Helvetica, Arial, sans-serif; color: #64748B; }
+    @bottom-right { content: "Page " counter(page) " of " counter(pages); font: 8pt Helvetica, Arial, sans-serif; color: #64748B; }
+  }
+  * { box-sizing: border-box; }
+  body { font-family: Helvetica, Arial, sans-serif; font-size: 10pt; line-height: 1.45; color: #1E293B; margin: 0; }
+  .cover { background: #0F172A; color: #FFFFFF; padding: 24pt; border-radius: 6pt; margin-bottom: 16pt; border-left: 5pt solid #2563EB; }
+  .badge { font-size: 8pt; font-weight: bold; letter-spacing: 1pt; color: #93C5FD; margin-bottom: 6pt; }
+  .cover h1 { margin: 0 0 6pt 0; font-size: 20pt; line-height: 1.15; color: #FFFFFF; }
+  .cover .sub { font-size: 11pt; color: #CBD5E1; margin-bottom: 10pt; }
+  .cover .meta { font-size: 8.5pt; color: #94A3B8; }
+  .kpi-grid { display: flex; gap: 10pt; margin-bottom: 16pt; }
+  .kpi { flex: 1; background: #F4F6F9; border: 1pt solid #CBD5E1; border-top: 3pt solid #2563EB; border-radius: 4pt; padding: 9pt; }
+  .kpi.up { border-top-color: #16A34A; }
+  .kpi-label { font-size: 8pt; color: #64748B; margin-bottom: 3pt; }
+  .kpi-val { font-size: 16pt; font-weight: bold; color: #0F172A; }
+  .kpi-delta { font-size: 8pt; color: #16A34A; margin-top: 2pt; }
+  .kpi.neutral .kpi-delta { color: #64748B; }
+  h1.sec { font-size: 15pt; color: #0F172A; border-bottom: 1.5pt solid #CBD5E1; padding-bottom: 4pt; margin: 16pt 0 8pt 0; break-after: avoid; }
+  h2 { font-size: 12pt; color: #0F172A; margin: 8pt 0 5pt 0; }
+  .cols { display: flex; gap: 16pt; margin: 10pt 0 12pt 0; }
+  .col { flex: 1; }
+  ul { margin: 4pt 0; padding-left: 16pt; }
+  li { margin-bottom: 4pt; }
+  .callout { background: #EFF6FF; border: 1pt solid #BFDBFE; border-left: 4pt solid #2563EB; border-radius: 4pt; padding: 10pt 12pt; margin: 12pt 0; break-inside: avoid; }
+  .callout.success { background: #F0FDF4; border-color: #BBF7D0; border-left-color: #16A34A; }
+  .callout-title { font-weight: bold; color: #0F172A; margin-bottom: 4pt; }
+  .chart-box { background: #F4F6F9; border: 1pt solid #CBD5E1; border-radius: 4pt; padding: 12pt; margin: 12pt 0; break-inside: avoid; }
+  .chart-title { font-weight: bold; font-size: 10.5pt; color: #0F172A; margin-bottom: 8pt; }
+  .bar-row { display: flex; align-items: center; margin-bottom: 6pt; font-size: 9pt; }
+  .bar-label { width: 145pt; text-align: right; padding-right: 10pt; color: #334155; }
+  .bar-track { flex: 1; background: #E2E8F0; height: 14pt; border-radius: 3pt; overflow: hidden; }
+  .bar-fill { height: 100%; border-radius: 3pt; }
+  .bar-val { width: 48pt; padding-left: 8pt; font-weight: bold; color: #0F172A; }
+  pre { background: #F4F6F9; border: 1pt solid #CBD5E1; border-radius: 4pt; padding: 10pt; font-family: Courier, monospace; font-size: 8.5pt; line-height: 1.35; overflow: hidden; break-inside: avoid; }
+  code { font-family: Courier, monospace; font-size: 9pt; }
+  hr { border: 0; border-top: 1pt solid #CBD5E1; margin: 12pt 0; }
+  table { width: 100%; border-collapse: collapse; margin: 10pt 0; font-size: 8.5pt; }
+  thead { display: table-header-group; }
+  th { background: #0F172A; color: #FFFFFF; text-align: left; padding: 6pt 7pt; font-weight: bold; }
+  td { padding: 5pt 7pt; border-bottom: 0.5pt solid #CBD5E1; }
+  tbody tr:nth-child(even) { background: #F4F6F9; }
+  .r { text-align: right; }
+</style>
+</head>
+<body>
+  <div class="cover">
+    <div class="badge">ENGINEERING BENCHMARK REPORT</div>
+    <h1>Q4 Systems Performance &amp; Formal Verification Report</h1>
+    <div class="sub">Deterministic fixed-point layout, pure vector PDF 1.4 emission, and verified PNG slide rasterization in Rattle</div>
+    <div class="meta">Platform Engineering | December 19, 2026 | Rev 1.0</div>
+  </div>
+
+  <div class="kpi-grid">
+    <div class="kpi up"><div class="kpi-label">Cold PDF Latency</div><div class="kpi-val">2.8 ms</div><div class="kpi-delta">-99.6% vs Chrome</div></div>
+    <div class="kpi neutral"><div class="kpi-label">Static Binary</div><div class="kpi-val">0.96 MB</div><div class="kpi-delta">Zero runtime deps</div></div>
+    <div class="kpi up"><div class="kpi-label">Formal Proofs</div><div class="kpi-val">100%</div><div class="kpi-delta">Total core crates</div></div>
+    <div class="kpi up"><div class="kpi-label">Peak RSS</div><div class="kpi-val">5.4 MB</div><div class="kpi-delta">-98% vs Headless</div></div>
+  </div>
+
+  <h1 class="sec">1. Executive Summary</h1>
+  <p>The <strong>RattleDoc</strong> layout engine replaces heavyweight browser-based PDF pipelines with a <em>formally verified</em>, zero-dependency static x86-64 Linux executable. By formulating layout geometry exclusively in unsigned integer centipoints (<code>1 pt = 100 cpt</code>) and using exact Adobe Standard 14 AFM character width tables, the engine eliminates floating-point nondeterminism while making safety, termination, and containment proofs tractable in <code>AnTT</code>.</p>
+
+  <div class="cols">
+    <div class="col">
+      <h2>Architectural Strengths</h2>
+      <ul>
+        <li>Single-pass <code>O(N)</code> line-oriented <code>.rdoc</code> parser with bounded nesting depth (<code>&lt;= 2</code>) and zero-crash recovery.</li>
+        <li>Shared flat arena-indexed <code>DisplayList</code> IR consumed identically by both PDF 1.4 and PNG backends.</li>
+        <li>Deterministic integer Bezier curves and exact 20-byte <code>xref</code> table offsets proven monotonic.</li>
+      </ul>
+    </div>
+    <div class="col">
+      <h2>Formal Guarantees (AnTT)</h2>
+      <ul>
+        <li><strong>Totality</strong>: Core parser, layout, PDF, and PNG functions terminate and never panic on arbitrary input bytes.</li>
+        <li><strong>Containment</strong>: Every emitted rect, line, and text run satisfies <code>x + w &lt;= page_w</code> and <code>y + h &lt;= page_h</code>.</li>
+        <li><strong>Framing</strong>: Verified PNG <code>IHDR</code>/<code>IDAT</code>/<code>IEND</code> chunks, IEEE CRC-32, Adler-32, and PDF <code>xref</code> integrity.</li>
+      </ul>
+    </div>
+  </div>
+
+  <div class="callout">
+    <div class="callout-title">Shared Display List Guarantee</div>
+    Both the vector PDF 1.4 emitter and the pure-integer PNG slide rasterizer execute the exact same <code>DisplayList</code> output from <code>crates/layout</code>. Text advances in the PNG backend track the exact Helvetica/Courier AFM centipoint advances, ensuring pixel-to-point parity across exports.
+  </div>
+
+  <h1 class="sec">2. Head-to-Head Latency Comparison</h1>
+  <p>The chart below compares cold-start subprocess latency for generating a 5-page A4 engineering report across standard document generation stacks on a 4-vCPU Linux VM.</p>
+
+  <div class="chart-box">
+    <div class="chart-title">Cold-Start PDF Generation Time (ms, Lower is Better)</div>
+    <div class="bar-row"><div class="bar-label">RattleDoc (Verified ELF)</div><div class="bar-track"><div class="bar-fill" style="width:1%;background:#16A34A;"></div></div><div class="bar-val">3 ms</div></div>
+    <div class="bar-row"><div class="bar-label">ReportLab (Python)</div><div class="bar-track"><div class="bar-fill" style="width:9.5%;background:#2563EB;"></div></div><div class="bar-val">85 ms</div></div>
+    <div class="bar-row"><div class="bar-label">WeasyPrint (HTML/CSS)</div><div class="bar-track"><div class="bar-fill" style="width:46%;background:#D97706;"></div></div><div class="bar-val">410 ms</div></div>
+    <div class="bar-row"><div class="bar-label">Headless Chrome</div><div class="bar-track"><div class="bar-fill" style="width:100%;background:#DC2626;"></div></div><div class="bar-val">890 ms</div></div>
+  </div>
+
+  <h1 class="sec">3. Core Verification Architecture</h1>
+  <p>Each subsystem compiles as a separate <code>#![total]</code> crate with explicit preconditions, postconditions, and loop termination measures. Only the thin CLI wrapper performs file system I/O.</p>
+  <pre>#![targets("x86_64-linux")]
+
+#[total]
+pub fn afm_to_cpt(afm_sum: u64, font_size_cpt: u32) -&gt; u32
+    requires { afm_sum &lt;= 66519040 x font_size_cpt &lt;= 14400 }
+    ensures  { result &lt;= 957874176 }
+{
+    (((afm_sum * (font_size_cpt as u64)) + 500) / 1000) as u32
+}</pre>
+
+  <hr>
+
+  <h1 class="sec">4. Subsystem Verification &amp; Performance Matrix</h1>
+  <p>The table below spans multiple pages to exercise automatic proportional column widths, zebra striping, orphan-safe row splitting, and automatic repeated table headers across page breaks.</p>
+  <table>
+    <thead>
+      <tr><th>Crate</th><th>Responsibility</th><th class="r">Target LOC</th><th class="r">Latency</th><th>Primary Formal Invariant</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>crates/model</td><td>Shared IR, PageDims, Theme</td><td class="r">280</td><td class="r">0.01 ms</td><td>Valid margins &amp; slice bounds</td></tr>
+      <tr><td>crates/metrics</td><td>Standard 14 AFM &amp; word wrap</td><td class="r">320</td><td class="r">0.15 ms</td><td>222 &lt;= width &lt;= 1015, overflow-free</td></tr>
+      <tr><td>crates/parser</td><td>Line-oriented .rdoc parser</td><td class="r">650</td><td class="r">0.25 ms</td><td>Total O(N) termination, ASCII arena</td></tr>
+      <tr><td>crates/layout</td><td>Pagination, columns, charts</td><td class="r">1100</td><td class="r">0.85 ms</td><td>Page-bound containment on all ops</td></tr>
+      <tr><td>crates/pdf</td><td>Vector PDF 1.4 &amp; xref table</td><td class="r">520</td><td class="r">0.45 ms</td><td>Monotonic offsets &amp; balanced strings</td></tr>
+      <tr><td>crates/png</td><td>RGB8 FB, glyph atlas, PNG</td><td class="r">780</td><td class="r">4.80 ms</td><td>Bounds-proven pixels &amp; CRC-32/Adler-32</td></tr>
+      <tr><td>crates/cli</td><td>Thin unconfined CLI runner</td><td class="r">180</td><td class="r">0.20 ms</td><td>Maps I/O errors cleanly to exit code</td></tr>
+      <tr><td>parser/frontmatter</td><td>Key-value YAML header parser</td><td class="r">140</td><td class="r">0.03 ms</td><td>Clamped page size &amp; theme lookup</td></tr>
+      <tr><td>parser/inline</td><td>Bold, italic, code scanner</td><td class="r">160</td><td class="r">0.08 ms</td><td>Linear scan, zero unmatched loops</td></tr>
+      <tr><td>parser/blocks</td><td>Fenced directive state machine</td><td class="r">350</td><td class="r">0.14 ms</td><td>Bounded container depth &lt;= 2</td></tr>
+      <tr><td>layout/flow</td><td>Paragraph orphan/widow guard</td><td class="r">240</td><td class="r">0.22 ms</td><td>Cursor monotonicity, finite pages</td></tr>
+      <tr><td>layout/table</td><td>Auto widths &amp; header repeat</td><td class="r">290</td><td class="r">0.25 ms</td><td>Sum of col widths == content_w</td></tr>
+      <tr><td>layout/chart</td><td>Bar &amp; horizontal bar charts</td><td class="r">210</td><td class="r">0.12 ms</td><td>Clamped radii &amp; non-zero max_val</td></tr>
+      <tr><td>layout/cards</td><td>KPI cards &amp; callout boxes</td><td class="r">190</td><td class="r">0.14 ms</td><td>Exact card gutter conservation</td></tr>
+      <tr><td>layout/slide</td><td>16:9 slide &amp; cover templates</td><td class="r">170</td><td class="r">0.12 ms</td><td>Strict 1-to-1 slide clipping</td></tr>
+      <tr><td>pdf/stream</td><td>Graphics &amp; text operators</td><td class="r">220</td><td class="r">0.25 ms</td><td>Underflow-free Y-flip &amp; Bezier k</td></tr>
+      <tr><td>pdf/fmt</td><td>Fixed-point decimal formatter</td><td class="r">130</td><td class="r">0.10 ms</td><td>Pure ASCII numeric output</td></tr>
+      <tr><td>pdf/xref</td><td>20-byte xref &amp; trailer writer</td><td class="r">170</td><td class="r">0.10 ms</td><td>Exact 20-byte entries &amp; root ref</td></tr>
+      <tr><td>png/fb</td><td>Bounds-proven RGB8 canvas</td><td class="r">120</td><td class="r">0.30 ms</td><td>len == width * height * 3</td></tr>
+      <tr><td>png/draw</td><td>2x2 SSAA rounded rects &amp; lines</td><td class="r">260</td><td class="r">1.90 ms</td><td>Clamped clip bounds, alpha &lt;= 255</td></tr>
+      <tr><td>png/glyphs</td><td>Embedded 16x24 glyph atlas</td><td class="r">220</td><td class="r">2.10 ms</td><td>Index &lt; 95, bilinear bounds-safe</td></tr>
+      <tr><td>png/encode</td><td>Stored zlib + CRC-32 + IEND</td><td class="r">180</td><td class="r">0.50 ms</td><td>len + nlen == 65535, FCHECK % 31 == 0</td></tr>
+    </tbody>
+  </table>
+
+  <div class="callout success">
+    <div class="callout-title">Production Readiness Summary</div>
+    All 22 subcomponents compose cleanly without runtime dependencies, keeping total executable size near 1 MB and cold-start PDF latency under 3 ms.
+  </div>
+</body>
+</html>

@@ -1,0 +1,342 @@
+-- Pillar 4: PDF 1.4 Framing & Xref Integrity
+-- Formal verification of:
+--   1. Top-down to PDF bottom-up Y-flip underflow-freedom & exact involution
+--   2. Sequential PDF object emission xref offset strict monotonicity & validity
+--   3. Exact 20-byte PDF 1.4 xref entry framing & object count formula
+--   4. Escaped PDF literal string safety (len <= 2 * input_len, printable ASCII, balanced escapes)
+
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from native.Bool use eqb, leb
+from native.List use length, length-append
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use refl, ◌≡◌
+
+-- ============================================================================
+-- 1. Top-Down to PDF Bottom-Up Coordinate Y-Flip Underflow-Freedom
+-- ============================================================================
+
+abbrev pub flip_y : ℕ → ℕ → ℕ → ℕ
+flip_y page_h y h = page_h - (y + h)
+
+-- Given layout containment `y + h <= page_h`, PDF Y-flip has zero underflow,
+-- satisfies `pdf_y <= page_h`, `pdf_y + h <= page_h`, and recovers `page_h` exactly.
+pub pdf_y_flip_safe :
+  (page_h y h : ℕ) →
+  y + h ≤ page_h →
+  (flip_y page_h y h ≤ page_h) ×
+  (flip_y page_h y h + h ≤ page_h) ×
+  (flip_y page_h y h + y + h ≡ page_h)
+pdf_y_flip_safe page_h y h hfit = (omega hfit, omega hfit, omega hfit)
+
+-- Applying Y-flip twice recovers the original top-down y coordinate exactly
+pub pdf_y_flip_involution :
+  (page_h y h : ℕ) →
+  y + h ≤ page_h →
+  flip_y page_h (flip_y page_h y h) h ≡ y
+pdf_y_flip_involution page_h y h hfit = omega hfit
+
+-- Point/baseline Y-flip safety (for text baselines & line endpoints)
+pub pdf_point_y_flip_safe :
+  (page_h y : ℕ) →
+  y ≤ page_h →
+  (page_h - y ≤ page_h) × ((page_h - y) + y ≡ page_h)
+pdf_point_y_flip_safe page_h y hfit = (omega hfit, omega hfit)
+
+-- ============================================================================
+-- 2. PDF 1.4 Xref Offset Monotonicity, Validity & Exact 20-Byte Entries
+-- ============================================================================
+
+-- "%PDF-1.4\n%\xE2\xE3\xCF\xD3\n" is 15 bytes (or "%PDF-1.4\n" is 9 bytes, both > 0)
+abbrev pub PDF_HEADER_LEN : ℕ
+PDF_HEADER_LEN = 15
+
+abbrev pub sum_lens : List ℕ → ℕ
+sum_lens [] = 0
+sum_lens (n ∷ ns) = n + sum_lens ns
+
+-- Sequential emission of indirect objects: records current byte offset before each object,
+-- advances by the object's byte length, and returns (offsets, xref_offset).
+abbrev pub emit_offsets : ℕ → List ℕ → List ℕ × ℕ
+emit_offsets cur [] = ([], cur)
+emit_offsets cur (len ∷ rest) =
+  let r = emit_offsets (cur + len) rest in
+  (cur ∷ r.0, r.1)
+
+pub data AllPos : List ℕ → Type 0 where
+  ap_nil : AllPos []
+  ap_cons : {n : ℕ} {ns : List ℕ} → 0 < n → AllPos ns → AllPos (n ∷ ns)
+
+pub data AllGe (lo : ℕ) : List ℕ → Type 0 where
+  ge_nil : AllGe lo []
+  ge_cons : {x : ℕ} {xs : List ℕ} → lo ≤ x → AllGe lo xs → AllGe lo (x ∷ xs)
+
+pub data AllLt (hi : ℕ) : List ℕ → Type 0 where
+  lt_nil : AllLt hi []
+  lt_cons : {x : ℕ} {xs : List ℕ} → x < hi → AllLt hi xs → AllLt hi (x ∷ xs)
+
+-- Strictly increasing predicate on a list of offsets: off[i] < off[i+1]
+pub data StrictlyIncreasing : List ℕ → Type 0 where
+  si_nil : StrictlyIncreasing []
+  si_single : (x : ℕ) → StrictlyIncreasing (x ∷ [])
+  si_cons : {x y : ℕ} {xs : List ℕ} → x < y → StrictlyIncreasing (y ∷ xs) → StrictlyIncreasing (x ∷ y ∷ xs)
+
+pub emit_offsets_count :
+  (cur : ℕ) (lens : List ℕ) →
+  length (emit_offsets cur lens).0 ≡ length lens
+emit_offsets_count cur [] = refl
+emit_offsets_count cur (l ∷ ls) = omega (emit_offsets_count (cur + l) ls)
+
+pub emit_offsets_xref_pos :
+  (cur : ℕ) (lens : List ℕ) →
+  (emit_offsets cur lens).1 ≡ cur + sum_lens lens
+emit_offsets_xref_pos cur [] = omega
+emit_offsets_xref_pos cur (l ∷ ls) = omega (emit_offsets_xref_pos (cur + l) ls)
+
+pub emit_offsets_ge_start :
+  (cur : ℕ) (lens : List ℕ) →
+  AllGe cur (emit_offsets cur lens).0
+emit_offsets_ge_start cur [] = ge_nil
+emit_offsets_ge_start cur (l ∷ ls) =
+  ge_cons omega (weaken_ge cur (cur + l) (emit_offsets (cur + l) ls).0 omega (emit_offsets_ge_start (cur + l) ls))
+  where
+    weaken_ge : (a b : ℕ) (xs : List ℕ) → a ≤ b → AllGe b xs → AllGe a xs
+    weaken_ge a b [] _ ge_nil = ge_nil
+    weaken_ge a b (x ∷ xs) hab (ge_cons hx rest) = ge_cons (omega (hab, hx)) (weaken_ge a b xs hab rest)
+
+-- Helper: every offset emitted from non-empty chunks is strictly less than xref_offset
+pub emit_offsets_lt_xref :
+  (cur : ℕ) (lens : List ℕ) →
+  AllPos lens →
+  AllLt (emit_offsets cur lens).1 (emit_offsets cur lens).0
+emit_offsets_lt_xref cur [] ap_nil = lt_nil
+emit_offsets_lt_xref cur (l ∷ ls) (ap_cons hl hls) =
+  let hpos : (emit_offsets (cur + l) ls).1 ≡ cur + l + sum_lens ls = emit_offsets_xref_pos (cur + l) ls in
+  let ih = emit_offsets_lt_xref (cur + l) ls hls in
+  lt_cons (omega (hl, hpos)) ih
+
+-- Core theorem: sequential non-empty PDF objects yield strictly increasing offsets
+-- off[0] < off[1] < ... < off[M-1] < xref_offset
+pub emit_offsets_strictly_increasing :
+  (cur : ℕ) (lens : List ℕ) →
+  AllPos lens →
+  StrictlyIncreasing (emit_offsets cur lens).0
+emit_offsets_strictly_increasing cur [] ap_nil = si_nil
+emit_offsets_strictly_increasing cur (l ∷ []) (ap_cons _ ap_nil) = si_single cur
+emit_offsets_strictly_increasing cur (l1 ∷ l2 ∷ ls) (ap_cons hl1 (ap_cons hl2 hls)) =
+  si_cons (omega hl1) (emit_offsets_strictly_increasing (cur + l1) (l2 ∷ ls) (ap_cons hl2 hls))
+
+-- Combined PDF xref table integrity theorem starting right after %PDF-1.4 header
+pub pdf_xref_integrity :
+  (lens : List ℕ) →
+  AllPos lens →
+  let res = emit_offsets PDF_HEADER_LEN lens in
+  (length res.0 ≡ length lens) ×
+  (res.1 ≡ PDF_HEADER_LEN + sum_lens lens) ×
+  AllGe PDF_HEADER_LEN res.0 ×
+  AllLt res.1 res.0 ×
+  StrictlyIncreasing res.0
+pdf_xref_integrity lens hpos =
+  (emit_offsets_count PDF_HEADER_LEN lens,
+   emit_offsets_xref_pos PDF_HEADER_LEN lens,
+   emit_offsets_ge_start PDF_HEADER_LEN lens,
+   emit_offsets_lt_xref PDF_HEADER_LEN lens hpos,
+   emit_offsets_strictly_increasing PDF_HEADER_LEN lens hpos)
+
+-- Exact 20-byte PDF 1.4 xref entry framing (PDF 1.4 §7.5.4):
+-- 10 ASCII offset digits + ' ' + 5 ASCII gen digits + ' ' + ('n'|'f') + ' ' + '\n'
+abbrev pub make_xref_entry : List ℕ → List ℕ → ℕ → List ℕ
+make_xref_entry off10 gen5 tag =
+  off10 ++ (32 ∷ (gen5 ++ (32 ∷ tag ∷ 32 ∷ 10 ∷ [])))
+
+pub xref_entry_exact_20_bytes :
+  (off10 gen5 : List ℕ) (tag : ℕ) →
+  length off10 ≡ 10 →
+  length gen5 ≡ 5 →
+  length (make_xref_entry off10 gen5 tag) ≡ 20
+xref_entry_exact_20_bytes off10 gen5 tag hoff hgen =
+  let h1 : length (off10 ++ (32 ∷ (gen5 ++ (32 ∷ tag ∷ 32 ∷ 10 ∷ [])))) ≡
+           length off10 + length (32 ∷ (gen5 ++ (32 ∷ tag ∷ 32 ∷ 10 ∷ []))) =
+        length-append off10 (32 ∷ (gen5 ++ (32 ∷ tag ∷ 32 ∷ 10 ∷ []))) in
+  let h2 : length (gen5 ++ (32 ∷ tag ∷ 32 ∷ 10 ∷ [])) ≡
+           length gen5 + length (32 ∷ tag ∷ 32 ∷ 10 ∷ []) =
+        length-append gen5 (32 ∷ tag ∷ 32 ∷ 10 ∷ []) in
+  omega (h1, h2, hoff, hgen)
+
+-- Deterministic PDF object graph count (Catalog + Pages + 4 Standard 14 Fonts + 2 per page)
+abbrev pub pdf_obj_count : ℕ → ℕ
+pdf_obj_count num_pages = 6 + 2 * num_pages
+
+pub pdf_xref_size_valid :
+  (num_pages : ℕ) → 1 ≤ num_pages →
+  (8 ≤ pdf_obj_count num_pages) × (1 + pdf_obj_count num_pages ≡ 7 + 2 * num_pages)
+pdf_xref_size_valid np h = (omega h, omega)
+
+-- ============================================================================
+-- 3. Escaped PDF Literal String Safety
+-- ============================================================================
+
+-- Escapes '\' (92), '(' (40), ')' (41); preserves printable ASCII 32..=126;
+-- sanitizes all other bytes to space (32).
+abbrev pub escape_pdf_byte : ℕ → List ℕ
+escape_pdf_byte b =
+  cond (eqb b 92) (92 ∷ 92 ∷ [])
+    (cond (eqb b 40) (92 ∷ 40 ∷ [])
+      (cond (eqb b 41) (92 ∷ 41 ∷ [])
+        (cond (leb 32 b)
+          (cond (leb b 126) (b ∷ []) (32 ∷ []))
+          (32 ∷ []))))
+
+abbrev pub escape_pdf_string : List ℕ → List ℕ
+escape_pdf_string [] = []
+escape_pdf_string (b ∷ bs) = escape_pdf_byte b ++ escape_pdf_string bs
+
+pub data AllPrintableAscii : List ℕ → Type 0 where
+  pa_nil : AllPrintableAscii []
+  pa_cons : {b : ℕ} {bs : List ℕ} → 32 ≤ b → b ≤ 126 → AllPrintableAscii bs → AllPrintableAscii (b ∷ bs)
+
+pub all_printable_append :
+  (xs ys : List ℕ) → AllPrintableAscii xs → AllPrintableAscii ys → AllPrintableAscii (xs ++ ys)
+all_printable_append [] ys pa_nil hy = hy
+all_printable_append (x ∷ xs) ys (pa_cons hlo hhi hx) hy =
+  pa_cons hlo hhi (all_printable_append xs ys hx hy)
+
+-- Grammatical PDF literal string safety:
+-- Output is composed strictly of escaped pairs (`\\`, `\(`, `\)`) and unescaped
+-- printable ASCII characters outside {'\\', '(', ')'} — guaranteeing balanced parens
+-- and zero dangling backslashes!
+pub data SafePdfEscaped : List ℕ → Type 0 where
+  sp_nil : SafePdfEscaped []
+  sp_esc_bs : {xs : List ℕ} → SafePdfEscaped xs → SafePdfEscaped (92 ∷ 92 ∷ xs)
+  sp_esc_lp : {xs : List ℕ} → SafePdfEscaped xs → SafePdfEscaped (92 ∷ 40 ∷ xs)
+  sp_esc_rp : {xs : List ℕ} → SafePdfEscaped xs → SafePdfEscaped (92 ∷ 41 ∷ xs)
+  sp_plain : {b : ℕ} {xs : List ℕ} →
+             32 ≤ b → b ≤ 126 →
+             eqb b 92 ≡ false → eqb b 40 ≡ false → eqb b 41 ≡ false →
+             SafePdfEscaped xs → SafePdfEscaped (b ∷ xs)
+
+pub safe_pdf_append :
+  {xs ys : List ℕ} → SafePdfEscaped xs → SafePdfEscaped ys → SafePdfEscaped (xs ++ ys)
+safe_pdf_append sp_nil hy = hy
+safe_pdf_append (sp_esc_bs hx) hy = sp_esc_bs (safe_pdf_append hx hy)
+safe_pdf_append (sp_esc_lp hx) hy = sp_esc_lp (safe_pdf_append hx hy)
+safe_pdf_append (sp_esc_rp hx) hy = sp_esc_rp (safe_pdf_append hx hy)
+safe_pdf_append (sp_plain h1 h2 h3 h4 h5 hx) hy =
+  sp_plain h1 h2 h3 h4 h5 (safe_pdf_append hx hy)
+
+pub escape_pdf_byte_len :
+  (b : ℕ) → (1 ≤ length (escape_pdf_byte b)) × (length (escape_pdf_byte b) ≤ 2)
+escape_pdf_byte_len b = (grind, grind)
+
+pub escape_pdf_byte_printable :
+  (b : ℕ) → AllPrintableAscii (escape_pdf_byte b)
+escape_pdf_byte_printable b =
+  go92 (eqb b 92) refl
+  where
+    go92 : (c92 : Bool) → eqb b 92 ≡ c92 →
+           AllPrintableAscii
+             (cond c92 (92 ∷ 92 ∷ [])
+               (cond (eqb b 40) (92 ∷ 40 ∷ [])
+                 (cond (eqb b 41) (92 ∷ 41 ∷ [])
+                   (cond (leb 32 b) (cond (leb b 126) (b ∷ []) (32 ∷ [])) (32 ∷ [])))))
+    go92 true _ = pa_cons omega omega (pa_cons omega omega pa_nil)
+    go92 false _ =
+      go40 (eqb b 40) refl
+      where
+        go40 : (c40 : Bool) → eqb b 40 ≡ c40 →
+               AllPrintableAscii
+                 (cond c40 (92 ∷ 40 ∷ [])
+                   (cond (eqb b 41) (92 ∷ 41 ∷ [])
+                     (cond (leb 32 b) (cond (leb b 126) (b ∷ []) (32 ∷ [])) (32 ∷ []))))
+        go40 true _ = pa_cons omega omega (pa_cons omega omega pa_nil)
+        go40 false _ =
+          go41 (eqb b 41) refl
+          where
+            go41 : (c41 : Bool) → eqb b 41 ≡ c41 →
+                   AllPrintableAscii
+                     (cond c41 (92 ∷ 41 ∷ [])
+                       (cond (leb 32 b) (cond (leb b 126) (b ∷ []) (32 ∷ [])) (32 ∷ [])))
+            go41 true _ = pa_cons omega omega (pa_cons omega omega pa_nil)
+            go41 false _ =
+              go32 (leb 32 b) refl
+              where
+                go32 : (c32 : Bool) → leb 32 b ≡ c32 →
+                       AllPrintableAscii (cond c32 (cond (leb b 126) (b ∷ []) (32 ∷ [])) (32 ∷ []))
+                go32 false _ = pa_cons omega omega pa_nil
+                go32 true h32 =
+                  go126 (leb b 126) refl
+                  where
+                    go126 : (c126 : Bool) → leb b 126 ≡ c126 →
+                            AllPrintableAscii (cond c126 (b ∷ []) (32 ∷ []))
+                    go126 true h126 = pa_cons (grind h32) (grind h126) pa_nil
+                    go126 false _ = pa_cons omega omega pa_nil
+
+pub escape_pdf_byte_safe :
+  (b : ℕ) → SafePdfEscaped (escape_pdf_byte b)
+escape_pdf_byte_safe b =
+  go92 (eqb b 92) refl
+  where
+    go92 : (c92 : Bool) → eqb b 92 ≡ c92 →
+           SafePdfEscaped
+             (cond c92 (92 ∷ 92 ∷ [])
+               (cond (eqb b 40) (92 ∷ 40 ∷ [])
+                 (cond (eqb b 41) (92 ∷ 41 ∷ [])
+                   (cond (leb 32 b) (cond (leb b 126) (b ∷ []) (32 ∷ [])) (32 ∷ [])))))
+    go92 true _ = sp_esc_bs sp_nil
+    go92 false h92 =
+      go40 (eqb b 40) refl
+      where
+        go40 : (c40 : Bool) → eqb b 40 ≡ c40 →
+               SafePdfEscaped
+                 (cond c40 (92 ∷ 40 ∷ [])
+                   (cond (eqb b 41) (92 ∷ 41 ∷ [])
+                     (cond (leb 32 b) (cond (leb b 126) (b ∷ []) (32 ∷ [])) (32 ∷ []))))
+        go40 true _ = sp_esc_lp sp_nil
+        go40 false h40 =
+          go41 (eqb b 41) refl
+          where
+            go41 : (c41 : Bool) → eqb b 41 ≡ c41 →
+                   SafePdfEscaped
+                     (cond c41 (92 ∷ 41 ∷ [])
+                       (cond (leb 32 b) (cond (leb b 126) (b ∷ []) (32 ∷ [])) (32 ∷ [])))
+            go41 true _ = sp_esc_rp sp_nil
+            go41 false h41 =
+              go32 (leb 32 b) refl
+              where
+                go32 : (c32 : Bool) → leb 32 b ≡ c32 →
+                       SafePdfEscaped (cond c32 (cond (leb b 126) (b ∷ []) (32 ∷ [])) (32 ∷ []))
+                go32 false _ = sp_plain omega omega refl refl refl sp_nil
+                go32 true h32 =
+                  go126 (leb b 126) refl
+                  where
+                    go126 : (c126 : Bool) → leb b 126 ≡ c126 →
+                            SafePdfEscaped (cond c126 (b ∷ []) (32 ∷ []))
+                    go126 true h126 = sp_plain (grind h32) (grind h126) h92 h40 h41 sp_nil
+                    go126 false _ = sp_plain omega omega refl refl refl sp_nil
+
+-- Main PDF string escaping length bound theorem: length (escape_pdf_string bs) <= 2 * length bs
+pub escape_pdf_string_len_bound :
+  (bs : List ℕ) →
+  (length bs ≤ length (escape_pdf_string bs)) ×
+  (length (escape_pdf_string bs) ≤ 2 * length bs)
+escape_pdf_string_len_bound [] = (omega, omega)
+escape_pdf_string_len_bound (b ∷ bs) =
+  let ih = escape_pdf_string_len_bound bs in
+  let hb = escape_pdf_byte_len b in
+  let happ = length-append (escape_pdf_byte b) (escape_pdf_string bs) in
+  (omega (ih.0, hb.0, happ), omega (ih.1, hb.1, happ))
+
+-- Main PDF string escaping printable ASCII theorem
+pub escape_pdf_string_printable :
+  (bs : List ℕ) → AllPrintableAscii (escape_pdf_string bs)
+escape_pdf_string_printable [] = pa_nil
+escape_pdf_string_printable (b ∷ bs) =
+  all_printable_append (escape_pdf_byte b) (escape_pdf_string bs)
+    (escape_pdf_byte_printable b) (escape_pdf_string_printable bs)
+
+-- Main PDF string escaping grammatical safety theorem (balanced parens & no dangling '\')
+pub escape_pdf_string_safe :
+  (bs : List ℕ) → SafePdfEscaped (escape_pdf_string bs)
+escape_pdf_string_safe [] = sp_nil
+escape_pdf_string_safe (b ∷ bs) =
+  safe_pdf_append (escape_pdf_byte_safe b) (escape_pdf_string_safe bs)

@@ -1,0 +1,11 @@
+load("@rattle//bazel:rules.bzl", "rattle_library")
+
+rattle_library(
+    name = "parser",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//crates/model",
+        "@rattle//library/alloc",
+        "@rattle//library/global",
+    ],
+)

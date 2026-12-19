@@ -1,0 +1,5 @@
+alias(
+    name = "rattle-doc",
+    actual = "//crates/cli:rattle-doc",
+    visibility = ["//visibility:public"],
+)

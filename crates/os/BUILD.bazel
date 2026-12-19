@@ -1,0 +1,10 @@
+load("@rattle//bazel:rules.bzl", "rattle_library")
+
+rattle_library(
+    name = "os",
+    visibility = ["//visibility:public"],
+    deps = [
+        "@rattle//library/alloc",
+        "@rattle//library/global",
+    ],
+)

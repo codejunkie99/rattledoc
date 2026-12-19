@@ -1,0 +1,290 @@
+-- Pillar 1: Typography & Word-Wrapping Safety
+-- Formal model of Standard 14 AFM centipoint scaling, overflow-freedom,
+-- strictly positive glyph advance, baseline containment, and greedy line-wrapping
+-- strict progress / termination (even on unbreakable tokens wider than the page).
+
+from Prim.Native.Nat use max, min, suc, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from native.Bool use leb
+from native.List use length
+from native.Nat use le_trans, mul-le-mul, mul-le-mul_right, suc-mul
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use refl, ◌≡◌
+
+-- ============================================================================
+-- 1. Standard 14 Font Constants & Centipoint Scaling
+-- ============================================================================
+
+pub data FontId : Type 0 where
+  Sans : FontId
+  SansBold : FontId
+  SansItalic : FontId
+  Mono : FontId
+
+abbrev pub MIN_AFM_WIDTH : ℕ
+MIN_AFM_WIDTH = 222
+
+abbrev pub MAX_AFM_WIDTH : ℕ
+MAX_AFM_WIDTH = 1015
+
+abbrev pub MIN_FONT_SIZE_CPT : ℕ
+MIN_FONT_SIZE_CPT = 400
+
+abbrev pub MAX_FONT_SIZE_CPT : ℕ
+MAX_FONT_SIZE_CPT = 14400
+
+abbrev pub MAX_TEXT_RUN_LEN : ℕ
+MAX_TEXT_RUN_LEN = 65536
+
+abbrev pub U32_MAX : ℕ
+U32_MAX = 4294967295
+
+abbrev pub U64_MAX : ℕ
+U64_MAX = 18446744073709551615
+
+-- Exact integer centipoint scaling with half-up rounding (FONT_METRICS.md §3.1):
+-- afm_to_cpt(afm_sum, font_size_cpt) = (afm_sum * font_size_cpt + 500) / 1000
+abbrev pub afm_to_cpt : ℕ → ℕ → ℕ
+afm_to_cpt afm_sum font_size_cpt = (afm_sum * font_size_cpt + 500) / 1000
+
+-- Helper: monotonicity of integer division by a positive divisor
+pub div_mono : (a b d : ℕ) → 0 < d → a ≤ b → a / d ≤ b / d
+div_mono a b d hd hab = grind
+
+-- Monotonicity of afm_to_cpt in both AFM width and font size
+pub afm_to_cpt_monotone :
+  (w1 w2 s1 s2 : ℕ) → w1 ≤ w2 → s1 ≤ s2 → afm_to_cpt w1 s1 ≤ afm_to_cpt w2 s2
+afm_to_cpt_monotone w1 w2 s1 s2 hw hs =
+  let hmul : w1 * s1 ≤ w2 * s2 = mul-le-mul hw hs in
+  let hnum : w1 * s1 + 500 ≤ w2 * s2 + 500 = omega hmul in
+  div_mono (w1 * s1 + 500) (w2 * s2 + 500) 1000 omega hnum
+
+-- Single printable ASCII glyph upper bound:
+-- If w <= 1015 and font_size_cpt <= 14400, then afm_to_cpt w font_size_cpt <= 14616 < U32_MAX
+pub afm_to_cpt_single_char_bound :
+  (w font_size_cpt : ℕ) →
+  w ≤ MAX_AFM_WIDTH →
+  font_size_cpt ≤ MAX_FONT_SIZE_CPT →
+  (afm_to_cpt w font_size_cpt ≤ 14616) × (afm_to_cpt w font_size_cpt < U32_MAX)
+afm_to_cpt_single_char_bound w s hw hs =
+  let h1 : afm_to_cpt w s ≤ afm_to_cpt 1015 14400 = afm_to_cpt_monotone w 1015 s 14400 hw hs in
+  (omega h1, omega h1)
+
+-- Strictly positive centipoint advance for any printable ASCII glyph (w >= 222)
+-- at any valid clamped font size (font_size_cpt >= 400):
+-- afm_to_cpt w s >= (222 * 400 + 500) / 1000 = 89 > 0.
+pub afm_to_cpt_pos :
+  (w font_size_cpt : ℕ) →
+  MIN_AFM_WIDTH ≤ w →
+  MIN_FONT_SIZE_CPT ≤ font_size_cpt →
+  (89 ≤ afm_to_cpt w font_size_cpt) × (0 < afm_to_cpt w font_size_cpt)
+afm_to_cpt_pos w s hw hs =
+  let h1 : afm_to_cpt 222 400 ≤ afm_to_cpt w s = afm_to_cpt_monotone 222 w 400 s hw hs in
+  (omega h1, omega h1)
+
+-- Even at tiny font sizes (>= 3 cpt = 0.03 pt), any printable ASCII glyph advances >= 1 cpt
+pub afm_to_cpt_pos_min_size :
+  (w font_size_cpt : ℕ) →
+  MIN_AFM_WIDTH ≤ w →
+  3 ≤ font_size_cpt →
+  0 < afm_to_cpt w font_size_cpt
+afm_to_cpt_pos_min_size w s hw hs =
+  let h1 : afm_to_cpt 222 3 ≤ afm_to_cpt w s = afm_to_cpt_monotone 222 w 3 s hw hs in
+  omega h1
+
+-- Exact hand-verified unit test vectors from FONT_METRICS.md §3.2
+pub test_vector_hello_sans : afm_to_cpt 2278 1200 ≡ 2734
+test_vector_hello_sans = refl
+
+pub test_vector_hello_bold : afm_to_cpt 2445 1200 ≡ 2934
+test_vector_hello_bold = refl
+
+pub test_vector_currency_sans : afm_to_cpt 4448 1000 ≡ 4448
+test_vector_currency_sans = refl
+
+pub test_vector_mono_fn : afm_to_cpt 5400 950 ≡ 5130
+test_vector_mono_fn = refl
+
+pub test_vector_watm_sans : afm_to_cpt 2792 2400 ≡ 6701
+test_vector_watm_sans = refl
+
+-- ============================================================================
+-- 2. Text Run AFM Width Summation & u64/u32 Overflow-Freedom
+-- ============================================================================
+
+abbrev pub sum_widths : List ℕ → ℕ
+sum_widths [] = 0
+sum_widths (w ∷ ws) = w + sum_widths ws
+
+pub data AllBounded (lo hi : ℕ) : List ℕ → Type 0 where
+  ab_nil : AllBounded lo hi []
+  ab_cons : {w : ℕ} {ws : List ℕ} → lo ≤ w → w ≤ hi → AllBounded lo hi ws → AllBounded lo hi (w ∷ ws)
+
+-- Additivity of AFM width summation across concatenation
+pub sum_widths_append : (xs ys : List ℕ) → sum_widths (xs ++ ys) ≡ sum_widths xs + sum_widths ys
+sum_widths_append [] ys = omega
+sum_widths_append (x ∷ xs) ys = omega (sum_widths_append xs ys)
+
+-- Upper bound: sum of widths of printable ASCII glyphs <= length * 1015
+pub sum_widths_upper :
+  (ws : List ℕ) → AllBounded MIN_AFM_WIDTH MAX_AFM_WIDTH ws →
+  sum_widths ws ≤ length ws * MAX_AFM_WIDTH
+sum_widths_upper [] ab_nil = omega
+sum_widths_upper (w ∷ ws) (ab_cons _ hhi rest) =
+  let ih = sum_widths_upper ws rest in
+  let hstep : suc (length ws) * 1015 ≡ length ws * 1015 + 1015 = suc-mul (length ws) 1015 in
+  omega (ih, hhi, hstep)
+
+-- Lower bound: sum of widths of printable ASCII glyphs >= length * 222
+pub sum_widths_lower :
+  (ws : List ℕ) → AllBounded MIN_AFM_WIDTH MAX_AFM_WIDTH ws →
+  length ws * MIN_AFM_WIDTH ≤ sum_widths ws
+sum_widths_lower [] ab_nil = omega
+sum_widths_lower (w ∷ ws) (ab_cons hlo _ rest) =
+  let ih = sum_widths_lower ws rest in
+  let hstep : suc (length ws) * 222 ≡ length ws * 222 + 222 = suc-mul (length ws) 222 in
+  omega (ih, hlo, hstep)
+
+-- Non-empty printable ASCII text run has strictly positive centipoint width
+pub nonempty_run_pos_width :
+  (w : ℕ) (ws : List ℕ) (font_size_cpt : ℕ) →
+  AllBounded MIN_AFM_WIDTH MAX_AFM_WIDTH (w ∷ ws) →
+  MIN_FONT_SIZE_CPT ≤ font_size_cpt →
+  0 < afm_to_cpt (sum_widths (w ∷ ws)) font_size_cpt
+nonempty_run_pos_width w ws s (ab_cons hlo _ _) hs =
+  let hsum : MIN_AFM_WIDTH ≤ w + sum_widths ws = omega hlo in
+  (afm_to_cpt_pos (w + sum_widths ws) s hsum hs).1
+
+-- Full u64 intermediate & u32 result overflow-freedom for text runs up to 65,536 chars
+pub afm_to_cpt_run_overflow_free :
+  (ws : List ℕ) (font_size_cpt : ℕ) →
+  AllBounded MIN_AFM_WIDTH MAX_AFM_WIDTH ws →
+  length ws ≤ MAX_TEXT_RUN_LEN →
+  font_size_cpt ≤ MAX_FONT_SIZE_CPT →
+  (sum_widths ws * font_size_cpt + 500 ≤ 957874176500) ×
+  (sum_widths ws * font_size_cpt + 500 < U64_MAX) ×
+  (afm_to_cpt (sum_widths ws) font_size_cpt ≤ 957874176) ×
+  (afm_to_cpt (sum_widths ws) font_size_cpt < U32_MAX)
+afm_to_cpt_run_overflow_free ws s hbound hlen hs =
+  let hsum1 : sum_widths ws ≤ length ws * 1015 = sum_widths_upper ws hbound in
+  let hsum2 : length ws * 1015 ≤ 65536 * 1015 = mul-le-mul_right 1015 hlen in
+  let hsum : sum_widths ws ≤ 66519040 = le_trans hsum1 hsum2 in
+  let hprod : sum_widths ws * s ≤ 66519040 * 14400 = mul-le-mul hsum hs in
+  let hcpt : afm_to_cpt (sum_widths ws) s ≤ afm_to_cpt 66519040 14400 =
+    afm_to_cpt_monotone (sum_widths ws) 66519040 s 14400 hsum hs in
+  (omega hprod, omega hprod, omega hcpt, omega hcpt)
+
+-- ============================================================================
+-- 3. Vertical Baseline Positioning Containment (FONT_METRICS.md §1)
+-- ============================================================================
+
+abbrev pub ascent_cpt : ℕ → ℕ
+ascent_cpt font_size = (718 * font_size + 500) / 1000
+
+abbrev pub descent_cpt : ℕ → ℕ
+descent_cpt font_size = (207 * font_size + 500) / 1000
+
+abbrev pub baseline_y_cpt : ℕ → ℕ → ℕ → ℕ
+baseline_y_cpt line_top font_size line_h =
+  let asc = ascent_cpt font_size in
+  let desc = descent_cpt font_size in
+  let glyph_h = asc + desc in
+  let half_lead = (line_h - glyph_h) / 2 in
+  line_top + half_lead + asc
+
+-- Whenever line_h >= font_size >= 400 (valid clamped font size), baseline stays strictly
+-- inside the line box [line_top, line_top + line_h] with zero underflow.
+pub baseline_in_line_box :
+  (line_top font_size line_h : ℕ) →
+  MIN_FONT_SIZE_CPT ≤ font_size →
+  font_size ≤ line_h →
+  (line_top ≤ baseline_y_cpt line_top font_size line_h) ×
+  (baseline_y_cpt line_top font_size line_h ≤ line_top + line_h)
+baseline_in_line_box line_top fs lh hfs hle = (omega, omega)
+
+-- ============================================================================
+-- 4. Greedy Word-Wrapping Strict Progress & Termination Invariant
+-- ============================================================================
+
+-- Clamped single line-wrap consumption step:
+-- Given remaining bytes/tokens `rem` and a candidate prefix count `raw_take`,
+-- greedy wrapping always consumes at least 1 unit when rem > 0 (hard-wrapping
+-- unbreakable tokens wider than max_width_cpt) and never exceeds `rem`.
+abbrev pub wrap_consume : ℕ → ℕ → ℕ
+wrap_consume rem raw_take = min rem (max 1 raw_take)
+
+pub wrap_consume_bounds :
+  (rem raw_take : ℕ) →
+  0 < rem →
+  (1 ≤ wrap_consume rem raw_take) × (wrap_consume rem raw_take ≤ rem)
+wrap_consume_bounds rem raw_take hrem = (omega, omega)
+
+-- Core termination measure theorem for byte/cursor-indexed greedy wrapping:
+-- Whenever pos < total_len, advancing by `wrap_consume (total_len - pos) raw_take`
+-- strictly decreases remaining bytes (rem' < rem) and stays <= total_len.
+pub wrap_step_strict_progress :
+  (pos total_len raw_take : ℕ) →
+  pos < total_len →
+  let rem = total_len - pos in
+  let step = wrap_consume rem raw_take in
+  let pos' = pos + step in
+  let rem' = total_len - pos' in
+  (pos < pos') × (pos' ≤ total_len) × (rem' < rem)
+wrap_step_strict_progress pos total_len raw_take hlt = (omega, omega, omega)
+
+-- Concrete list-level greedy line splitter (models multi-token & unbreakable-word hard wrap):
+-- Consumes the mandatory first token (even if its width > max_w, e.g. a 500-char URL)
+-- and greedily packs subsequent tokens while acc + sep + w <= max_w.
+abbrev pub take_rest_line : ℕ → ℕ → ℕ → List ℕ → List ℕ × List ℕ
+take_rest_line max_w sep acc [] = ([], [])
+take_rest_line max_w sep acc (w ∷ ws) =
+  cond (leb (acc + sep + w) max_w)
+    (let r = take_rest_line max_w sep (acc + sep + w) ws in (w ∷ r.0, r.1))
+    ([], w ∷ ws)
+
+abbrev pub greedy_wrap_step : ℕ → ℕ → ℕ → List ℕ → List ℕ × List ℕ
+greedy_wrap_step max_w sep first_w rest =
+  let r = take_rest_line max_w sep first_w rest in
+  (first_w ∷ r.0, r.1)
+
+-- Conservation of total token count in take_rest_line
+pub take_rest_line_conserves_len :
+  (max_w sep acc : ℕ) (ws : List ℕ) →
+  let r = take_rest_line max_w sep acc ws in
+  length r.0 + length r.1 ≡ length ws
+take_rest_line_conserves_len max_w sep acc [] = refl
+take_rest_line_conserves_len max_w sep acc (w ∷ ws) =
+  go (leb (acc + sep + w) max_w) (take_rest_line_conserves_len max_w sep (acc + sep + w) ws)
+  where
+    go : (b : Bool) →
+         (let r' = take_rest_line max_w sep (acc + sep + w) ws in length r'.0 + length r'.1 ≡ length ws) →
+         let r : List ℕ × List ℕ = cond {A = List ℕ × List ℕ} b
+                   (let r' = take_rest_line max_w sep (acc + sep + w) ws in (w ∷ r'.0, r'.1))
+                   ([], w ∷ ws) in
+         length r.0 + length r.1 ≡ suc (length ws)
+    go true ih = omega ih
+    go false _ = omega
+
+-- Strict progress & termination theorem for list-level greedy line wrapping:
+-- For ANY max_w (even max_w = 0 or a 500-char unbreakable token with first_w > max_w),
+-- greedy_wrap_step emits a non-empty line (>= 1 token), conserves total tokens,
+-- and strictly reduces the remaining token count (rem' < rem).
+pub greedy_wrap_strict_progress :
+  (max_w sep first_w : ℕ) (rest : List ℕ) →
+  let res = greedy_wrap_step max_w sep first_w rest in
+  (1 ≤ length res.0) ×
+  (length res.0 + length res.1 ≡ length (first_w ∷ rest)) ×
+  (length res.1 < length (first_w ∷ rest))
+greedy_wrap_strict_progress max_w sep first_w rest =
+  let hcons = take_rest_line_conserves_len max_w sep first_w rest in
+  (omega, omega hcons, omega hcons)
+
+-- Concrete stress corollary: even an unbreakable 500-char token (507,500 cpt > 49,928 cpt A4 content width)
+-- still strictly decreases remaining tokens without looping.
+pub unbreakable_500_char_token_progress :
+  (rest : List ℕ) →
+  let res = greedy_wrap_step 49928 278 507500 rest in
+  (1 ≤ length res.0) × (length res.1 < length (507500 ∷ rest))
+unbreakable_500_char_token_progress rest =
+  let h = greedy_wrap_strict_progress 49928 278 507500 rest in
+  (h.0, h.2)

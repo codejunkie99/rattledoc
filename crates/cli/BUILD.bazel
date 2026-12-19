@@ -1,0 +1,19 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+rattle_binary(
+    name = "rattle-doc",
+    o3 = True,
+    visibility = ["//visibility:public"],
+    deps = [
+        "//crates/layout",
+        "//crates/metrics",
+        "//crates/model",
+        "//crates/os",
+        "//crates/parser",
+        "//crates/pdf",
+        "//crates/png",
+        "@rattle//library/alloc",
+        "@rattle//library/bump",
+        "@rattle//library/global",
+    ],
+)
