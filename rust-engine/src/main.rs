@@ -3,6 +3,7 @@
 //! transpiled from our formally verified Anthropic Rattle crates + 86 AnTT theorems.
 
 mod deflate;
+mod hd_render;
 mod json;
 mod media;
 mod rt_core;
@@ -113,6 +114,7 @@ fn main() {
                 "index.html" => server::STUDIO_HTML.as_bytes(),
                 "icon.png" => server::ICON_256,
                 "favicon.png" => server::ICON_64,
+                "inter.woff2" => server::INTER_WOFF2,
                 _ => {
                     eprintln!("error: unknown asset '{}'", args[2]);
                     std::process::exit(1);

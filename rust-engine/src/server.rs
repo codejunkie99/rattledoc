@@ -4,6 +4,7 @@
 //! - Full embedded Emil Kowalski Liquid Glass Studio UI + Blue App Icon (zero external files needed)
 
 use crate::deflate::encode_png_compressed;
+use crate::hd_render::render_scene_hd;
 use crate::json::{escape_json, parse_flat_object};
 use crate::media::{
     apply_brand_kit, base64_decode, base64_encode, inject_jpeg_logo_into_pdf, parse_jpeg,
@@ -26,6 +27,7 @@ use std::time::{Duration, Instant};
 pub(crate) const STUDIO_HTML: &str = include_str!("../../studio/index.html");
 pub(crate) const ICON_256: &[u8] = include_bytes!("../../assets/icon/RattleDoc-256.png");
 pub(crate) const ICON_64: &[u8] = include_bytes!("../../assets/icon/RattleDoc-64.png");
+pub(crate) const INTER_WOFF2: &[u8] = include_bytes!("../../assets/fonts/InterVariable.woff2");
 pub(crate) const BENCH_JSON: &str = include_str!("../../bench/results.json");
 pub(crate) const VERIF_MD: &str = include_str!("../../verification/VERIFICATION.md");
 
@@ -318,7 +320,7 @@ pub fn render_pngs_compressed(rdoc: &str, kit: &BrandKit) -> (Vec<(String, Vec<u
         for (idx, page) in dl.pages.iter().enumerate() {
             let (w, h) = png::default_pixel_dims(page);
             let mut canvas = png::canvas::Canvas::new(w, h, page.bg);
-            png::draw::render_scene(&mut canvas, page, &dl.text);
+            render_scene_hd(&mut canvas, page, &dl.text);
             let bytes = encode_png_compressed(canvas.w, canvas.h, &canvas.pixels);
             slides.push((format!("slide_{:02}.png", idx + 1), bytes));
         }
@@ -468,6 +470,10 @@ fn handle_conn(mut stream: TcpStream, ip: &str, state: &AppState) {
             }
             "/favicon.png" => {
                 send_response(&mut stream, 200, "OK", "image/png", ICON_64, &[]);
+                return;
+            }
+            "/inter.woff2" => {
+                send_response(&mut stream, 200, "OK", "font/woff2", INTER_WOFF2, &[]);
                 return;
             }
             "/api/health" | "/v1/health" => {

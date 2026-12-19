@@ -64,6 +64,9 @@ final class RattleDocSchemeHandler: NSObject, WKURLSchemeHandler {
         case "/favicon.png":
             data = loadAsset("favicon.png")
             mime = "image/png"
+        case "/inter.woff2":
+            data = loadAsset("inter.woff2")
+            mime = "font/woff2"
         case "/preview.pdf":
             data = getLatestPdf()
             mime = "application/pdf"
