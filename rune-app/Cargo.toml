@@ -1,0 +1,25 @@
+[package]
+name = "rattledoc-app"
+version = "2.0.0"
+edition = "2024"
+description = "RattleDoc — Native GPU-rendered Liquid Glass Desktop Studio built with anomalyco/rune over the formally verified Rattle/Rust layout engine"
+license = "Apache-2.0"
+
+[[bin]]
+name = "RattleDoc"
+path = "src/main.rs"
+
+[features]
+default = []
+tooling = ["rune/tooling"]
+
+[dependencies]
+rattledoc = { path = "../rust-engine" }
+rune = { git = "https://github.com/anomalyco/rune", rev = "a0b6e6889cc96efce8969eb7daaf54e5f79e4aa0" }
+rune-kit = { git = "https://github.com/anomalyco/rune", rev = "a0b6e6889cc96efce8969eb7daaf54e5f79e4aa0", default-features = false, features = ["menu"] }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = true

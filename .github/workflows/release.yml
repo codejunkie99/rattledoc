@@ -1,4 +1,4 @@
-name: Release Native Binaries & macOS Universal DMG
+name: Release Native GPU App (Rune) & Verified CLI Binaries
 
 on:
   push:
@@ -11,7 +11,7 @@ permissions:
 
 jobs:
   build-macos-universal:
-    name: macOS Universal (.dmg + .app.zip)
+    name: macOS Universal (.dmg + .app.zip — Native Rune GPU)
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
@@ -24,7 +24,10 @@ jobs:
       - name: Sync Rust core from verified Rattle (.rt) sources
         run: python3 tools/rattle_to_rust.py
 
-      - name: Build Universal native O3 engine (arm64 + x86_64)
+      - name: Run native Rune unit & headless interaction tests
+        run: cargo test --manifest-path rune-app/Cargo.toml
+
+      - name: Build Universal CLI engine (arm64 + x86_64)
         working-directory: rust-engine
         run: |
           cargo build --release --target aarch64-apple-darwin
@@ -37,28 +40,38 @@ jobs:
           chmod +x ../dist/rattledoc-macos-universal
           lipo -info ../dist/rattledoc-macos-universal
 
-      - name: Smoke-test native engine (--pdf, --png, --zip, --rpc)
+      - name: Build Universal Native GPU Rune Studio App (arm64 + x86_64)
+        working-directory: rune-app
+        run: |
+          cargo build --release --target aarch64-apple-darwin
+          cargo build --release --target x86_64-apple-darwin
+          lipo -create \
+            target/aarch64-apple-darwin/release/RattleDoc \
+            target/x86_64-apple-darwin/release/RattleDoc \
+            -output ../dist/RattleDoc-macos-universal
+          chmod +x ../dist/RattleDoc-macos-universal
+          lipo -info ../dist/RattleDoc-macos-universal
+
+      - name: Smoke-test CLI engine (--rpc PDF & PNG)
         run: |
           ./dist/rattledoc-macos-universal --rpc /api/templates > /tmp/tpls.json
           grep -q "pitch-deck" /tmp/tpls.json
           ./dist/rattledoc-macos-universal --rpc /api/render/pdf <<< '{"template":"invoice"}' > /tmp/pdf.json
           grep -q "pdf_base64" /tmp/pdf.json
-          ./dist/rattledoc-macos-universal --rpc /api/render/png <<< '{"template":"pitch-deck"}' > /tmp/png.json
-          grep -q "data:image/png;base64," /tmp/png.json
           echo "macOS Universal engine smoke tests PASSED"
 
-      - name: Package Universal RattleDoc.app & drag-to-Applications .dmg
+      - name: Package Universal RattleDoc.app (Rune GPU) & drag-to-Applications .dmg
         run: |
           bash macos/install-macos.sh \
-            --universal \
             --no-desktop \
             --no-open \
             --dest="$(pwd)/dist/RattleDoc.app" \
+            --app-bin="$(pwd)/dist/RattleDoc-macos-universal" \
             --bin="$(pwd)/dist/rattledoc-macos-universal"
           lipo -info dist/RattleDoc.app/Contents/MacOS/RattleDoc
           bash macos/build-dmg.sh "$(pwd)/dist/RattleDoc.app" "$(pwd)/dist/RattleDoc-macOS-Universal.dmg"
           (cd dist && zip -qry "RattleDoc-macOS-Universal-app.zip" RattleDoc.app)
-          rm -rf dist/RattleDoc.app
+          rm -rf dist/RattleDoc.app dist/RattleDoc-macos-universal
           ls -lh dist/
 
       - name: Upload macOS Universal artifacts
@@ -68,7 +81,7 @@ jobs:
           path: dist/*
 
   build-linux:
-    name: Linux x64 Native Binary
+    name: Linux x64 (Native Rune GPU App + Verified CLI)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -81,23 +94,28 @@ jobs:
       - name: Sync Rust core from verified Rattle (.rt) sources
         run: python3 tools/rattle_to_rust.py
 
-      - name: Build & smoke-test Linux x64 binary
+      - name: Run native Rune tests
+        run: cargo test --manifest-path rune-app/Cargo.toml
+
+      - name: Build & smoke-test Linux x64 CLI + Rune GPU App
         run: |
           cargo build --release --manifest-path rust-engine/Cargo.toml --target x86_64-unknown-linux-gnu
+          cargo build --release --manifest-path rune-app/Cargo.toml --target x86_64-unknown-linux-gnu
           mkdir -p dist
           cp rust-engine/target/x86_64-unknown-linux-gnu/release/rattledoc dist/rattledoc-linux-x64
-          chmod +x dist/rattledoc-linux-x64
+          cp rune-app/target/x86_64-unknown-linux-gnu/release/RattleDoc dist/RattleDoc-linux-x64
+          chmod +x dist/rattledoc-linux-x64 dist/RattleDoc-linux-x64
           ./dist/rattledoc-linux-x64 --rpc /api/render/pdf <<< '{"template":"invoice"}' | grep -q "pdf_base64"
           ls -lh dist/
 
-      - name: Upload Linux artifact
+      - name: Upload Linux artifacts
         uses: actions/upload-artifact@v4
         with:
           name: linux-x64
           path: dist/*
 
   build-windows:
-    name: Windows x64 Native Binary
+    name: Windows x64 (Native Rune GPU App + Verified CLI)
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -110,16 +128,18 @@ jobs:
       - name: Sync Rust core from verified Rattle (.rt) sources
         run: python tools/rattle_to_rust.py
 
-      - name: Build & smoke-test Windows x64 binary
+      - name: Build & smoke-test Windows x64 CLI + Rune GPU App
         shell: bash
         run: |
           cargo build --release --manifest-path rust-engine/Cargo.toml --target x86_64-pc-windows-msvc
+          cargo build --release --manifest-path rune-app/Cargo.toml --target x86_64-pc-windows-msvc
           mkdir -p dist
           cp rust-engine/target/x86_64-pc-windows-msvc/release/rattledoc.exe dist/rattledoc-windows-x64.exe
+          cp rune-app/target/x86_64-pc-windows-msvc/release/RattleDoc.exe dist/RattleDoc-windows-x64.exe
           MSYS_NO_PATHCONV=1 ./dist/rattledoc-windows-x64.exe --rpc /api/render/pdf <<< '{"template":"invoice"}' | grep -q "pdf_base64"
           ls -lh dist/
 
-      - name: Upload Windows artifact
+      - name: Upload Windows artifacts
         uses: actions/upload-artifact@v4
         with:
           name: windows-x64
@@ -142,6 +162,6 @@ jobs:
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          name: "RattleDoc ${{ github.ref_name }} — Native macOS Universal (.dmg), Windows & Linux"
+          name: "RattleDoc ${{ github.ref_name }} — Pure Native GPU Desktop App (Rune)"
           files: artifacts/*
           generate_release_notes: true

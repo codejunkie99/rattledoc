@@ -24,12 +24,12 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-pub(crate) const STUDIO_HTML: &str = include_str!("../../studio/index.html");
-pub(crate) const ICON_256: &[u8] = include_bytes!("../../assets/icon/RattleDoc-256.png");
-pub(crate) const ICON_64: &[u8] = include_bytes!("../../assets/icon/RattleDoc-64.png");
-pub(crate) const INTER_WOFF2: &[u8] = include_bytes!("../../assets/fonts/InterVariable.woff2");
-pub(crate) const BENCH_JSON: &str = include_str!("../../bench/results.json");
-pub(crate) const VERIF_MD: &str = include_str!("../../verification/VERIFICATION.md");
+pub const STUDIO_HTML: &str = include_str!("../../studio/index.html");
+pub const ICON_256: &[u8] = include_bytes!("../../assets/icon/RattleDoc-256.png");
+pub const ICON_64: &[u8] = include_bytes!("../../assets/icon/RattleDoc-64.png");
+pub const INTER_WOFF2: &[u8] = include_bytes!("../../assets/fonts/InterVariable.woff2");
+pub const BENCH_JSON: &str = include_str!("../../bench/results.json");
+pub const VERIF_MD: &str = include_str!("../../verification/VERIFICATION.md");
 
 const MAX_BODY_BYTES: usize = 4 * 1024 * 1024;
 
@@ -327,6 +327,46 @@ pub fn render_pngs_compressed(rdoc: &str, kit: &BrandKit) -> (Vec<(String, Vec<u
     }
     let ms = t0.elapsed().as_secs_f64() * 1000.0;
     (slides, ms)
+}
+
+/// A single rasterized page in premultiplied-safe opaque RGBA8 ready for GPU upload (`rune::Pixels`).
+#[derive(Clone)]
+pub struct RenderedPage {
+    pub width: u32,
+    pub height: u32,
+    pub rgba: Vec<u8>,
+}
+
+/// Rasterize every page directly into RGBA8 buffers with Retina Inter 4.1 typography (zero PNG/base64 roundtrip).
+pub fn render_pages_rgba(rdoc: &str, kit: &BrandKit) -> (Vec<RenderedPage>, f64) {
+    let t0 = Instant::now();
+    let branded = apply_brand_kit(rdoc, kit);
+    let (clean_rdoc, _links) = preprocess_markdown_links(&branded);
+    let doc = parser::parse_document(clean_rdoc.as_bytes());
+    let dl = layout::layout_document(&doc);
+
+    let mut pages = Vec::with_capacity(dl.pages.len().max(1));
+    if dl.pages.is_empty() {
+        let blank = png::canvas::Canvas::new(893, 1263, Rgb::WHITE);
+        let mut rgba = Vec::with_capacity((blank.w as usize) * (blank.h as usize) * 4);
+        for rgb in blank.pixels.chunks_exact(3) {
+            rgba.extend_from_slice(&[rgb[0], rgb[1], rgb[2], 255]);
+        }
+        pages.push(RenderedPage { width: blank.w, height: blank.h, rgba });
+    } else {
+        for page in &dl.pages {
+            let (w, h) = png::default_pixel_dims(page);
+            let mut canvas = png::canvas::Canvas::new(w, h, page.bg);
+            render_scene_hd(&mut canvas, page, &dl.text);
+            let mut rgba = Vec::with_capacity((canvas.w as usize) * (canvas.h as usize) * 4);
+            for rgb in canvas.pixels.chunks_exact(3) {
+                rgba.extend_from_slice(&[rgb[0], rgb[1], rgb[2], 255]);
+            }
+            pages.push(RenderedPage { width: canvas.w, height: canvas.h, rgba });
+        }
+    }
+    let ms = t0.elapsed().as_secs_f64() * 1000.0;
+    (pages, ms)
 }
 
 pub fn run_server(cfg: ServerConfig) -> Result<(), String> {

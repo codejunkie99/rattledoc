@@ -5,4 +5,5 @@ __pycache__/
 .pytest_cache/
 tests/rendered_previews/
 rust-engine/target/
+rune-app/target/
 *.log

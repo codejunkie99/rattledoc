@@ -2,21 +2,12 @@
 //! Native O3 cross-platform build (macOS ARM64/Intel, Windows, Linux) mechanically
 //! transpiled from our formally verified Anthropic Rattle crates + 86 AnTT theorems.
 
-mod deflate;
-mod hd_render;
-mod json;
-mod media;
-mod rt_core;
-mod server;
-mod templates;
-mod zip;
-
-use media::BrandKit;
-use server::{render_pdf_native, render_pngs_compressed, run_server, ServerConfig};
+use rattledoc::media::BrandKit;
+use rattledoc::server::{self, render_pdf_native, render_pngs_compressed, run_server, ServerConfig};
+use rattledoc::templates::{find_template, TEMPLATES};
+use rattledoc::zip::{build_zip, ZipEntry};
 use std::io::{Read, Write};
 use std::path::Path;
-use templates::{find_template, TEMPLATES};
-use zip::{build_zip, ZipEntry};
 
 fn read_input(path: &str) -> Result<String, String> {
     if path == "-" {
