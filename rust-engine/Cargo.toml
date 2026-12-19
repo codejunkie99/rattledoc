@@ -1,6 +1,6 @@
 [package]
 name = "rattledoc"
-version = "1.2.0"
+version = "1.2.1"
 edition = "2021"
 description = "Formally verified PDF 1.4, 16:9 PNG slide deck & report layout engine (native O3 twin of Anthropic Rattle core + commercial REST API & Liquid Glass Studio)"
 license = "Apache-2.0"

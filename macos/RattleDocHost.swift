@@ -191,6 +191,16 @@ final class RattleDocBridge: NSObject, WKScriptMessageHandlerWithReply {
     }
 }
 
+final class TitlebarDragView: NSView {
+    override func mouseDown(with event: NSEvent) {
+        if event.clickCount == 2 {
+            window?.performZoom(nil)
+        } else {
+            window?.performDrag(with: event)
+        }
+    }
+}
+
 final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUIDelegate, WKNavigationDelegate {
     var window: NSWindow!
     var webView: WKWebView!
@@ -234,7 +244,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUI
         window.title = "RattleDoc"
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
-        window.isMovableByWindowBackground = true
+        window.isMovableByWindowBackground = false
         window.isOpaque = false
         window.backgroundColor = .clear
         window.minSize = NSSize(width: 960, height: 640)
@@ -253,7 +263,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUI
         webView.navigationDelegate = self
         webView.setValue(false, forKey: "drawsBackground")
 
+        // Dedicated 28px top titlebar drag strip (right of traffic lights) so clicking/selecting inside the app never drags the window
+        let dragStrip = TitlebarDragView(frame: NSRect(x: 78, y: rect.height - 28, width: rect.width - 78, height: 28))
+        dragStrip.autoresizingMask = [.width, .minYMargin]
+
         vibrancy.addSubview(webView)
+        vibrancy.addSubview(dragStrip)
         window.contentView = vibrancy
 
         if let url = URL(string: "rattledoc://app/index.html") {
