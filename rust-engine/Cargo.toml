@@ -1,0 +1,17 @@
+[package]
+name = "rattledoc"
+version = "1.0.0"
+edition = "2021"
+description = "Formally verified PDF 1.4, 16:9 PNG slide deck & report layout engine (native O3 twin of Anthropic Rattle core + commercial REST API & Liquid Glass Studio)"
+license = "Apache-2.0"
+
+[dependencies]
+# Zero external dependencies: compiles offline in seconds into a single ~1 MB static binary
+# for macOS (Apple Silicon & Intel), Windows, and Linux.
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+strip = true
+panic = "abort"

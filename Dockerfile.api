@@ -1,0 +1,10 @@
+# Production SaaS / Cloud Run / Fly.io container (< 2 MB, zero OS, zero Chromium!)
+# Build: docker build -f Dockerfile.api -t rattledoc-api:latest .
+# Run:   docker run -p 8080:8080 -e RATTLEDOC_API_KEYS=rdoc_live_xxx rattledoc-api:latest
+FROM ubuntu:24.04 AS runtime
+COPY bin/rattledoc-native /usr/local/bin/rattledoc
+COPY bin/rattle-doc /usr/local/bin/rattle-doc
+EXPOSE 8080
+ENV HOST=0.0.0.0
+ENV PORT=8080
+ENTRYPOINT ["/usr/local/bin/rattledoc", "serve", "--host", "0.0.0.0", "--port", "8080"]

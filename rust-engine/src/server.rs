@@ -1,0 +1,590 @@
+//! Production multi-threaded HTTP/1.1 server hosting:
+//! - Commercial REST API (`/v1/render/pdf`, `/v1/render/png`, `/v1/render/zip`, `/v1/templates`, `/v1/health`)
+//! - Optional Bearer API key auth (`RATTLEDOC_API_KEYS`) & sliding-window per-IP rate limiting
+//! - Full embedded Emil Kowalski Liquid Glass Studio UI + Blue App Icon (zero external files needed)
+
+use crate::deflate::encode_png_compressed;
+use crate::json::{escape_json, parse_flat_object};
+use crate::media::{
+    apply_brand_kit, base64_decode, base64_encode, inject_jpeg_logo_into_pdf, parse_jpeg,
+    preprocess_markdown_links, BrandKit,
+};
+use crate::rt_core::{layout, model::Rgb, parser, pdf, png};
+use crate::templates::{find_template, TEMPLATES};
+use crate::zip::{build_zip, ZipEntry};
+
+use std::collections::HashMap;
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::{TcpListener, TcpStream};
+use std::path::PathBuf;
+use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::{Duration, Instant};
+
+const STUDIO_HTML: &str = include_str!("../../studio/index.html");
+const ICON_256: &[u8] = include_bytes!("../../assets/icon/RattleDoc-256.png");
+const ICON_64: &[u8] = include_bytes!("../../assets/icon/RattleDoc-64.png");
+const BENCH_JSON: &str = include_str!("../../bench/results.json");
+const VERIF_MD: &str = include_str!("../../verification/VERIFICATION.md");
+
+const MAX_BODY_BYTES: usize = 4 * 1024 * 1024;
+
+pub struct ServerConfig {
+    pub host: String,
+    pub port: u16,
+    pub allow_quit: bool,
+    pub port_file: Option<String>,
+    pub open_browser: bool,
+}
+
+struct AppState {
+    api_keys: Vec<String>,
+    rate_limit: usize,
+    rates: Mutex<HashMap<String, (Instant, usize)>>,
+    rattle_elf: Option<PathBuf>,
+    allow_quit: bool,
+    quit_flag: AtomicBool,
+    started_at: Instant,
+}
+
+impl AppState {
+    fn check_rate(&self, ip: &str) -> bool {
+        if self.rate_limit == 0 {
+            return true;
+        }
+        let mut map = self.rates.lock().unwrap();
+        let now = Instant::now();
+        let entry = map.entry(ip.to_string()).or_insert((now, 0));
+        if now.duration_since(entry.0) >= Duration::from_secs(60) {
+            *entry = (now, 1);
+            return true;
+        }
+        if entry.1 >= self.rate_limit {
+            return false;
+        }
+        entry.1 += 1;
+        true
+    }
+
+    fn check_auth(&self, auth_header: Option<&str>) -> bool {
+        if self.api_keys.is_empty() {
+            return true;
+        }
+        let Some(h) = auth_header else { return false; };
+        let token = h.strip_prefix("Bearer ").or_else(|| h.strip_prefix("bearer ")).unwrap_or(h).trim();
+        self.api_keys.iter().any(|k| k == token)
+    }
+}
+
+fn find_rattle_elf() -> Option<PathBuf> {
+    if !cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+        return None;
+    }
+    let mut candidates = Vec::new();
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            candidates.push(dir.join("rattle-doc"));
+            if let Some(parent) = dir.parent() {
+                candidates.push(parent.join("bin").join("rattle-doc"));
+            }
+        }
+    }
+    candidates.push(PathBuf::from("bin/rattle-doc"));
+    candidates.push(PathBuf::from("/home/antigravity/rattle-engine/bin/rattle-doc"));
+    for c in candidates {
+        if c.is_file() {
+            return Some(c);
+        }
+    }
+    None
+}
+
+pub fn render_pdf_native(rdoc: &str, kit: &BrandKit) -> (Vec<u8>, f64) {
+    let t0 = Instant::now();
+    let branded = apply_brand_kit(rdoc, kit);
+    let (clean_rdoc, _links) = preprocess_markdown_links(&branded);
+    let doc = parser::parse_document(clean_rdoc.as_bytes());
+    let dl = layout::layout_document(&doc);
+    let mut pdf_bytes = pdf::emit_pdf(&dl);
+
+    // Optional company JPEG logo embedding on Page 1
+    if let Some(ref b64) = kit.logo_base64 {
+        if !b64.is_empty() {
+            if let Some(raw) = base64_decode(b64) {
+                if let Some(logo) = parse_jpeg(&raw) {
+                    let (pw, ph) = if let Some(p0) = dl.pages.first() {
+                        (p0.width as f32 / 100.0, p0.height as f32 / 100.0)
+                    } else {
+                        (595.28, 841.89)
+                    };
+                    pdf_bytes = inject_jpeg_logo_into_pdf(pdf_bytes, &logo, pw, ph);
+                }
+            }
+        }
+    }
+
+    let ms = t0.elapsed().as_secs_f64() * 1000.0;
+    (pdf_bytes, ms)
+}
+
+pub fn render_pdf_via_rattle_elf(elf: &PathBuf, rdoc: &str, kit: &BrandKit) -> Result<(Vec<u8>, f64), String> {
+    let branded = apply_brand_kit(rdoc, kit);
+    let (clean_rdoc, _links) = preprocess_markdown_links(&branded);
+    let t0 = Instant::now();
+    let mut child = Command::new(elf)
+        .args(["--pdf", "-", "-"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("Failed to spawn Rattle ELF: {}", e))?;
+    if let Some(mut stdin) = child.stdin.take() {
+        let _ = stdin.write_all(clean_rdoc.as_bytes());
+    }
+    let output = child.wait_with_output().map_err(|e| format!("Rattle ELF wait failed: {}", e))?;
+    let ms = t0.elapsed().as_secs_f64() * 1000.0;
+    if !output.status.success() {
+        return Err(String::from_utf8_lossy(&output.stderr).to_string());
+    }
+    Ok((output.stdout, ms))
+}
+
+pub fn render_pngs_compressed(rdoc: &str, kit: &BrandKit) -> (Vec<(String, Vec<u8>)>, f64) {
+    let t0 = Instant::now();
+    let branded = apply_brand_kit(rdoc, kit);
+    let (clean_rdoc, _links) = preprocess_markdown_links(&branded);
+    let doc = parser::parse_document(clean_rdoc.as_bytes());
+    let dl = layout::layout_document(&doc);
+
+    let mut slides = Vec::with_capacity(dl.pages.len().max(1));
+    if dl.pages.is_empty() {
+        let blank = png::canvas::Canvas::new(893, 1263, Rgb::WHITE);
+        let bytes = encode_png_compressed(blank.w, blank.h, &blank.pixels);
+        slides.push(("slide_01.png".to_string(), bytes));
+    } else {
+        for (idx, page) in dl.pages.iter().enumerate() {
+            let (w, h) = png::default_pixel_dims(page);
+            let mut canvas = png::canvas::Canvas::new(w, h, page.bg);
+            png::draw::render_scene(&mut canvas, page, &dl.text);
+            let bytes = encode_png_compressed(canvas.w, canvas.h, &canvas.pixels);
+            slides.push((format!("slide_{:02}.png", idx + 1), bytes));
+        }
+    }
+    let ms = t0.elapsed().as_secs_f64() * 1000.0;
+    (slides, ms)
+}
+
+pub fn run_server(cfg: ServerConfig) -> Result<(), String> {
+    let bind_addr = format!("{}:{}", cfg.host, cfg.port);
+    let listener = TcpListener::bind(&bind_addr).map_err(|e| format!("Bind {} failed: {}", bind_addr, e))?;
+    let local_port = listener.local_addr().map(|a| a.port()).unwrap_or(cfg.port);
+
+    if let Some(ref pf) = cfg.port_file {
+        let _ = std::fs::write(pf, local_port.to_string());
+    }
+
+    let api_keys: Vec<String> = std::env::var("RATTLEDOC_API_KEYS")
+        .unwrap_or_default()
+        .split(',')
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .collect();
+    let rate_limit: usize = std::env::var("RATTLEDOC_RATE_LIMIT")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(180);
+
+    let state = Arc::new(AppState {
+        api_keys,
+        rate_limit,
+        rates: Mutex::new(HashMap::new()),
+        rattle_elf: find_rattle_elf(),
+        allow_quit: cfg.allow_quit,
+        quit_flag: AtomicBool::new(false),
+        started_at: Instant::now(),
+    });
+
+    let url = format!("http://{}:{}", cfg.host, local_port);
+    println!("RattleDoc Studio & API listening on {}", url);
+    if !state.api_keys.is_empty() {
+        println!("API auth enabled ({} key(s) configured)", state.api_keys.len());
+    }
+
+    if cfg.open_browser {
+        open_url_os(&url);
+    }
+
+    listener.set_nonblocking(true).ok();
+    while !state.quit_flag.load(Ordering::Relaxed) {
+        match listener.accept() {
+            Ok((stream, addr)) => {
+                let st = Arc::clone(&state);
+                let ip = addr.ip().to_string();
+                thread::spawn(move || {
+                    let _ = stream.set_nonblocking(false);
+                    let _ = stream.set_read_timeout(Some(Duration::from_secs(15)));
+                    let _ = stream.set_write_timeout(Some(Duration::from_secs(30)));
+                    handle_conn(stream, &ip, &st);
+                });
+            }
+            Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                thread::sleep(Duration::from_millis(20));
+            }
+            Err(_) => {
+                thread::sleep(Duration::from_millis(50));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn open_url_os(url: &str) {
+    #[cfg(target_os = "macos")]
+    let _ = Command::new("open").arg(url).spawn();
+    #[cfg(target_os = "windows")]
+    let _ = Command::new("cmd").args(["/C", "start", "", url]).spawn();
+    #[cfg(target_os = "linux")]
+    let _ = Command::new("xdg-open").arg(url).spawn();
+}
+
+fn handle_conn(mut stream: TcpStream, ip: &str, state: &AppState) {
+    let mut reader = BufReader::new(match stream.try_clone() {
+        Ok(s) => s,
+        Err(_) => return,
+    });
+
+    let mut req_line = String::new();
+    if reader.read_line(&mut req_line).unwrap_or(0) == 0 {
+        return;
+    }
+    let parts: Vec<&str> = req_line.split_whitespace().collect();
+    if parts.len() < 2 {
+        return;
+    }
+    let method = parts[0];
+    let full_target = parts[1];
+    let (path, query) = match full_target.split_once('?') {
+        Some((p, q)) => (p, q),
+        None => (full_target, ""),
+    };
+
+    let mut headers: HashMap<String, String> = HashMap::new();
+    let mut line = String::new();
+    loop {
+        line.clear();
+        if reader.read_line(&mut line).unwrap_or(0) == 0 {
+            break;
+        }
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            break;
+        }
+        if let Some((k, v)) = trimmed.split_once(':') {
+            headers.insert(k.trim().to_ascii_lowercase(), v.trim().to_string());
+        }
+    }
+
+    if method == "OPTIONS" {
+        send_response(&mut stream, 204, "No Content", "text/plain", &[], &[]);
+        return;
+    }
+
+    let content_len: usize = headers
+        .get("content-length")
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(0);
+    if content_len > MAX_BODY_BYTES {
+        send_json(&mut stream, 413, r#"{"error":"Payload too large (max 4 MB)"}"#);
+        return;
+    }
+    let mut body = vec![0u8; content_len];
+    if content_len > 0 && reader.read_exact(&mut body).is_err() {
+        return;
+    }
+
+    // Static embedded Studio UI & icons
+    if method == "GET" {
+        match path {
+            "/" | "/index.html" => {
+                send_response(&mut stream, 200, "OK", "text/html; charset=utf-8", STUDIO_HTML.as_bytes(), &[]);
+                return;
+            }
+            "/icon.png" => {
+                send_response(&mut stream, 200, "OK", "image/png", ICON_256, &[]);
+                return;
+            }
+            "/favicon.png" => {
+                send_response(&mut stream, 200, "OK", "image/png", ICON_64, &[]);
+                return;
+            }
+            "/api/health" | "/v1/health" => {
+                let up = state.started_at.elapsed().as_secs();
+                let elf_avail = state.rattle_elf.is_some();
+                let j = format!(
+                    r#"{{"ok":true,"version":"1.0.0","uptime_secs":{},"engines":{{"native":true,"rattle_elf":{}}},"auth_required":{}}}"#,
+                    up, elf_avail, !state.api_keys.is_empty()
+                );
+                send_json(&mut stream, 200, &j);
+                return;
+            }
+            "/api/status" => {
+                let elf_avail = state.rattle_elf.is_some();
+                let label = if elf_avail {
+                    "Native O3 + Verified Rattle ELF"
+                } else {
+                    "Native O3 Engine (Zero Docker)"
+                };
+                let j = format!(
+                    r#"{{"runtime":{{"mode":"native","ready":true,"rattle_elf":{},"label":"{}","detail":"Single native binary — zero Docker, zero Chromium"}},"allow_quit":{}}}"#,
+                    elf_avail, label, state.allow_quit
+                );
+                send_json(&mut stream, 200, &j);
+                return;
+            }
+            "/api/templates" | "/v1/templates" => {
+                let mut items = Vec::new();
+                for t in TEMPLATES {
+                    items.push(format!(
+                        r#"{{"id":"{}","name":"{}","category":"{}","badge":"{}"}}"#,
+                        t.id,
+                        escape_json(t.name),
+                        escape_json(t.category),
+                        escape_json(t.badge)
+                    ));
+                }
+                let j = format!(r#"{{"templates":[{}]}}"#, items.join(","));
+                send_json(&mut stream, 200, &j);
+                return;
+            }
+            "/api/benchmarks" => {
+                send_json(&mut stream, 200, BENCH_JSON);
+                return;
+            }
+            "/api/verification" => {
+                let j = format!(r#"{{"markdown":"{}"}}"#, escape_json(VERIF_MD));
+                send_json(&mut stream, 200, &j);
+                return;
+            }
+            _ if path.starts_with("/api/templates/") || path.starts_with("/v1/templates/") || path.starts_with("/api/example/") => {
+                let id = path.rsplit('/').next().unwrap_or("");
+                let mapped = match id {
+                    "report" => "board-report",
+                    "deck" => "pitch-deck",
+                    other => other,
+                };
+                if let Some(t) = find_template(mapped) {
+                    let j = format!(
+                        r#"{{"id":"{}","name":"{}","category":"{}","badge":"{}","content":"{}"}}"#,
+                        t.id,
+                        escape_json(t.name),
+                        escape_json(t.category),
+                        escape_json(t.badge),
+                        escape_json(t.content)
+                    );
+                    send_json(&mut stream, 200, &j);
+                } else {
+                    send_json(&mut stream, 404, r#"{"error":"Template not found"}"#);
+                }
+                return;
+            }
+            _ => {
+                send_json(&mut stream, 404, r#"{"error":"Not found"}"#);
+                return;
+            }
+        }
+    }
+
+    if method == "POST" && path == "/api/quit" {
+        if state.allow_quit {
+            send_json(&mut stream, 200, r#"{"ok":true}"#);
+            state.quit_flag.store(true, Ordering::Relaxed);
+        } else {
+            send_json(&mut stream, 403, r#"{"error":"Quit disabled in server mode"}"#);
+        }
+        return;
+    }
+
+    // Rate limit & optional API key auth for render endpoints
+    if method == "POST" && (path.starts_with("/v1/render/") || path.starts_with("/api/render/")) {
+        if path.starts_with("/v1/") && !state.check_auth(headers.get("authorization").map(|s| s.as_str())) {
+            send_json(&mut stream, 401, r#"{"error":"Unauthorized — pass Authorization: Bearer <API_KEY>"}"#);
+            return;
+        }
+        if !state.check_rate(ip) {
+            send_json(&mut stream, 429, r#"{"error":"Rate limit exceeded — try again shortly"}"#);
+            return;
+        }
+
+        let body_str = String::from_utf8_lossy(&body);
+        let ctype = headers.get("content-type").map(|s| s.as_str()).unwrap_or("");
+        let (rdoc, kit, engine_pref) = if ctype.contains("application/json") || body_str.trim_start().starts_with('{') {
+            match parse_flat_object(&body_str) {
+                Ok(map) => {
+                    let rdoc = if let Some(r) = map.get("rdoc").filter(|s| !s.is_empty()) {
+                        r.clone()
+                    } else if let Some(tid) = map.get("template") {
+                        find_template(tid).map(|t| t.content.to_string()).unwrap_or_default()
+                    } else {
+                        String::new()
+                    };
+                    let kit = BrandKit {
+                        theme: map.get("theme").cloned().filter(|s| !s.is_empty()),
+                        page: map.get("page").cloned().filter(|s| !s.is_empty()),
+                        primary: map.get("primary").cloned().filter(|s| !s.is_empty()),
+                        accent: map.get("accent").cloned().filter(|s| !s.is_empty()),
+                        footer: map.get("footer").cloned().filter(|s| !s.is_empty()),
+                        logo_base64: map.get("logo_base64").cloned().filter(|s| !s.is_empty()),
+                    };
+                    let eng = map.get("engine").cloned().unwrap_or_else(|| "native".to_string());
+                    (rdoc, kit, eng)
+                }
+                Err(e) => {
+                    send_json(&mut stream, 400, &format!(r#"{{"error":"Invalid JSON: {}"}}"#, e));
+                    return;
+                }
+            }
+        } else {
+            (body_str.into_owned(), BrandKit::default(), "native".to_string())
+        };
+
+        let want_raw_pdf = query.contains("raw=1")
+            || headers.get("accept").map(|a| a.contains("application/pdf")).unwrap_or(false)
+            || path == "/v1/render/pdf";
+
+        if path == "/api/render/pdf" || path == "/v1/render/pdf" {
+            let (pdf_bytes, ms, eng_used) = if engine_pref == "rattle-elf" {
+                if let Some(ref elf) = state.rattle_elf {
+                    match render_pdf_via_rattle_elf(elf, &rdoc, &kit) {
+                        Ok((b, t)) => (b, t, "rattle-elf"),
+                        Err(e) => {
+                            send_json(&mut stream, 502, &format!(r#"{{"error":"{}"}}"#, escape_json(&e)));
+                            return;
+                        }
+                    }
+                } else {
+                    let (b, t) = render_pdf_native(&rdoc, &kit);
+                    (b, t, "native-o3")
+                }
+            } else {
+                let (b, t) = render_pdf_native(&rdoc, &kit);
+                (b, t, "native-o3")
+            };
+
+            let ms_str = format!("{:.2}", ms);
+            if want_raw_pdf && !query.contains("json=1") {
+                let extra = [
+                    ("X-Render-Time-Ms", ms_str.as_str()),
+                    ("X-Engine", eng_used),
+                    ("Content-Disposition", "inline; filename=\"document.pdf\""),
+                ];
+                send_response(&mut stream, 200, "OK", "application/pdf", &pdf_bytes, &extra);
+            } else {
+                let b64 = base64_encode(&pdf_bytes);
+                let j = format!(
+                    r#"{{"engine":"{}","elapsed_ms":{:.2},"size_bytes":{},"pdf_base64":"{}"}}"#,
+                    eng_used, ms, pdf_bytes.len(), b64
+                );
+                send_json(&mut stream, 200, &j);
+            }
+            return;
+        }
+
+        if path == "/api/render/png" || path == "/v1/render/png" {
+            let (slides, ms) = render_pngs_compressed(&rdoc, &kit);
+            if query.contains("format=zip") {
+                let entries: Vec<ZipEntry<'_>> = slides
+                    .iter()
+                    .map(|(n, d)| ZipEntry { name: n.as_str(), data: d.as_slice() })
+                    .collect();
+                let zip_bytes = build_zip(&entries);
+                let ms_str = format!("{:.2}", ms);
+                let extra = [
+                    ("X-Render-Time-Ms", ms_str.as_str()),
+                    ("Content-Disposition", "attachment; filename=\"rattledoc-slides.zip\""),
+                ];
+                send_response(&mut stream, 200, "OK", "application/zip", &zip_bytes, &extra);
+                return;
+            }
+            let mut total_bytes = 0usize;
+            let mut items = Vec::with_capacity(slides.len());
+            for (name, bytes) in &slides {
+                total_bytes += bytes.len();
+                items.push(format!(
+                    r#"{{"name":"{}","size_bytes":{},"data_url":"data:image/png;base64,{}"}}"#,
+                    escape_json(name),
+                    bytes.len(),
+                    base64_encode(bytes)
+                ));
+            }
+            let j = format!(
+                r#"{{"engine":"native-o3-deflate","elapsed_ms":{:.2},"total_bytes":{},"slides":[{}]}}"#,
+                ms,
+                total_bytes,
+                items.join(",")
+            );
+            send_json(&mut stream, 200, &j);
+            return;
+        }
+
+        if path == "/api/render/zip" || path == "/v1/render/zip" {
+            let (pdf_bytes, ms_pdf) = render_pdf_native(&rdoc, &kit);
+            let (slides, ms_png) = render_pngs_compressed(&rdoc, &kit);
+            let mut entries: Vec<ZipEntry<'_>> = Vec::with_capacity(slides.len() + 1);
+            entries.push(ZipEntry { name: "document.pdf", data: &pdf_bytes });
+            for (n, d) in &slides {
+                entries.push(ZipEntry { name: n.as_str(), data: d.as_slice() });
+            }
+            let zip_bytes = build_zip(&entries);
+            let ms_str = format!("{:.2}", ms_pdf + ms_png);
+            let extra = [
+                ("X-Render-Time-Ms", ms_str.as_str()),
+                ("Content-Disposition", "attachment; filename=\"rattledoc-bundle.zip\""),
+            ];
+            send_response(&mut stream, 200, "OK", "application/zip", &zip_bytes, &extra);
+            return;
+        }
+    }
+
+    send_json(&mut stream, 404, r#"{"error":"Endpoint not found"}"#);
+}
+
+fn send_json(stream: &mut TcpStream, status: u16, json: &str) {
+    let reason = match status {
+        200 => "OK",
+        400 => "Bad Request",
+        401 => "Unauthorized",
+        403 => "Forbidden",
+        404 => "Not Found",
+        413 => "Payload Too Large",
+        429 => "Too Many Requests",
+        502 => "Bad Gateway",
+        _ => "Error",
+    };
+    send_response(stream, status, reason, "application/json; charset=utf-8", json.as_bytes(), &[]);
+}
+
+fn send_response(
+    stream: &mut TcpStream,
+    status: u16,
+    reason: &str,
+    content_type: &str,
+    body: &[u8],
+    extra_headers: &[(&str, &str)],
+) {
+    let mut head = format!(
+        "HTTP/1.1 {} {}\r\nContent-Type: {}\r\nContent-Length: {}\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Methods: GET, POST, OPTIONS\r\nAccess-Control-Allow-Headers: Content-Type, Authorization, Accept\r\nCache-Control: no-store\r\nConnection: close\r\n",
+        status, reason, content_type, body.len()
+    );
+    for (k, v) in extra_headers {
+        head.push_str(k);
+        head.push_str(": ");
+        head.push_str(v);
+        head.push_str("\r\n");
+    }
+    head.push_str("\r\n");
+    let _ = stream.write_all(head.as_bytes());
+    let _ = stream.write_all(body);
+    let _ = stream.flush();
+}
