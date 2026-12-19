@@ -108,6 +108,28 @@ fn main() {
                 println!("{:<18} {:<26} [{}] {}", t.id, t.name, t.category, t.badge);
             }
         }
+        "--asset" if args.len() >= 3 => {
+            let bytes: &[u8] = match args[2].as_str() {
+                "index.html" => server::STUDIO_HTML.as_bytes(),
+                "icon.png" => server::ICON_256,
+                "favicon.png" => server::ICON_64,
+                _ => {
+                    eprintln!("error: unknown asset '{}'", args[2]);
+                    std::process::exit(1);
+                }
+            };
+            let mut out = std::io::stdout().lock();
+            let _ = out.write_all(bytes);
+            let _ = out.flush();
+        }
+        "--rpc" if args.len() >= 3 => {
+            let mut input = Vec::new();
+            let _ = std::io::stdin().read_to_end(&mut input);
+            let (_ctype, resp) = server::handle_local_rpc(&args[2], &input);
+            let mut out = std::io::stdout().lock();
+            let _ = out.write_all(&resp);
+            let _ = out.flush();
+        }
         "serve" => {
             let mut host = std::env::var("HOST").unwrap_or_else(|_| "127.0.0.1".to_string());
             let mut port: u16 = std::env::var("PORT")

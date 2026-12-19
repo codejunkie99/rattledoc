@@ -96,6 +96,14 @@
     z-index: 30;
   }
 
+  /* Native macOS WKWebView mode: real transparent desktop vibrancy + traffic-light clearance */
+  html.native-macos, body.native-macos {
+    background: rgba(244, 246, 251, 0.28);
+  }
+  body.native-macos .app {
+    padding-top: 34px;
+  }
+
   .brand {
     display: flex;
     align-items: center;
@@ -1349,20 +1357,75 @@
     closeAllPopovers(null);
     toast(`Saved "${title}" to Library`);
   });
-  $("btnDownloadRdoc").addEventListener("click", () => {
-    const blob = new Blob([$("editor").value], { type: "text/plain;charset=utf-8" });
+  /* Native macOS WKWebView bridge (zero localhost, zero open TCP ports) */
+  const isNativeMac = !!(window.__RATTLEDOC_NATIVE_MACOS__ || (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.rattledoc));
+  if (isNativeMac) {
+    document.documentElement.classList.add("native-macos");
+    document.body.classList.add("native-macos");
+  }
+  let lastPdfBase64 = "";
+  let pdfPreviewNonce = 0;
+
+  async function apiJson(path, payloadObj = null) {
+    if (isNativeMac) {
+      const raw = await window.webkit.messageHandlers.rattledoc.postMessage({
+        op: "rpc",
+        path,
+        body: payloadObj ? JSON.stringify(payloadObj) : ""
+      });
+      const data = typeof raw === "string" ? JSON.parse(raw) : raw;
+      return { ok: !data.error, data };
+    }
+    const opts = payloadObj
+      ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payloadObj) }
+      : { method: "GET" };
+    const res = await fetch(path, opts);
+    const data = await res.json();
+    return { ok: res.ok && !data.error, data };
+  }
+
+  async function saveNativeOrBrowser(filename, { base64, text, blobUrl }) {
+    if (isNativeMac) {
+      const raw = await window.webkit.messageHandlers.rattledoc.postMessage({
+        op: "save",
+        filename,
+        base64: base64 || "",
+        text: text !== undefined ? text : undefined
+      });
+      const res = typeof raw === "string" ? JSON.parse(raw) : raw;
+      if (res && res.saved) toast(`Saved ${filename}`);
+      return;
+    }
     const a = document.createElement("a");
-    a.href = URL.createObjectURL(blob);
-    a.download = `${($("docTitleInput").value.trim() || "document").toLowerCase().replace(/[^a-z0-9]+/g, "-")}.rdoc`;
+    if (blobUrl) {
+      a.href = blobUrl;
+    } else if (text !== undefined) {
+      a.href = URL.createObjectURL(new Blob([text], { type: "text/plain;charset=utf-8" }));
+    } else if (base64) {
+      const bytes = Uint8Array.from(atob(base64), c => c.charCodeAt(0));
+      a.href = URL.createObjectURL(new Blob([bytes]));
+    }
+    a.download = filename;
     a.click();
+    toast(`Exported ${filename}`);
+  }
+
+  window.__rattleOpenFile = (name, content) => {
+    $("docTitleInput").value = name || "Document";
+    $("editor").value = content || "";
+    updateDocStats();
+    doRenderPdf(true);
+  };
+
+  $("btnDownloadRdoc").addEventListener("click", () => {
+    const fname = `${($("docTitleInput").value.trim() || "document").toLowerCase().replace(/[^a-z0-9]+/g, "-")}.rdoc`;
     closeAllPopovers(null);
-    toast("Exported .rdoc source");
+    saveNativeOrBrowser(fname, { text: $("editor").value });
   });
 
   /* Templates loader */
   async function loadTemplateList() {
-    const res = await fetch("/api/templates");
-    const data = await res.json();
+    const { data } = await apiJson("/api/templates");
     cachedTemplates = data.templates || [];
     const list = $("tplList");
     list.innerHTML = cachedTemplates.map(t =>
@@ -1377,8 +1440,7 @@
   }
 
   async function loadTemplate(id) {
-    const res = await fetch(`/api/templates/${encodeURIComponent(id)}`);
-    const data = await res.json();
+    const { data } = await apiJson(`/api/templates/${encodeURIComponent(id)}`);
     $("docTitleInput").value = data.name || id;
     $("tplBtnText").textContent = data.name || "Templates";
     $("editor").value = data.content || "";
@@ -1392,23 +1454,24 @@
   async function doRenderPdf(showToast = true) {
     const label = $("pdfBtnLabel");
     if (showToast) setBtnLabel(label, `<span class="spin"></span>Rendering`);
-    const res = await fetch("/api/render/pdf", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(buildPayload())
-    });
-    const data = await res.json();
+    const { ok, data } = await apiJson("/api/render/pdf", buildPayload());
     if (showToast) setBtnLabel(label, `Render PDF`);
-    if (!res.ok) {
+    if (!ok) {
       $("statusText").textContent = `Error: ${data.error}`;
       if (showToast) toast(data.error || "Render failed", "var(--danger)");
       return;
     }
-    const bytes = Uint8Array.from(atob(data.pdf_base64), c => c.charCodeAt(0));
-    const blob = new Blob([bytes], { type: "application/pdf" });
-    if (lastPdfBlobUrl) URL.revokeObjectURL(lastPdfBlobUrl);
-    lastPdfBlobUrl = URL.createObjectURL(blob);
-    $("pdfFrame").src = lastPdfBlobUrl;
+    lastPdfBase64 = data.pdf_base64 || "";
+    if (isNativeMac) {
+      pdfPreviewNonce += 1;
+      $("pdfFrame").src = `rattledoc://app/preview.pdf?v=${pdfPreviewNonce}`;
+    } else {
+      const bytes = Uint8Array.from(atob(lastPdfBase64), c => c.charCodeAt(0));
+      const blob = new Blob([bytes], { type: "application/pdf" });
+      if (lastPdfBlobUrl) URL.revokeObjectURL(lastPdfBlobUrl);
+      lastPdfBlobUrl = URL.createObjectURL(blob);
+      $("pdfFrame").src = lastPdfBlobUrl;
+    }
     $("btnDownloadPdf").disabled = false;
     const kb = (data.size_bytes / 1024).toFixed(1);
     const ms = Number(data.elapsed_ms).toFixed(2);
@@ -1424,13 +1487,8 @@
   async function doRenderPngs(showToast = true) {
     const grid = $("slidesGrid");
     $("statusText").textContent = "Rasterizing compressed PNG slides…";
-    const res = await fetch("/api/render/png", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(buildPayload())
-    });
-    const data = await res.json();
-    if (!res.ok) {
+    const { ok, data } = await apiJson("/api/render/png", buildPayload());
+    if (!ok) {
       toast(data.error || "PNG render failed", "var(--danger)");
       return;
     }
@@ -1440,13 +1498,24 @@
         <img src="${s.data_url}" alt="${s.name}" data-pres="${idx}" style="cursor:zoom-in">
         <div class="slide-cap">
           <span>${s.name} · ${(s.size_bytes / 1024).toFixed(1)} KB</span>
-          <a href="${s.data_url}" download="${s.name}">Download</a>
+          <a href="${s.data_url}" data-dl-slide="${idx}" download="${s.name}">Download</a>
         </div>
       </div>`
     ).join("");
     grid.querySelectorAll("[data-pres]").forEach(img => {
       img.addEventListener("click", () => openPresenter(Number(img.dataset.pres)));
     });
+    if (isNativeMac) {
+      grid.querySelectorAll("[data-dl-slide]").forEach(a => {
+        a.addEventListener("click", e => {
+          e.preventDefault();
+          const s = lastSlides[Number(a.dataset.dlSlide)];
+          if (!s) return;
+          const b64 = (s.data_url.split("base64,")[1]) || "";
+          saveNativeOrBrowser(s.name, { base64: b64 });
+        });
+      });
+    }
     const totalKb = (data.total_bytes / 1024).toFixed(1);
     const ms = Number(data.elapsed_ms).toFixed(1);
     $("pngSummary").textContent = `${lastSlides.length} slide(s) · ${totalKb} KB total (DEFLATE compressed) · ${ms} ms`;
@@ -1457,6 +1526,12 @@
 
   /* ZIP downloads */
   async function downloadZip(endpoint, filename) {
+    if (isNativeMac) {
+      const { ok, data } = await apiJson(endpoint, buildPayload());
+      if (!ok || !data.zip_base64) { toast("ZIP export failed", "var(--danger)"); return; }
+      await saveNativeOrBrowser(filename, { base64: data.zip_base64 });
+      return;
+    }
     const res = await fetch(endpoint, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -1472,7 +1547,7 @@
   }
 
   function updateApiSnippets() {
-    const origin = window.location.origin;
+    const origin = isNativeMac ? "https://api.rattledoc.dev" : window.location.origin;
     const sample = $("editor").value.slice(0, 260).replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/\n/g, "\\n");
     $("curlCode").textContent =
 `curl -X POST ${origin}/v1/render/pdf \\
@@ -1530,14 +1605,20 @@ const zipBytes = new Uint8Array(await res.arrayBuffer());
   $("btnExportZip").addEventListener("click", () => downloadZip("/api/render/zip", "rattledoc-bundle.zip"));
   $("btnDownloadSlidesZip").addEventListener("click", () => downloadZip("/api/render/png?format=zip", "rattledoc-slides.zip"));
   $("btnDownloadPdf").addEventListener("click", () => {
+    const fname = `${($("docTitleInput").value.trim() || "document").toLowerCase().replace(/[^a-z0-9]+/g, "-")}.pdf`;
+    if (isNativeMac) {
+      if (!lastPdfBase64) return;
+      saveNativeOrBrowser(fname, { base64: lastPdfBase64 });
+      return;
+    }
     if (!lastPdfBlobUrl) return;
-    const a = document.createElement("a");
-    a.href = lastPdfBlobUrl;
-    a.download = `${($("docTitleInput").value.trim() || "document").toLowerCase().replace(/[^a-z0-9]+/g, "-")}.pdf`;
-    a.click();
-    toast("Downloaded vector PDF");
+    saveNativeOrBrowser(fname, { blobUrl: lastPdfBlobUrl });
   });
   $("btnQuit").addEventListener("click", async () => {
+    if (isNativeMac) {
+      await window.webkit.messageHandlers.rattledoc.postMessage({ op: "quit" });
+      return;
+    }
     await fetch("/api/quit", { method: "POST" });
     document.body.innerHTML = `<div style="display:grid;place-items:center;height:100%;font-family:var(--sans);color:var(--ink-3);text-align:center"><div><div style="font-size:16px;font-weight:600;color:var(--ink);margin-bottom:6px">RattleDoc closed</div><div style="font-size:13px">Relaunch anytime from Applications or Spotlight.</div></div></div>`;
   });
@@ -1692,23 +1773,25 @@ const zipBytes = new Uint8Array(await res.arrayBuffer());
     requestAnimationFrame(() => updateTabClip("pdf"));
     renderSavedList();
     try {
-      const st = await (await fetch("/api/status")).json();
-      hasRattleElf = !!st.runtime.rattle_elf;
-      if (st.allow_quit) $("btnQuit").style.display = "inline-flex";
-      $("engineLabel").textContent = hasRattleElf ? "Native O3 · Rattle ELF" : "Native O3 Engine";
+      const { data: st } = await apiJson("/api/status");
+      hasRattleElf = !!(st.runtime && st.runtime.rattle_elf);
+      if (st.allow_quit && !isNativeMac) $("btnQuit").style.display = "inline-flex";
+      $("engineLabel").textContent = isNativeMac
+        ? "Native macOS App (No Localhost)"
+        : (hasRattleElf ? "Native O3 · Rattle ELF" : "Native O3 Engine");
     } catch (_) {}
     await loadTemplateList();
     await loadTemplate("pitch-deck");
     updateDocStats();
     try {
-      const b = await (await fetch("/api/benchmarks")).json();
+      const { data: b } = await apiJson("/api/benchmarks");
       $("benchBody").innerHTML = (b.results || []).map(r => {
         const isRattle = String(r.engine || "").includes("rattle");
         return `<tr class="${isRattle ? 'hl' : ''}"><td>${r.workload}</td><td>${r.engine}</td><td>${Number(r.p50_ms).toFixed(2)}</td><td>${Number(r.peak_rss_mb).toFixed(1)}</td><td style="color:${r.valid ? 'var(--emerald)' : 'var(--danger)'}">${r.valid ? 'PASS' : 'FAIL'}</td></tr>`;
       }).join("");
     } catch (_) {}
     try {
-      const v = await (await fetch("/api/verification")).json();
+      const { data: v } = await apiJson("/api/verification");
       $("proofsPre").textContent = v.markdown || "";
     } catch (_) {}
   }

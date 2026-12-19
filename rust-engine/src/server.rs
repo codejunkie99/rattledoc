@@ -23,13 +23,164 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-const STUDIO_HTML: &str = include_str!("../../studio/index.html");
-const ICON_256: &[u8] = include_bytes!("../../assets/icon/RattleDoc-256.png");
-const ICON_64: &[u8] = include_bytes!("../../assets/icon/RattleDoc-64.png");
-const BENCH_JSON: &str = include_str!("../../bench/results.json");
-const VERIF_MD: &str = include_str!("../../verification/VERIFICATION.md");
+pub(crate) const STUDIO_HTML: &str = include_str!("../../studio/index.html");
+pub(crate) const ICON_256: &[u8] = include_bytes!("../../assets/icon/RattleDoc-256.png");
+pub(crate) const ICON_64: &[u8] = include_bytes!("../../assets/icon/RattleDoc-64.png");
+pub(crate) const BENCH_JSON: &str = include_str!("../../bench/results.json");
+pub(crate) const VERIF_MD: &str = include_str!("../../verification/VERIFICATION.md");
 
 const MAX_BODY_BYTES: usize = 4 * 1024 * 1024;
+
+/// Zero-socket local RPC entrypoint used by the native macOS WKWebView desktop app
+/// (no localhost HTTP server, no TCP port). Reads JSON request body from `body` and
+/// returns `(content_type, response_bytes)`.
+pub fn handle_local_rpc(path: &str, body: &[u8]) -> (&'static str, Vec<u8>) {
+    match path {
+        "/api/status" => {
+            let elf_avail = find_rattle_elf().is_some();
+            let j = format!(
+                r#"{{"runtime":{{"mode":"native-app","ready":true,"rattle_elf":{},"label":"Native macOS Engine (No Localhost)","detail":"Zero localhost · Zero Docker · Native O3 binary"}},"allow_quit":true}}"#,
+                elf_avail
+            );
+            ("application/json", j.into_bytes())
+        }
+        "/api/templates" | "/v1/templates" => {
+            let mut items = Vec::new();
+            for t in TEMPLATES {
+                items.push(format!(
+                    r#"{{"id":"{}","name":"{}","category":"{}","badge":"{}"}}"#,
+                    t.id,
+                    escape_json(t.name),
+                    escape_json(t.category),
+                    escape_json(t.badge)
+                ));
+            }
+            ("application/json", format!(r#"{{"templates":[{}]}}"#, items.join(",")).into_bytes())
+        }
+        "/api/benchmarks" => ("application/json", BENCH_JSON.as_bytes().to_vec()),
+        "/api/verification" => (
+            "application/json",
+            format!(r#"{{"markdown":"{}"}}"#, escape_json(VERIF_MD)).into_bytes(),
+        ),
+        _ if path.starts_with("/api/templates/") || path.starts_with("/api/example/") => {
+            let id = path.rsplit('/').next().unwrap_or("");
+            let mapped = match id {
+                "report" => "board-report",
+                "deck" => "pitch-deck",
+                other => other,
+            };
+            if let Some(t) = find_template(mapped) {
+                let j = format!(
+                    r#"{{"id":"{}","name":"{}","category":"{}","badge":"{}","content":"{}"}}"#,
+                    t.id,
+                    escape_json(t.name),
+                    escape_json(t.category),
+                    escape_json(t.badge),
+                    escape_json(t.content)
+                );
+                ("application/json", j.into_bytes())
+            } else {
+                ("application/json", br#"{"error":"Template not found"}"#.to_vec())
+            }
+        }
+        "/api/render/pdf" | "/api/render/png" | "/api/render/zip" | "/api/render/png?format=zip" => {
+            let body_str = String::from_utf8_lossy(body);
+            let (rdoc, kit, engine_pref) = match parse_flat_object(&body_str) {
+                Ok(map) => {
+                    let rdoc = if let Some(r) = map.get("rdoc").filter(|s| !s.is_empty()) {
+                        r.clone()
+                    } else if let Some(tid) = map.get("template") {
+                        find_template(tid).map(|t| t.content.to_string()).unwrap_or_default()
+                    } else {
+                        String::new()
+                    };
+                    let kit = BrandKit {
+                        theme: map.get("theme").cloned().filter(|s| !s.is_empty()),
+                        page: map.get("page").cloned().filter(|s| !s.is_empty()),
+                        primary: map.get("primary").cloned().filter(|s| !s.is_empty()),
+                        accent: map.get("accent").cloned().filter(|s| !s.is_empty()),
+                        footer: map.get("footer").cloned().filter(|s| !s.is_empty()),
+                        logo_base64: map.get("logo_base64").cloned().filter(|s| !s.is_empty()),
+                    };
+                    let eng = map.get("engine").cloned().unwrap_or_else(|| "native".to_string());
+                    (rdoc, kit, eng)
+                }
+                Err(e) => {
+                    return ("application/json", format!(r#"{{"error":"Invalid JSON: {}"}}"#, e).into_bytes());
+                }
+            };
+
+            if path == "/api/render/pdf" {
+                let (pdf_bytes, ms, eng_used) = if engine_pref == "rattle-elf" {
+                    if let Some(elf) = find_rattle_elf() {
+                        match render_pdf_via_rattle_elf(&elf, &rdoc, &kit) {
+                            Ok((b, t)) => (b, t, "rattle-elf"),
+                            Err(e) => return ("application/json", format!(r#"{{"error":"{}"}}"#, escape_json(&e)).into_bytes()),
+                        }
+                    } else {
+                        let (b, t) = render_pdf_native(&rdoc, &kit);
+                        (b, t, "native-o3")
+                    }
+                } else {
+                    let (b, t) = render_pdf_native(&rdoc, &kit);
+                    (b, t, "native-o3")
+                };
+                let j = format!(
+                    r#"{{"engine":"{}","elapsed_ms":{:.2},"size_bytes":{},"pdf_base64":"{}"}}"#,
+                    eng_used, ms, pdf_bytes.len(), base64_encode(&pdf_bytes)
+                );
+                ("application/json", j.into_bytes())
+            } else if path == "/api/render/png" {
+                let (slides, ms) = render_pngs_compressed(&rdoc, &kit);
+                let mut total_bytes = 0usize;
+                let mut items = Vec::with_capacity(slides.len());
+                for (name, bytes) in &slides {
+                    total_bytes += bytes.len();
+                    items.push(format!(
+                        r#"{{"name":"{}","size_bytes":{},"data_url":"data:image/png;base64,{}"}}"#,
+                        escape_json(name),
+                        bytes.len(),
+                        base64_encode(bytes)
+                    ));
+                }
+                let j = format!(
+                    r#"{{"engine":"native-o3-deflate","elapsed_ms":{:.2},"total_bytes":{},"slides":[{}]}}"#,
+                    ms, total_bytes, items.join(",")
+                );
+                ("application/json", j.into_bytes())
+            } else if path == "/api/render/png?format=zip" {
+                let (slides, _) = render_pngs_compressed(&rdoc, &kit);
+                let entries: Vec<ZipEntry<'_>> = slides
+                    .iter()
+                    .map(|(n, d)| ZipEntry { name: n.as_str(), data: d.as_slice() })
+                    .collect();
+                let zip_bytes = build_zip(&entries);
+                let j = format!(
+                    r#"{{"size_bytes":{},"zip_base64":"{}"}}"#,
+                    zip_bytes.len(),
+                    base64_encode(&zip_bytes)
+                );
+                ("application/json", j.into_bytes())
+            } else {
+                let (pdf_bytes, _) = render_pdf_native(&rdoc, &kit);
+                let (slides, _) = render_pngs_compressed(&rdoc, &kit);
+                let mut entries: Vec<ZipEntry<'_>> = Vec::with_capacity(slides.len() + 1);
+                entries.push(ZipEntry { name: "document.pdf", data: &pdf_bytes });
+                for (n, d) in &slides {
+                    entries.push(ZipEntry { name: n.as_str(), data: d.as_slice() });
+                }
+                let zip_bytes = build_zip(&entries);
+                let j = format!(
+                    r#"{{"size_bytes":{},"zip_base64":"{}"}}"#,
+                    zip_bytes.len(),
+                    base64_encode(&zip_bytes)
+                );
+                ("application/json", j.into_bytes())
+            }
+        }
+        _ => ("application/json", br#"{"error":"Unknown RPC endpoint"}"#.to_vec()),
+    }
+}
 
 pub struct ServerConfig {
     pub host: String,

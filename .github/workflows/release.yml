@@ -48,7 +48,7 @@ jobs:
         working-directory: rust-engine
         run: cargo build --release --target ${{ matrix.target }}
 
-      - name: Package macOS RattleDoc.app bundle (with custom blue .icns icon)
+      - name: Package true native macOS RattleDoc.app (Swift Liquid Glass window + blue .icns, zero localhost)
         if: runner.os == 'macOS'
         run: |
           mkdir -p dist
