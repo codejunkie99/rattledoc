@@ -1,4 +1,4 @@
-name: Release Native Binaries & macOS App
+name: Release Native Binaries & macOS Universal DMG
 
 on:
   push:
@@ -10,67 +10,124 @@ permissions:
   contents: write
 
 jobs:
-  build:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: macos-14
-            target: aarch64-apple-darwin
-            name: rattledoc-macos-arm64
-            ext: ""
-          - os: macos-13
-            target: x86_64-apple-darwin
-            name: rattledoc-macos-x64
-            ext: ""
-          - os: ubuntu-latest
-            target: x86_64-unknown-linux-gnu
-            name: rattledoc-linux-x64
-            ext: ""
-          - os: windows-latest
-            target: x86_64-pc-windows-msvc
-            name: rattledoc-windows-x64
-            ext: ".exe"
+  build-macos-universal:
+    name: macOS Universal (.dmg + .app.zip)
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
 
-    runs-on: ${{ matrix.os }}
+      - name: Install Rust toolchains (Apple Silicon + Intel)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+
+      - name: Sync Rust core from verified Rattle (.rt) sources
+        run: python3 tools/rattle_to_rust.py
+
+      - name: Build Universal native O3 engine (arm64 + x86_64)
+        working-directory: rust-engine
+        run: |
+          cargo build --release --target aarch64-apple-darwin
+          cargo build --release --target x86_64-apple-darwin
+          mkdir -p ../dist
+          lipo -create \
+            target/aarch64-apple-darwin/release/rattledoc \
+            target/x86_64-apple-darwin/release/rattledoc \
+            -output ../dist/rattledoc-macos-universal
+          chmod +x ../dist/rattledoc-macos-universal
+          lipo -info ../dist/rattledoc-macos-universal
+
+      - name: Smoke-test native engine (--pdf, --png, --zip, --rpc)
+        run: |
+          ./dist/rattledoc-macos-universal --rpc /api/templates > /tmp/tpls.json
+          grep -q "pitch-deck" /tmp/tpls.json
+          ./dist/rattledoc-macos-universal --rpc /api/render/pdf <<< '{"template":"invoice"}' > /tmp/pdf.json
+          grep -q "pdf_base64" /tmp/pdf.json
+          ./dist/rattledoc-macos-universal --rpc /api/render/png <<< '{"template":"pitch-deck"}' > /tmp/png.json
+          grep -q "data:image/png;base64," /tmp/png.json
+          echo "macOS Universal engine smoke tests PASSED"
+
+      - name: Package Universal RattleDoc.app & drag-to-Applications .dmg
+        run: |
+          bash macos/install-macos.sh \
+            --universal \
+            --no-desktop \
+            --no-open \
+            --dest="$(pwd)/dist/RattleDoc.app" \
+            --bin="$(pwd)/dist/rattledoc-macos-universal"
+          lipo -info dist/RattleDoc.app/Contents/MacOS/RattleDoc
+          bash macos/build-dmg.sh "$(pwd)/dist/RattleDoc.app" "$(pwd)/dist/RattleDoc-macOS-Universal.dmg"
+          (cd dist && zip -qry "RattleDoc-macOS-Universal-app.zip" RattleDoc.app)
+          rm -rf dist/RattleDoc.app
+          ls -lh dist/
+
+      - name: Upload macOS Universal artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: macos-universal
+          path: dist/*
+
+  build-linux:
+    name: Linux x64 Native Binary
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
         with:
-          targets: ${{ matrix.target }}
+          targets: x86_64-unknown-linux-gnu
 
-      - name: Sync native Rust core from verified Rattle (.rt) sources
+      - name: Sync Rust core from verified Rattle (.rt) sources
         run: python3 tools/rattle_to_rust.py
 
-      - name: Build zero-dependency native O3 binary
-        working-directory: rust-engine
-        run: cargo build --release --target ${{ matrix.target }}
-
-      - name: Package true native macOS RattleDoc.app (Swift Liquid Glass window + blue .icns, zero localhost)
-        if: runner.os == 'macOS'
+      - name: Build & smoke-test Linux x64 binary
         run: |
+          cargo build --release --manifest-path rust-engine/Cargo.toml --target x86_64-unknown-linux-gnu
           mkdir -p dist
-          cp rust-engine/target/${{ matrix.target }}/release/rattledoc dist/${{ matrix.name }}
-          bash macos/install-macos.sh --dest="$(pwd)/dist/RattleDoc.app" --no-desktop --bin="$(pwd)/dist/${{ matrix.name }}"
-          (cd dist && zip -qry "${{ matrix.name }}-app.zip" RattleDoc.app)
+          cp rust-engine/target/x86_64-unknown-linux-gnu/release/rattledoc dist/rattledoc-linux-x64
+          chmod +x dist/rattledoc-linux-x64
+          ./dist/rattledoc-linux-x64 --rpc /api/render/pdf <<< '{"template":"invoice"}' | grep -q "pdf_base64"
+          ls -lh dist/
 
-      - name: Package Linux / Windows binary
-        if: runner.os != 'macOS'
-        shell: bash
-        run: |
-          mkdir -p dist
-          cp "rust-engine/target/${{ matrix.target }}/release/rattledoc${{ matrix.ext }}" "dist/${{ matrix.name }}${{ matrix.ext }}"
-
-      - name: Upload release artifacts
+      - name: Upload Linux artifact
         uses: actions/upload-artifact@v4
         with:
-          name: ${{ matrix.name }}
+          name: linux-x64
+          path: dist/*
+
+  build-windows:
+    name: Windows x64 Native Binary
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - name: Sync Rust core from verified Rattle (.rt) sources
+        run: python tools/rattle_to_rust.py
+
+      - name: Build & smoke-test Windows x64 binary
+        shell: bash
+        run: |
+          cargo build --release --manifest-path rust-engine/Cargo.toml --target x86_64-pc-windows-msvc
+          mkdir -p dist
+          cp rust-engine/target/x86_64-pc-windows-msvc/release/rattledoc.exe dist/rattledoc-windows-x64.exe
+          echo '{"template":"invoice"}' | ./dist/rattledoc-windows-x64.exe --rpc /api/render/pdf | grep -q "pdf_base64"
+          ls -lh dist/
+
+      - name: Upload Windows artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-x64
           path: dist/*
 
   release:
-    needs: build
+    name: Publish GitHub Release
+    needs: [build-macos-universal, build-linux, build-windows]
     runs-on: ubuntu-latest
     if: startsWith(github.ref, 'refs/tags/v')
     steps:
@@ -79,8 +136,12 @@ jobs:
           path: artifacts
           merge-multiple: true
 
+      - name: List release assets
+        run: ls -lh artifacts/
+
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
+          name: "RattleDoc ${{ github.ref_name }} — Native macOS Universal (.dmg), Windows & Linux"
           files: artifacts/*
           generate_release_notes: true

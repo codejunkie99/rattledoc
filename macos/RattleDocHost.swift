@@ -188,10 +188,13 @@ final class RattleDocBridge: NSObject, WKScriptMessageHandlerWithReply {
     }
 }
 
-final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUIDelegate, WKNavigationDelegate {
     var window: NSWindow!
     var webView: WKWebView!
-    var pendingFileURL: URL?
+    private var schemeHandler: RattleDocSchemeHandler?
+    private var bridge: RattleDocBridge?
+    private var pendingFileURL: URL?
+    private var isPageLoaded = false
 
     private func nativeBinURL() -> URL {
         let exeDir = Bundle.main.executableURL!.deletingLastPathComponent()
@@ -202,14 +205,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         setupMenus()
 
         let binURL = nativeBinURL()
-        let schemeHandler = RattleDocSchemeHandler(binURL: binURL)
-        let bridge = RattleDocBridge(binURL: binURL, schemeHandler: schemeHandler)
+        let handler = RattleDocSchemeHandler(binURL: binURL)
+        let msgBridge = RattleDocBridge(binURL: binURL, schemeHandler: handler)
+        self.schemeHandler = handler
+        self.bridge = msgBridge
 
         let config = WKWebViewConfiguration()
-        config.setURLSchemeHandler(schemeHandler, forURLScheme: "rattledoc")
-        config.userContentController.addScriptMessageHandler(bridge, contentWorld: .page, name: "rattledoc")
+        config.setURLSchemeHandler(handler, forURLScheme: "rattledoc")
+        config.userContentController.addScriptMessageHandler(msgBridge, contentWorld: .page, name: "rattledoc")
 
-        // Mark body as native macOS desktop window before first paint (enables real desktop vibrancy & traffic-light padding)
         let bootScript = WKUserScript(
             source: "window.__RATTLEDOC_NATIVE_MACOS__ = true;",
             injectionTime: .atDocumentStart,
@@ -217,7 +221,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         )
         config.userContentController.addUserScript(bootScript)
 
-        let rect = NSRect(x: 0, y: 0, width: 1400, height: 880)
+        let rect = NSRect(x: 0, y: 0, width: 1420, height: 890)
         window = NSWindow(
             contentRect: rect,
             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
@@ -227,13 +231,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         window.title = "RattleDoc"
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
+        window.isMovableByWindowBackground = true
         window.isOpaque = false
         window.backgroundColor = .clear
-        window.minSize = NSSize(width: 940, height: 620)
+        window.minSize = NSSize(width: 960, height: 640)
         window.center()
         window.delegate = self
 
-        // Real macOS Liquid Glass desktop vibrancy behind translucent WKWebView
         let vibrancy = NSVisualEffectView(frame: rect)
         vibrancy.autoresizingMask = [.width, .height]
         vibrancy.material = .underWindowBackground
@@ -242,6 +246,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
         webView = WKWebView(frame: rect, configuration: config)
         webView.autoresizingMask = [.width, .height]
+        webView.uiDelegate = self
+        webView.navigationDelegate = self
         webView.setValue(false, forKey: "drawsBackground")
 
         vibrancy.addSubview(webView)
@@ -255,18 +261,73 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         NSApplication.shared.activate(ignoringOtherApps: true)
     }
 
-    func application(_ application: NSApplication, open urls: [URL]) {
-        guard let first = urls.first,
-              let content = try? String(contentsOf: first, encoding: .utf8) else { return }
-        let name = first.deletingPathExtension().lastPathComponent
-        if let jsonName = try? JSONSerialization.data(withJSONObject: [name, content]),
-           let jsArr = String(data: jsonName, encoding: .utf8) {
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        isPageLoaded = true
+        if let pending = pendingFileURL {
+            pendingFileURL = nil
+            openFileInWebView(pending)
+        }
+    }
+
+    // Enable native macOS file picker for <input type="file"> (logo upload & open .rdoc)
+    func webView(
+        _ webView: WKWebView,
+        runOpenPanelWith parameters: WKOpenPanelParameters,
+        initiatedByFrame frame: WKFrameInfo,
+        completionHandler: @escaping ([URL]?) -> Void
+    ) {
+        let panel = NSOpenPanel()
+        panel.allowsMultipleSelection = parameters.allowsMultipleSelection
+        panel.canChooseDirectories = parameters.allowsDirectories
+        panel.canChooseFiles = true
+        panel.beginSheetModal(for: window) { response in
+            completionHandler(response == .OK ? panel.urls : nil)
+        }
+    }
+
+    private func openFileInWebView(_ fileURL: URL) {
+        guard let content = try? String(contentsOf: fileURL, encoding: .utf8) else { return }
+        let name = fileURL.deletingPathExtension().lastPathComponent
+        if let jsonData = try? JSONSerialization.data(withJSONObject: [name, content]),
+           let jsArr = String(data: jsonData, encoding: .utf8) {
             webView?.evaluateJavaScript("window.__rattleOpenFile && window.__rattleOpenFile(...\(jsArr));")
+        }
+    }
+
+    func application(_ application: NSApplication, open urls: [URL]) {
+        guard let first = urls.first else { return }
+        if isPageLoaded {
+            openFileInWebView(first)
+        } else {
+            pendingFileURL = first
         }
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
         return true
+    }
+
+    @objc private func openDocumentAction(_ sender: Any?) {
+        let panel = NSOpenPanel()
+        panel.allowsMultipleSelection = false
+        panel.canChooseDirectories = false
+        panel.canChooseFiles = true
+        panel.title = "Open RattleDoc Document"
+        if panel.runModal() == .OK, let url = panel.url {
+            openFileInWebView(url)
+        }
+    }
+
+    @objc private func saveDocumentAction(_ sender: Any?) {
+        webView?.evaluateJavaScript("window.__rattleMenuAction && window.__rattleMenuAction('save');")
+    }
+
+    @objc private func exportPdfAction(_ sender: Any?) {
+        webView?.evaluateJavaScript("window.__rattleMenuAction && window.__rattleMenuAction('export-pdf');")
+    }
+
+    @objc private func exportZipAction(_ sender: Any?) {
+        webView?.evaluateJavaScript("window.__rattleMenuAction && window.__rattleMenuAction('export-zip');")
     }
 
     private func setupMenus() {
@@ -280,6 +341,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         appMenu.addItem(withTitle: "Hide RattleDoc", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
         appMenu.addItem(withTitle: "Quit RattleDoc", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         appItem.submenu = appMenu
+
+        let fileItem = NSMenuItem()
+        mainMenu.addItem(fileItem)
+        let fileMenu = NSMenu(title: "File")
+
+        let openItem = NSMenuItem(title: "Open .rdoc…", action: #selector(openDocumentAction(_:)), keyEquivalent: "o")
+        openItem.target = self
+        fileMenu.addItem(openItem)
+
+        let saveItem = NSMenuItem(title: "Save", action: #selector(saveDocumentAction(_:)), keyEquivalent: "s")
+        saveItem.target = self
+        fileMenu.addItem(saveItem)
+
+        fileMenu.addItem(.separator())
+
+        let exportPdfItem = NSMenuItem(title: "Export Vector PDF…", action: #selector(exportPdfAction(_:)), keyEquivalent: "e")
+        exportPdfItem.target = self
+        fileMenu.addItem(exportPdfItem)
+
+        let exportZipItem = NSMenuItem(title: "Export PDF + Slides (.zip)…", action: #selector(exportZipAction(_:)), keyEquivalent: "e")
+        exportZipItem.keyEquivalentModifierMask = [.command, .shift]
+        exportZipItem.target = self
+        fileMenu.addItem(exportZipItem)
+
+        fileItem.submenu = fileMenu
 
         let editItem = NSMenuItem()
         mainMenu.addItem(editItem)

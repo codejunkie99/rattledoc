@@ -77,21 +77,30 @@ All five mathematical pillars of the layout and rendering pipeline are formally 
 
 ---
 
-## 4. Quick Start: macOS App (`RattleDoc.app`) & CLI Usage
+## 4. Download & Quick Start (macOS, Windows, Linux)
 
-### macOS Desktop App (Apple Silicon & Intel)
+### macOS Desktop App — 1-Click Installer (Apple Silicon & Intel)
 
-Install **RattleDoc.app** into `/Applications` (with its custom blue macOS `.icns` app icon, Desktop shortcut, minimalist translucent Liquid Glass Studio UI, and `~/.local/bin/rattle-doc` CLI wrapper backed by the 1.7 MB `FROM scratch` Docker image):
+Download **`RattleDoc-macOS-Universal.dmg`** from [**GitHub Releases (`v1.0.0`)**](https://github.com/codejunkie99/rattledoc/releases/latest):
+
+1. Double-click **`RattleDoc-macOS-Universal.dmg`** and drag **RattleDoc** into **Applications**.
+2. Right-click **RattleDoc** in Applications → **Open** *(first launch only on unsigned builds)*.
+
+- **True Native macOS Window**: Built with AppKit (`NSVisualEffectView` Liquid Glass vibrancy) + `WKWebView` + custom `rattledoc://` scheme. **Zero `localhost`, zero browser tab, zero Docker, zero Python, zero Terminal required.**
+- **Visual + Code Editor**: Edit pitch decks, invoices, reports, KPI cards, bar charts, and tables visually with live 23–90 ms Canvas preview, or toggle to `.rdoc` Code mode at any time.
+- **Custom Blue App Icon & Native Menus**: Includes `File → Open / Save / Export PDF (⌘E) / Export Slides ZIP (⇧⌘E)` and drag-and-drop for `.rdoc` documents and PNG/JPG company logos.
+
+### Windows & Linux Prebuilt Binaries
+
+Download **`rattledoc-windows-x64.exe`** or **`rattledoc-linux-x64`** from [**GitHub Releases**](https://github.com/codejunkie99/rattledoc/releases/latest) — single ~880 KB zero-dependency executable (compiles PDFs in ~3 ms, compressed PNG decks in ~85 ms).
+
+### Build from Source (Optional, for Developers)
 
 ```bash
 git clone https://github.com/codejunkie99/rattledoc.git
 cd rattledoc
-bash macos/install-macos.sh
+bash macos/install-macos.sh   # compiles native Rust engine + Swift window host
 ```
-
-- **App icon**: `/Applications/RattleDoc.app` (and `~/Desktop/RattleDoc.app`, indexed in Spotlight)
-- **Live execution on macOS**: Because Anthropic's Rattle currently targets x86-64 Linux ELF, `RattleDoc.app` runs the exact compiled `1.64 MiB` zero-libc binary inside a **`1.7 MB` `FROM scratch` container** via Docker Desktop or OrbStack (`--platform linux/amd64`). Without Docker running, the Studio UI opens cleanly in Preview Mode with all pre-rendered PDFs, PNG slides, benchmarks, and formal proofs.
-- **Uninstall**: `bash macos/uninstall-macos.sh`
 
 ### Direct Linux x86-64 CLI Usage
 

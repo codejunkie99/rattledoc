@@ -3,53 +3,53 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>RattleDoc — Verified Document Studio</title>
+<title>RattleDoc</title>
 <link rel="icon" type="image/png" href="/favicon.png">
 <style>
   :root {
-    /* Emil Kowalski custom easing curves */
+    /* Emil Kowalski motion tokens (never ease-in, never transition: all) */
     --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
     --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
-    --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
 
-    /* Light, transparent, minimalist Liquid Glass palette */
+    /* Light, transparent, minimalist Liquid Glass tokens */
     --ink: #0f172a;
-    --ink-2: #475569;
+    --ink-2: #334155;
     --ink-3: #64748b;
     --ink-4: #94a3b8;
 
-    --glass-surface: rgba(255, 255, 255, 0.58);
-    --glass-elevated: rgba(255, 255, 255, 0.78);
-    --glass-popover: rgba(255, 255, 255, 0.88);
+    --glass-surface: rgba(255, 255, 255, 0.62);
+    --glass-card: rgba(255, 255, 255, 0.78);
+    --glass-elevated: rgba(255, 255, 255, 0.86);
+    --glass-popover: rgba(255, 255, 255, 0.94);
     --hairline: rgba(15, 23, 42, 0.075);
-    --hairline-strong: rgba(15, 23, 42, 0.13);
+    --hairline-strong: rgba(15, 23, 42, 0.125);
 
     --accent: #2563eb;
+    --accent-soft: rgba(37, 99, 235, 0.09);
     --emerald: #059669;
     --amber: #d97706;
     --danger: #dc2626;
 
     --shadow-glass:
       0 1px 1px rgba(15, 23, 42, 0.03),
-      0 12px 32px -8px rgba(15, 23, 42, 0.07),
-      inset 0 1px 0 rgba(255, 255, 255, 0.94),
-      inset 0 0 0 1px rgba(255, 255, 255, 0.48);
+      0 12px 32px -8px rgba(15, 23, 42, 0.065),
+      inset 0 1px 0 rgba(255, 255, 255, 0.96),
+      inset 0 0 0 1px rgba(255, 255, 255, 0.50);
     --shadow-pill:
-      0 1px 2px rgba(15, 23, 42, 0.055),
-      0 4px 10px -2px rgba(15, 23, 42, 0.045),
+      0 1px 2px rgba(15, 23, 42, 0.045),
+      0 3px 8px -2px rgba(15, 23, 42, 0.04),
       inset 0 1px 0 rgba(255, 255, 255, 0.96);
     --shadow-popover:
-      0 16px 40px -8px rgba(15, 23, 42, 0.14),
+      0 20px 48px -12px rgba(15, 23, 42, 0.16),
       0 2px 6px rgba(15, 23, 42, 0.05),
       inset 0 1px 0 rgba(255, 255, 255, 0.98);
+    --shadow-paper:
+      0 2px 4px rgba(15, 23, 42, 0.045),
+      0 22px 52px -14px rgba(15, 23, 42, 0.16),
+      0 0 0 1px rgba(15, 23, 42, 0.06);
 
     --sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "Inter", system-ui, sans-serif;
     --mono: "SF Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-
-    --r-shell: 20px;
-    --r-inner: 14px;
-    --r-control: 10px;
-    --r-pill: 999px;
   }
 
   * { box-sizing: border-box; }
@@ -63,29 +63,39 @@
     -moz-osx-font-smoothing: grayscale;
     overflow: hidden;
     background:
-      radial-gradient(62% 56% at 12% 8%, rgba(186, 230, 253, 0.50) 0%, rgba(186, 230, 253, 0) 70%),
-      radial-gradient(50% 50% at 88% 10%, rgba(191, 219, 254, 0.42) 0%, rgba(191, 219, 254, 0) 68%),
-      radial-gradient(54% 58% at 74% 94%, rgba(209, 250, 229, 0.36) 0%, rgba(209, 250, 229, 0) 72%),
-      radial-gradient(45% 48% at 18% 90%, rgba(224, 231, 255, 0.38) 0%, rgba(224, 231, 255, 0) 70%),
-      #f4f6fb;
+      radial-gradient(62% 54% at 12% 8%, rgba(186, 230, 253, 0.48) 0%, rgba(186, 230, 253, 0) 70%),
+      radial-gradient(50% 48% at 88% 10%, rgba(191, 219, 254, 0.42) 0%, rgba(191, 219, 254, 0) 68%),
+      radial-gradient(54% 58% at 74% 94%, rgba(209, 250, 229, 0.30) 0%, rgba(209, 250, 229, 0) 72%),
+      radial-gradient(45% 48% at 18% 90%, rgba(224, 231, 255, 0.34) 0%, rgba(224, 231, 255, 0) 70%),
+      #f3f6fb;
   }
+
+  /* Native macOS WKWebView: real desktop vibrancy behind translucent glass */
+  html.native-macos, body.native-macos { background: rgba(243, 246, 251, 0.22); }
+  body.native-macos .app { padding-top: 34px; }
+
+  /* Subtle scrollbars */
+  ::-webkit-scrollbar { width: 7px; height: 7px; }
+  ::-webkit-scrollbar-track { background: transparent; }
+  ::-webkit-scrollbar-thumb { background: rgba(15, 23, 42, 0.13); border-radius: 99px; }
+  ::-webkit-scrollbar-thumb:hover { background: rgba(15, 23, 42, 0.24); }
 
   .app {
     height: 100%;
-    padding: 14px;
+    padding: 12px 14px 14px;
     display: flex;
     flex-direction: column;
-    gap: 12px;
+    gap: 11px;
   }
 
-  /* Liquid Glass floating top bar */
+  /* Top Floating Liquid Glass Toolbar */
   .topbar {
-    height: 54px;
-    padding: 0 10px 0 12px;
+    height: 52px;
+    padding: 0 10px 0 11px;
     border-radius: 16px;
     background: var(--glass-surface);
-    backdrop-filter: blur(18px) saturate(185%);
-    -webkit-backdrop-filter: blur(18px) saturate(185%);
+    backdrop-filter: blur(20px) saturate(185%);
+    -webkit-backdrop-filter: blur(20px) saturate(185%);
     border: 1px solid var(--hairline);
     box-shadow: var(--shadow-glass);
     display: flex;
@@ -96,49 +106,30 @@
     z-index: 30;
   }
 
-  /* Native macOS WKWebView mode: real transparent desktop vibrancy + traffic-light clearance */
-  html.native-macos, body.native-macos {
-    background: rgba(244, 246, 251, 0.28);
-  }
-  body.native-macos .app {
-    padding-top: 34px;
-  }
-
   .brand {
     display: flex;
     align-items: center;
-    gap: 10px;
+    gap: 8px;
     min-width: 0;
   }
-
-  .brand img {
-    width: 32px;
-    height: 32px;
-    border-radius: 8px;
-    flex-shrink: 0;
-  }
-
-  .brand-name {
-    font-size: 14.5px;
+  .brand img { width: 30px; height: 30px; border-radius: 8px; flex-shrink: 0; box-shadow: 0 2px 6px rgba(37, 99, 235, 0.22); }
+  .title-input {
+    border: 0;
+    outline: none;
+    background: transparent;
+    font-family: var(--sans);
+    font-size: 14px;
     font-weight: 600;
     letter-spacing: -0.02em;
     color: var(--ink);
-    line-height: 1.1;
+    width: 196px;
+    padding: 5px 8px;
+    border-radius: 8px;
+    transition: background-color 140ms ease;
   }
+  .title-input:hover, .title-input:focus { background: rgba(255, 255, 255, 0.78); }
 
-  .brand-meta {
-    font-size: 11px;
-    color: var(--ink-3);
-    letter-spacing: -0.005em;
-    font-variant-numeric: tabular-nums;
-  }
-
-  .controls {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-  }
-
+  .controls { display: flex; align-items: center; gap: 6px; }
   .pop-wrap { position: relative; }
 
   .btn {
@@ -147,9 +138,9 @@
     align-items: center;
     justify-content: center;
     gap: 6px;
-    height: 33px;
+    height: 32px;
     padding: 0 11px;
-    border-radius: var(--r-control);
+    border-radius: 10px;
     border: 1px solid var(--hairline);
     background: var(--glass-elevated);
     backdrop-filter: blur(12px) saturate(160%);
@@ -163,113 +154,127 @@
     cursor: pointer;
     user-select: none;
     white-space: nowrap;
-    transition:
-      transform 150ms var(--ease-out),
-      background-color 150ms ease,
-      border-color 150ms ease;
+    transition: transform 150ms var(--ease-out), background-color 150ms ease, border-color 150ms ease, color 150ms ease;
   }
-  .btn:hover:not(:disabled) {
-    background: rgba(255, 255, 255, 0.95);
-    border-color: var(--hairline-strong);
-  }
+  .btn:hover:not(:disabled) { background: rgba(255, 255, 255, 0.98); border-color: var(--hairline-strong); }
   .btn:active:not(:disabled) { transform: scale(0.97); }
-  .btn:disabled { opacity: 0.45; cursor: default; }
+  .btn:disabled { opacity: 0.42; cursor: default; }
+  .btn.sm { height: 28px; padding: 0 10px; font-size: 12px; border-radius: 8px; }
+  .btn.icon { width: 30px; padding: 0; }
+  .btn.sm.icon { width: 28px; padding: 0; }
 
   .btn.primary {
     background: linear-gradient(180deg, #2563eb 0%, #1d4ed8 100%);
     color: #fff;
     border-color: rgba(29, 78, 216, 0.85);
     box-shadow:
-      0 1px 2px rgba(37, 99, 235, 0.25),
-      0 6px 14px -4px rgba(37, 99, 235, 0.35),
+      0 1px 2px rgba(37, 99, 235, 0.24),
+      0 6px 14px -4px rgba(37, 99, 235, 0.34),
       inset 0 1px 0 rgba(255, 255, 255, 0.28);
   }
-  .btn.primary:hover:not(:disabled) {
-    background: linear-gradient(180deg, #3b82f6 0%, #2563eb 100%);
-    border-color: rgba(37, 99, 235, 0.9);
-  }
+  .btn.primary:hover:not(:disabled) { background: linear-gradient(180deg, #3b82f6 0%, #2563eb 100%); }
 
   .btn.ghost {
     background: transparent;
     border-color: transparent;
     box-shadow: none;
     backdrop-filter: none;
-    color: var(--ink-2);
+    color: var(--ink-3);
   }
-  .btn.ghost:hover:not(:disabled) {
-    background: rgba(15, 23, 42, 0.048);
-    color: var(--ink);
-  }
+  .btn.ghost:hover:not(:disabled) { background: rgba(15, 23, 42, 0.055); color: var(--ink); }
 
-  .btn-label {
+  /* Emil Kowalski clip-path segmented controls (identical font-weight 500 on both layers) */
+  .seg-shell {
+    position: relative;
     display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    transition: filter 180ms ease, opacity 180ms ease;
+    padding: 3px;
+    border-radius: 11px;
+    background: rgba(15, 23, 42, 0.052);
+    border: 1px solid rgba(15, 23, 42, 0.04);
   }
-  .btn-label.morphing { filter: blur(2px); opacity: 0.55; }
-
-  .engine-pill {
-    display: inline-flex;
-    align-items: center;
-    gap: 7px;
-    height: 30px;
+  .seg-layer { display: flex; align-items: center; gap: 2px; }
+  .seg-btn {
+    height: 26px;
     padding: 0 11px;
-    border-radius: var(--r-pill);
-    background: rgba(255, 255, 255, 0.54);
-    border: 1px solid var(--hairline);
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.92);
-    font-size: 12px;
+    border: 0;
+    border-radius: 8px;
+    background: transparent;
+    color: var(--ink-3);
+    font-family: var(--sans);
+    font-size: 12.2px;
     font-weight: 500;
-    color: var(--ink-2);
     letter-spacing: -0.01em;
     cursor: pointer;
-    transition: transform 150ms var(--ease-out), background-color 150ms ease;
+    user-select: none;
+    white-space: nowrap;
+    transition: color 140ms ease, transform 130ms var(--ease-out);
   }
-  .engine-pill:hover { background: rgba(255, 255, 255, 0.85); }
-  .engine-pill:active { transform: scale(0.97); }
-  .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--emerald); flex-shrink: 0; }
-  .dot.blue { background: var(--accent); }
+  .seg-btn:hover { color: var(--ink); }
+  .seg-btn:active { transform: scale(0.97); }
+  .seg-overlay {
+    position: absolute;
+    inset: 3px;
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    pointer-events: none;
+    background: rgba(255, 255, 255, 0.96);
+    border-radius: 8px;
+    box-shadow: 0 1px 3px rgba(15, 23, 42, 0.08), inset 0 1px 0 #fff;
+    transition: clip-path 230ms var(--ease-out);
+  }
+  .seg-overlay span {
+    height: 26px;
+    padding: 0 11px;
+    display: inline-flex;
+    align-items: center;
+    font-size: 12.2px;
+    font-weight: 500;
+    letter-spacing: -0.01em;
+    color: var(--ink);
+    white-space: nowrap;
+  }
 
-  /* Origin-aware liquid-glass popovers */
+  /* Origin-aware Popovers (never scale(0)) */
   .popover {
     position: absolute;
     top: calc(100% + 7px);
     right: 0;
-    min-width: 260px;
+    min-width: 264px;
     padding: 6px;
     border-radius: 15px;
     background: var(--glass-popover);
-    backdrop-filter: blur(18px) saturate(185%);
-    -webkit-backdrop-filter: blur(18px) saturate(185%);
+    backdrop-filter: blur(22px) saturate(185%);
+    -webkit-backdrop-filter: blur(22px) saturate(185%);
     border: 1px solid var(--hairline);
     box-shadow: var(--shadow-popover);
     transform-origin: top right;
     opacity: 0;
     transform: translateY(-4px) scale(0.96);
     pointer-events: none;
-    z-index: 50;
+    z-index: 60;
     transition: opacity 160ms var(--ease-out), transform 160ms var(--ease-out);
   }
+  .popover.left { right: auto; left: 0; transform-origin: top left; }
+  .popover.wide { min-width: 344px; padding: 13px; }
+  .popover.blocks-pop { min-width: 340px; padding: 8px; }
   .popover.open { opacity: 1; transform: translateY(0) scale(1); pointer-events: auto; }
-  .popover.wide { min-width: 300px; padding: 12px; }
 
   .pop-head {
     padding: 4px 8px 6px;
-    font-size: 11px;
+    font-size: 10.5px;
     font-weight: 600;
     color: var(--ink-3);
     text-transform: uppercase;
-    letter-spacing: 0.04em;
+    letter-spacing: 0.05em;
   }
-
   .pop-item {
     width: 100%;
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: 10px;
-    padding: 7.5px 10px;
+    padding: 8px 10px;
     border: 0;
     border-radius: 9px;
     background: transparent;
@@ -283,192 +288,159 @@
   }
   .pop-item:hover { background: rgba(15, 23, 42, 0.055); }
   .pop-item:active { transform: scale(0.98); }
-  .pop-item .tag { font-size: 11px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+  .pop-item .tag {
+    font-size: 10.8px;
+    color: var(--ink-3);
+    background: rgba(15, 23, 42, 0.045);
+    padding: 2px 6px;
+    border-radius: 5px;
+    font-variant-numeric: tabular-nums;
+  }
 
-  /* Brand Kit form inside popover */
-  .bk-row { margin-bottom: 10px; }
-  .bk-row:last-child { margin-bottom: 0; }
-  .bk-label { display: block; font-size: 11.5px; font-weight: 500; color: var(--ink-2); margin-bottom: 5px; }
-  .bk-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
-  .bk-input, .bk-select {
-    width: 100%;
-    height: 31px;
-    padding: 0 9px;
-    border-radius: 8px;
-    border: 1px solid var(--hairline-strong);
-    background: rgba(255, 255, 255, 0.85);
+  /* Notion-style 2-column Block Picker */
+  .block-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
+  .block-opt {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 7px 9px;
+    border: 0;
+    border-radius: 9px;
+    background: transparent;
+    text-align: left;
+    cursor: pointer;
     color: var(--ink);
     font-family: var(--sans);
-    font-size: 12.5px;
-    outline: none;
+    transition: background-color 120ms ease, transform 120ms var(--ease-out);
   }
-  .bk-color-wrap {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    height: 31px;
-    padding: 0 7px;
-    border-radius: 8px;
-    border: 1px solid var(--hairline-strong);
-    background: rgba(255, 255, 255, 0.85);
+  .block-opt:hover { background: rgba(37, 99, 235, 0.08); }
+  .block-opt:active { transform: scale(0.97); }
+  .block-ico {
+    width: 26px; height: 26px; border-radius: 7px; flex-shrink: 0;
+    background: rgba(15, 23, 42, 0.05); color: var(--ink-2);
+    display: inline-flex; align-items: center; justify-content: center;
+    font-size: 11px; font-weight: 700;
   }
-  .bk-color-wrap input[type="color"] {
-    width: 20px; height: 20px; border: 0; padding: 0; background: none; cursor: pointer;
-  }
-  .bk-color-wrap span { font-family: var(--mono); font-size: 11.5px; color: var(--ink-2); }
-  .logo-preview {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-    padding: 6px 8px;
-    border-radius: 9px;
-    border: 1px dashed var(--hairline-strong);
-    background: rgba(255, 255, 255, 0.55);
-    font-size: 12px;
-    color: var(--ink-3);
-  }
-  .logo-preview img { max-height: 24px; max-width: 90px; border-radius: 4px; }
+  .block-opt:hover .block-ico { background: rgba(37, 99, 235, 0.14); color: var(--accent); }
+  .block-opt strong { display: block; font-size: 12px; font-weight: 600; line-height: 1.2; }
+  .block-opt span { display: block; font-size: 10.5px; color: var(--ink-3); line-height: 1.25; }
 
-  /* Split workspace with draggable glass splitter */
-  .workspace {
+  /* Brand Kit Swatches & Custom Sleek Controls */
+  .swatches { display: flex; gap: 6px; margin-bottom: 12px; }
+  .swatch {
     flex: 1;
-    min-height: 0;
+    height: 30px;
+    border-radius: 9px;
+    border: 1.5px solid transparent;
+    cursor: pointer;
     display: flex;
-    gap: 0;
+    align-items: center;
+    justify-content: center;
+    font-size: 11.2px;
+    font-weight: 600;
+    color: #fff;
+    transition: transform 140ms var(--ease-out), border-color 140ms ease;
   }
+  .swatch:hover { transform: translateY(-1px); }
+  .swatch:active { transform: scale(0.96); }
+  .swatch.active { border-color: #fff; box-shadow: 0 0 0 2px var(--accent); }
+
+  .bk-row { margin-bottom: 10px; }
+  .bk-row:last-child { margin-bottom: 0; }
+  .bk-label { display: block; font-size: 11px; font-weight: 500; color: var(--ink-3); margin-bottom: 4px; }
+  .bk-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+
+  /* Clean borderless-feel fields (light surface, crisp focus ring) */
+  .field, .select, .area {
+    width: 100%;
+    border-radius: 8px;
+    border: 1px solid rgba(15, 23, 42, 0.08);
+    background: rgba(15, 23, 42, 0.028);
+    color: var(--ink);
+    font-family: var(--sans);
+    font-size: 12.6px;
+    outline: none;
+    transition: border-color 140ms ease, background-color 140ms ease, box-shadow 140ms ease;
+  }
+  .field, .select { height: 32px; padding: 0 9px; }
+  .select {
+    appearance: none;
+    -webkit-appearance: none;
+    padding-right: 26px;
+    cursor: pointer;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12' fill='none'%3E%3Cpath d='M3 4.5L6 7.5L9 4.5' stroke='%2364748b' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+    background-repeat: no-repeat;
+    background-position: right 8px center;
+  }
+  .area {
+    min-height: 60px;
+    padding: 8px 10px;
+    line-height: 1.5;
+    resize: vertical;
+  }
+  .field:hover, .select:hover, .area:hover { background: rgba(255, 255, 255, 0.72); border-color: rgba(15, 23, 42, 0.13); }
+  .field:focus, .select:focus, .area:focus {
+    background: #fff;
+    border-color: rgba(37, 99, 235, 0.55);
+    box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.10);
+  }
+
+  .field.title-lg {
+    height: auto;
+    padding: 7px 10px;
+    font-size: 15px;
+    font-weight: 650;
+    letter-spacing: -0.02em;
+    background: transparent;
+    border-color: transparent;
+  }
+  .field.title-lg:hover { background: rgba(15, 23, 42, 0.03); border-color: rgba(15, 23, 42, 0.08); }
+  .field.title-lg:focus { background: #fff; border-color: rgba(37, 99, 235, 0.55); }
+
+  .color-box {
+    display: flex; align-items: center; gap: 7px; height: 32px; padding: 0 8px;
+    border-radius: 8px; border: 1px solid rgba(15, 23, 42, 0.08); background: rgba(15, 23, 42, 0.028);
+  }
+  .color-box input[type="color"] { width: 20px; height: 20px; border: 0; padding: 0; background: none; cursor: pointer; }
+  .color-box span { font-family: var(--mono); font-size: 11.2px; color: var(--ink-2); }
+
+  .logo-drop {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    padding: 7px 10px; border-radius: 9px; border: 1px dashed var(--hairline-strong);
+    background: rgba(255, 255, 255, 0.60); font-size: 12px; color: var(--ink-3);
+  }
+  .logo-drop img { max-height: 24px; max-width: 90px; border-radius: 4px; }
+
+  /* Workspace + Draggable Splitter */
+  .workspace { flex: 1; min-height: 0; display: flex; gap: 0; }
   .workspace.preview-only #editorPane,
   .workspace.preview-only #splitHandle { display: none; }
   .workspace.preview-only #previewPane { flex: 1 !important; }
 
-  #editorPane { flex: 0 0 42%; min-width: 280px; }
-  #previewPane { flex: 1; min-width: 340px; }
+  #editorPane { flex: 0 0 41%; min-width: 340px; }
+  #previewPane { flex: 1; min-width: 400px; }
 
   .split-handle {
-    width: 12px;
-    flex-shrink: 0;
-    cursor: col-resize;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    user-select: none;
+    width: 12px; flex-shrink: 0; cursor: col-resize;
+    display: flex; align-items: center; justify-content: center; user-select: none;
   }
   .split-handle::after {
-    content: "";
-    width: 3px;
-    height: 36px;
-    border-radius: 99px;
-    background: rgba(15, 23, 42, 0.12);
+    content: ""; width: 3px; height: 36px; border-radius: 99px;
+    background: rgba(15, 23, 42, 0.11);
     transition: height 160ms var(--ease-out), background-color 160ms ease;
   }
-  .split-handle:hover::after,
-  .split-handle.dragging::after {
-    height: 64px;
-    background: rgba(37, 99, 235, 0.55);
-  }
-
-  /* Command Palette (Cmd+K — Raycast instant keyboard open, zero lag) */
-  .cmdk-backdrop {
-    position: fixed;
-    inset: 0;
-    background: rgba(15, 23, 42, 0.18);
-    backdrop-filter: blur(6px);
-    -webkit-backdrop-filter: blur(6px);
-    display: none;
-    align-items: flex-start;
-    justify-content: center;
-    padding-top: 13vh;
-    z-index: 100;
-  }
-  .cmdk-backdrop.open { display: flex; }
-  .cmdk-box {
-    width: min(560px, 92vw);
-    border-radius: 18px;
-    background: rgba(255, 255, 255, 0.90);
-    backdrop-filter: blur(22px) saturate(190%);
-    -webkit-backdrop-filter: blur(22px) saturate(190%);
-    border: 1px solid var(--hairline);
-    box-shadow: 0 24px 64px -12px rgba(15, 23, 42, 0.22), inset 0 1px 0 #fff;
-    overflow: hidden;
-  }
-  .cmdk-input {
-    width: 100%;
-    height: 48px;
-    padding: 0 16px;
-    border: 0;
-    border-bottom: 1px solid var(--hairline);
-    background: transparent;
-    color: var(--ink);
-    font-family: var(--sans);
-    font-size: 14.5px;
-    outline: none;
-  }
-  .cmdk-list { max-height: 320px; overflow-y: auto; padding: 6px; }
-  .cmdk-item {
-    width: 100%;
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    padding: 9px 11px;
-    border: 0;
-    border-radius: 10px;
-    background: transparent;
-    color: var(--ink);
-    font-family: var(--sans);
-    font-size: 13px;
-    font-weight: 500;
-    cursor: pointer;
-    text-align: left;
-  }
-  .cmdk-item.active, .cmdk-item:hover { background: rgba(37, 99, 235, 0.10); color: #1d4ed8; }
-  .cmdk-item .cat { font-size: 11px; color: var(--ink-3); }
-
-  /* Full-Screen Keynote Slide Presenter Lightbox */
-  .presenter {
-    position: fixed;
-    inset: 0;
-    background: rgba(241, 245, 249, 0.86);
-    backdrop-filter: blur(24px) saturate(180%);
-    -webkit-backdrop-filter: blur(24px) saturate(180%);
-    display: none;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    gap: 16px;
-    padding: 28px;
-    z-index: 110;
-  }
-  .presenter.open { display: flex; }
-  .presenter img {
-    max-width: min(1240px, 94vw);
-    max-height: 80vh;
-    border-radius: 16px;
-    border: 1px solid var(--hairline);
-    box-shadow: 0 28px 70px -16px rgba(15, 23, 42, 0.24);
-  }
-  .presenter-bar {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    padding: 6px 10px;
-    border-radius: 999px;
-    background: rgba(255, 255, 255, 0.86);
-    border: 1px solid var(--hairline);
-    box-shadow: var(--shadow-popover);
-    font-size: 12.5px;
-    font-weight: 500;
-    color: var(--ink-2);
-    font-variant-numeric: tabular-nums;
+  .split-handle:hover::after, .split-handle.dragging::after {
+    height: 64px; background: rgba(37, 99, 235, 0.55);
   }
 
   .glass-panel {
     min-height: 0;
     display: flex;
     flex-direction: column;
-    border-radius: var(--r-shell);
+    border-radius: 20px;
     background: var(--glass-surface);
-    backdrop-filter: blur(18px) saturate(185%);
-    -webkit-backdrop-filter: blur(18px) saturate(185%);
+    backdrop-filter: blur(20px) saturate(185%);
+    -webkit-backdrop-filter: blur(20px) saturate(185%);
     border: 1px solid var(--hairline);
     box-shadow: var(--shadow-glass);
     overflow: hidden;
@@ -482,52 +454,162 @@
     justify-content: space-between;
     gap: 8px;
     border-bottom: 1px solid var(--hairline);
-    background: rgba(255, 255, 255, 0.34);
+    background: rgba(255, 255, 255, 0.36);
     flex-shrink: 0;
   }
 
-  .panel-title {
-    font-size: 12.5px;
-    font-weight: 600;
-    color: var(--ink-2);
-    letter-spacing: -0.01em;
-    display: flex;
-    align-items: center;
-    gap: 7px;
-  }
-
-  .doc-name-input {
-    border: 0;
-    outline: none;
-    background: transparent;
-    font-family: var(--sans);
-    font-size: 12.5px;
+  /* Left Panel Page Scope Pills */
+  .scope-row { display: flex; align-items: center; gap: 6px; min-width: 0; }
+  .page-badge {
+    font-size: 12px;
     font-weight: 600;
     color: var(--ink);
-    width: 165px;
-    padding: 3px 6px;
-    border-radius: 6px;
-    transition: background-color 140ms ease;
+    letter-spacing: -0.01em;
+    white-space: nowrap;
   }
-  .doc-name-input:hover, .doc-name-input:focus { background: rgba(255, 255, 255, 0.72); }
-
-  /* Quick Block Inserter strip */
-  .insert-bar {
-    padding: 6px 10px;
-    display: flex;
-    align-items: center;
-    gap: 4px;
-    overflow-x: auto;
-    border-bottom: 1px solid var(--hairline);
-    background: rgba(255, 255, 255, 0.22);
-    flex-shrink: 0;
-  }
-  .chip {
+  .scope-toggle {
     height: 24px;
     padding: 0 8px;
     border-radius: 7px;
     border: 1px solid var(--hairline);
-    background: rgba(255, 255, 255, 0.62);
+    background: rgba(255, 255, 255, 0.72);
+    color: var(--ink-3);
+    font-family: var(--sans);
+    font-size: 11px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: background-color 130ms ease, color 130ms ease;
+  }
+  .scope-toggle:hover { background: #fff; color: var(--ink); }
+  .scope-toggle.active { background: var(--accent-soft); color: var(--accent); border-color: rgba(37, 99, 235, 0.22); }
+
+  /* Visual Block Editor */
+  .visual-scroll {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 12px 12px 24px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .visual-scroll.hidden, .code-wrap.hidden { display: none; }
+
+  .bcard {
+    border-radius: 15px;
+    background: var(--glass-card);
+    border: 1px solid var(--hairline);
+    box-shadow: var(--shadow-pill);
+    padding: 12px 13px;
+    display: flex;
+    flex-direction: column;
+    gap: 9px;
+    transition: border-color 150ms ease, box-shadow 150ms var(--ease-out);
+  }
+  .bcard:hover { border-color: var(--hairline-strong); }
+  .bcard:focus-within {
+    background: rgba(255, 255, 255, 0.90);
+    border-color: rgba(37, 99, 235, 0.28);
+    box-shadow: 0 4px 16px -4px rgba(37, 99, 235, 0.10), inset 0 1px 0 #fff;
+  }
+
+  .bcard-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .bcard-tag {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 10.5px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--ink-3);
+  }
+  .bcard-tag .pill-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
+  .bcard-actions { display: flex; gap: 2px; opacity: 0.45; transition: opacity 140ms ease; }
+  .bcard:hover .bcard-actions, .bcard:focus-within .bcard-actions { opacity: 1; }
+
+  .icon-btn {
+    width: 24px; height: 24px;
+    border: 0; border-radius: 6px; background: transparent;
+    color: var(--ink-3); font-size: 12px; cursor: pointer;
+    display: inline-flex; align-items: center; justify-content: center;
+    transition: background-color 120ms ease, color 120ms ease, transform 120ms var(--ease-out);
+  }
+  .icon-btn:hover { background: rgba(15, 23, 42, 0.065); color: var(--ink); }
+  .icon-btn.del:hover { background: rgba(220, 38, 38, 0.10); color: var(--danger); }
+  .icon-btn:active { transform: scale(0.94); }
+
+  .field-group { display: flex; flex-direction: column; gap: 3px; }
+  .flabel { font-size: 10.5px; font-weight: 500; color: var(--ink-3); padding-left: 2px; }
+
+  .slide-sep {
+    display: flex; align-items: center; gap: 8px; padding: 4px 4px 2px;
+    font-size: 10.5px; font-weight: 650; color: var(--accent); text-transform: uppercase; letter-spacing: 0.06em;
+  }
+  .slide-sep::before, .slide-sep::after { content: ""; flex: 1; height: 1px; background: rgba(37, 99, 235, 0.18); }
+
+  /* 2-Column Visual KPI Mini-Cards (NO cramped 5-column truncation!) */
+  .kpi-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .kpi-tile {
+    position: relative;
+    padding: 9px 10px;
+    border-radius: 11px;
+    background: rgba(255, 255, 255, 0.72);
+    border: 1px solid var(--hairline);
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+  }
+  .kpi-tile-top { display: flex; align-items: center; justify-content: space-between; gap: 4px; }
+  .kpi-in {
+    width: 100%; border: 0; outline: none; background: transparent;
+    font-family: var(--sans); color: var(--ink); padding: 2px 4px; border-radius: 5px;
+  }
+  .kpi-in:hover { background: rgba(15, 23, 42, 0.035); }
+  .kpi-in:focus { background: #fff; box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.16); }
+  .kpi-in.lbl { font-size: 11px; font-weight: 500; color: var(--ink-3); }
+  .kpi-in.val { font-size: 17px; font-weight: 700; letter-spacing: -0.025em; color: var(--ink); font-variant-numeric: tabular-nums; }
+  .kpi-in.dlt { font-size: 11.2px; color: var(--ink-2); flex: 1; min-width: 0; }
+  .kpi-bot { display: flex; align-items: center; gap: 5px; }
+  .tone-pill {
+    height: 20px; padding: 0 7px; border-radius: 99px; border: 0;
+    font-size: 10.5px; font-weight: 600; cursor: pointer; flex-shrink: 0;
+    transition: transform 120ms var(--ease-out);
+  }
+  .tone-pill:active { transform: scale(0.95); }
+  .tone-pill.up { background: rgba(5, 150, 105, 0.12); color: #047857; }
+  .tone-pill.down { background: rgba(220, 38, 38, 0.11); color: #b91c1c; }
+  .tone-pill.neutral { background: rgba(100, 116, 139, 0.12); color: var(--ink-2); }
+
+  /* Chart & Totals rows */
+  .mini-row { display: grid; gap: 6px; align-items: center; }
+  .mini-row.chart { grid-template-columns: 24px 1.2fr 82px 24px; }
+  .mini-row.total { grid-template-columns: 1.3fr 1fr 24px; }
+
+  .mini-table-wrap { overflow-x: auto; border-radius: 9px; border: 1px solid var(--hairline); background: rgba(255, 255, 255, 0.72); }
+  .mini-table { width: 100%; border-collapse: collapse; }
+  .mini-table td { padding: 2px; border-bottom: 1px solid var(--hairline); }
+  .mini-table tr:last-child td { border-bottom: 0; }
+  .mini-table input {
+    width: 100%; height: 28px; padding: 0 7px; border-radius: 5px;
+    border: 0; background: transparent;
+    font-size: 12px; color: var(--ink); outline: none;
+  }
+  .mini-table input:focus { background: #fff; box-shadow: inset 0 0 0 1.5px rgba(37, 99, 235, 0.45); }
+  .mini-table tr:first-child td { background: rgba(37, 99, 235, 0.045); }
+  .mini-table tr:first-child input { font-weight: 600; color: var(--ink); }
+
+  .chip {
+    height: 26px;
+    padding: 0 9px;
+    border-radius: 7px;
+    border: 1px solid var(--hairline);
+    background: rgba(255, 255, 255, 0.78);
     color: var(--ink-2);
     font-family: var(--sans);
     font-size: 11.5px;
@@ -536,84 +618,22 @@
     white-space: nowrap;
     transition: transform 130ms var(--ease-out), background-color 130ms ease, color 130ms ease;
   }
-  .chip:hover { background: rgba(255, 255, 255, 0.96); color: var(--ink); }
+  .chip:hover { background: #fff; color: var(--ink); }
   .chip:active { transform: scale(0.96); }
 
-  /* Emil Kowalski clip-path segmented tabs (matched font-weight 500!) */
-  .tabs-shell {
-    position: relative;
-    display: inline-flex;
-    padding: 3px;
-    border-radius: 11px;
-    background: rgba(15, 23, 42, 0.045);
-    border: 1px solid rgba(15, 23, 42, 0.04);
-  }
-  .tabs-layer { display: flex; align-items: center; gap: 2px; }
-  .tab-btn {
-    position: relative;
-    height: 27px;
-    padding: 0 10px;
-    border: 0;
-    border-radius: 8px;
-    background: transparent;
-    color: var(--ink-3);
-    font-family: var(--sans);
-    font-size: 12.2px;
-    font-weight: 500;
-    letter-spacing: -0.01em;
-    cursor: pointer;
-    user-select: none;
-    white-space: nowrap;
-    transition: color 150ms ease, transform 140ms var(--ease-out);
-  }
-  .tab-btn:hover { color: var(--ink); }
-  .tab-btn:active { transform: scale(0.97); }
-
-  .tabs-active-overlay {
-    position: absolute;
-    inset: 3px;
-    display: flex;
-    align-items: center;
-    gap: 2px;
-    pointer-events: none;
-    background: rgba(255, 255, 255, 0.94);
-    border-radius: 8px;
-    box-shadow: 0 1px 3px rgba(15, 23, 42, 0.08), inset 0 1px 0 #fff;
-    clip-path: inset(0 80% 0 0 round 8px);
-    transition: clip-path 240ms var(--ease-out);
-  }
-  .tabs-active-overlay span {
-    height: 27px;
-    padding: 0 10px;
-    display: inline-flex;
-    align-items: center;
-    font-size: 12.2px;
-    font-weight: 500;
-    letter-spacing: -0.01em;
-    color: var(--ink);
-    white-space: nowrap;
-  }
-
+  /* Code Editor Mode */
+  .code-wrap { flex: 1; min-height: 0; display: flex; flex-direction: column; }
   textarea#editor {
-    flex: 1;
-    width: 100%;
-    border: 0;
-    outline: none;
-    resize: none;
-    background: transparent;
-    color: var(--ink);
-    padding: 14px 16px;
-    font-family: var(--mono);
-    font-size: 12.4px;
-    line-height: 1.62;
-    tab-size: 2;
+    flex: 1; width: 100%; border: 0; outline: none; resize: none;
+    background: transparent; color: var(--ink); padding: 14px 16px;
+    font-family: var(--mono); font-size: 12.4px; line-height: 1.64; tab-size: 2;
   }
 
   .panel-foot {
-    height: 35px;
+    height: 34px;
     padding: 0 14px;
     border-top: 1px solid var(--hairline);
-    background: rgba(255, 255, 255, 0.30);
+    background: rgba(255, 255, 255, 0.36);
     display: flex;
     align-items: center;
     justify-content: space-between;
@@ -623,192 +643,302 @@
     flex-shrink: 0;
   }
 
-  .live-toggle {
-    display: inline-flex;
-    align-items: center;
-    gap: 5px;
-    font-size: 11.5px;
-    color: var(--ink-3);
-    cursor: pointer;
-    user-select: none;
-  }
-  .live-toggle input { accent-color: var(--accent); margin: 0; }
-
-  /* Views */
+  /* Preview Views */
   .view { flex: 1; min-height: 0; display: none; overflow: auto; }
   .view.active { display: flex; flex-direction: column; }
 
-  .pdf-wrap { flex: 1; padding: 10px; display: flex; }
-  #pdfFrame {
-    width: 100%;
-    height: 100%;
-    border: 1px solid var(--hairline);
-    border-radius: var(--r-inner);
-    background: rgba(255, 255, 255, 0.72);
+  /* Keynote / Craft Live Stage Canvas (DEFAULT VIEW — CRISP, BRIGHT, ZERO DARK CHROME) */
+  .stage-shell {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    position: relative;
   }
-
-  .slides-bar {
-    padding: 12px 16px 0;
+  .stage-viewport {
+    flex: 1;
+    min-height: 0;
+    position: relative;
     display: flex;
     align-items: center;
-    justify-content: space-between;
-    gap: 10px;
+    justify-content: center;
+    padding: 22px 28px 16px;
+    overflow: auto;
   }
-  .slides-grid {
-    padding: 14px 16px 20px;
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));
-    gap: 14px;
+  .stage-paper-wrap {
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    max-width: 100%;
+    max-height: 100%;
+    transition: transform 200ms var(--ease-out);
   }
-  .slide-card {
-    border-radius: var(--r-inner);
-    background: rgba(255, 255, 255, 0.74);
+  #stageImg {
+    display: block;
+    max-width: 100%;
+    max-height: calc(100vh - 260px);
+    width: auto;
+    height: auto;
+    border-radius: 10px;
+    background: #fff;
+    box-shadow: var(--shadow-paper);
+    cursor: zoom-in;
+    transition: opacity 150ms ease, transform 200ms var(--ease-out);
+  }
+  .stage-nav {
+    position: absolute;
+    top: 50%;
+    transform: translateY(-50%);
+    width: 34px;
+    height: 34px;
+    border-radius: 999px;
     border: 1px solid var(--hairline);
+    background: rgba(255, 255, 255, 0.86);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
     box-shadow: var(--shadow-pill);
-    overflow: hidden;
-    transition: transform 200ms var(--ease-out), box-shadow 200ms var(--ease-out);
+    color: var(--ink);
+    font-size: 16px;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    z-index: 5;
+    transition: transform 150ms var(--ease-out), background-color 140ms ease, opacity 140ms ease;
   }
-  .slide-card:hover { transform: translateY(-2px); box-shadow: var(--shadow-popover); }
-  .slide-card img { width: 100%; display: block; }
-  .slide-cap {
-    padding: 8px 12px;
+  .stage-nav:hover { background: #fff; transform: translateY(-50%) scale(1.06); }
+  .stage-nav:active { transform: translateY(-50%) scale(0.95); }
+  .stage-nav.prev { left: 14px; }
+  .stage-nav.next { right: 14px; }
+  .stage-nav.hidden { display: none; }
+
+  /* Filmstrip Dock */
+  .filmstrip-bar {
+    flex-shrink: 0;
+    padding: 10px 14px 12px;
+    border-top: 1px solid var(--hairline);
+    background: rgba(255, 255, 255, 0.38);
     display: flex;
     align-items: center;
     justify-content: space-between;
+    gap: 12px;
+  }
+  .filmstrip {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    overflow-x: auto;
+    padding: 2px 2px 3px;
+    flex: 1;
+    min-width: 0;
+  }
+  .thumb {
+    position: relative;
+    flex-shrink: 0;
+    border: 2px solid transparent;
+    border-radius: 9px;
+    padding: 2px;
+    background: rgba(255, 255, 255, 0.72);
+    box-shadow: 0 1px 3px rgba(15, 23, 42, 0.08);
+    cursor: pointer;
+    transition: transform 160ms var(--ease-out), border-color 150ms ease, box-shadow 150ms ease;
+  }
+  .thumb:hover { transform: translateY(-2px); box-shadow: 0 6px 14px -4px rgba(15, 23, 42, 0.14); }
+  .thumb.active {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.16), 0 4px 12px -2px rgba(37, 99, 235, 0.20);
+  }
+  .thumb img { height: 46px; width: auto; display: block; border-radius: 6px; background: #fff; }
+  .thumb-num {
+    position: absolute;
+    bottom: 5px;
+    right: 6px;
+    padding: 1px 5px;
+    border-radius: 5px;
+    background: rgba(15, 23, 42, 0.72);
+    color: #fff;
+    font-size: 9.5px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+  }
+  .thumb.active .thumb-num { background: var(--accent); }
+
+  .stage-meta {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-shrink: 0;
     font-size: 11.8px;
     color: var(--ink-3);
     font-variant-numeric: tabular-nums;
+  }
+
+  /* Grid Overview */
+  .slides-bar {
+    padding: 12px 16px 0;
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  }
+  .slides-grid {
+    padding: 14px 16px 24px;
+    display: grid; grid-template-columns: repeat(auto-fit, minmax(290px, 1fr)); gap: 14px;
+  }
+  .slide-card {
+    border-radius: 14px; background: rgba(255, 255, 255, 0.84);
+    border: 1.5px solid var(--hairline); box-shadow: var(--shadow-pill); overflow: hidden;
+    cursor: pointer;
+    transition: transform 180ms var(--ease-out), box-shadow 180ms var(--ease-out), border-color 150ms ease;
+  }
+  .slide-card:hover { transform: translateY(-2px); box-shadow: var(--shadow-popover); border-color: rgba(37, 99, 235, 0.35); }
+  .slide-card.active { border-color: var(--accent); }
+  .slide-card img { width: 100%; display: block; background: #fff; }
+  .slide-cap {
+    padding: 8px 12px; display: flex; align-items: center; justify-content: space-between;
+    font-size: 11.8px; color: var(--ink-3); font-variant-numeric: tabular-nums;
     border-top: 1px solid var(--hairline);
   }
   .slide-cap a { color: var(--accent); text-decoration: none; font-weight: 500; }
 
-  .doc-pad { padding: 18px 20px 26px; }
-
-  .stat-strip {
-    display: grid;
-    grid-template-columns: repeat(4, 1fr);
-    gap: 10px;
-    margin-bottom: 16px;
-  }
-  .stat {
-    padding: 12px 13px;
-    border-radius: var(--r-inner);
-    background: rgba(255, 255, 255, 0.68);
-    border: 1px solid var(--hairline);
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.94);
-  }
-  .stat .k { font-size: 11px; font-weight: 500; color: var(--ink-3); }
-  .stat .v { margin-top: 4px; font-size: 19px; font-weight: 650; letter-spacing: -0.03em; font-variant-numeric: tabular-nums; }
-  .stat .s { margin-top: 2px; font-size: 11px; color: var(--emerald); font-weight: 500; }
-
-  .sec-title { margin: 0 0 4px; font-size: 14px; font-weight: 600; letter-spacing: -0.02em; }
-  .sec-sub { font-size: 12px; color: var(--ink-3); margin-bottom: 12px; }
-
-  .table-card {
-    border-radius: var(--r-inner);
-    background: rgba(255, 255, 255, 0.68);
-    border: 1px solid var(--hairline);
-    overflow: hidden;
-  }
-  table { width: 100%; border-collapse: collapse; font-size: 12.3px; font-variant-numeric: tabular-nums; }
-  th, td { padding: 8.5px 12px; text-align: left; border-bottom: 1px solid var(--hairline); }
-  tr:last-child td { border-bottom: 0; }
-  th { font-size: 11.3px; font-weight: 600; color: var(--ink-3); background: rgba(255, 255, 255, 0.56); }
-  tr.hl td { background: rgba(37, 99, 235, 0.055); font-weight: 600; }
-
-  .code-card {
-    border-radius: var(--r-inner);
-    background: rgba(255, 255, 255, 0.72);
-    border: 1px solid var(--hairline);
-    margin-bottom: 14px;
-    overflow: hidden;
-  }
-  .code-head {
-    padding: 8px 12px;
+  /* Raw Vector PDF tab */
+  .pdf-banner {
+    padding: 9px 14px;
+    border-bottom: 1px solid var(--hairline);
+    background: rgba(255, 255, 255, 0.50);
     display: flex;
     align-items: center;
     justify-content: space-between;
-    border-bottom: 1px solid var(--hairline);
-    background: rgba(255, 255, 255, 0.48);
     font-size: 12px;
-    font-weight: 600;
     color: var(--ink-2);
   }
-  pre.code-body, pre.proofs {
-    margin: 0;
-    padding: 13px 15px;
-    font-family: var(--mono);
-    font-size: 11.8px;
-    line-height: 1.58;
-    color: var(--ink-2);
-    white-space: pre-wrap;
-    overflow-x: auto;
-  }
-  pre.proofs {
-    border-radius: var(--r-inner);
-    background: rgba(255, 255, 255, 0.70);
+  .pdf-wrap { flex: 1; padding: 10px; display: flex; min-height: 0; }
+  #pdfFrame {
+    width: 100%; height: 100%;
     border: 1px solid var(--hairline);
+    border-radius: 14px;
+    background: #fff;
   }
 
-  /* Sonner-style floating translucent glass toasts */
+  /* Developer & API Sheet Modal */
+  .sheet-backdrop {
+    position: fixed; inset: 0; background: rgba(15, 23, 42, 0.22);
+    backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
+    display: none; align-items: center; justify-content: center; padding: 24px; z-index: 95;
+  }
+  .sheet-backdrop.open { display: flex; }
+  .sheet {
+    width: min(860px, 94vw); max-height: 86vh;
+    border-radius: 20px; background: rgba(255, 255, 255, 0.94);
+    backdrop-filter: blur(22px) saturate(185%); -webkit-backdrop-filter: blur(22px) saturate(185%);
+    border: 1px solid var(--hairline); box-shadow: 0 28px 70px -14px rgba(15, 23, 42, 0.24);
+    display: flex; flex-direction: column; overflow: hidden;
+  }
+  .sheet-head {
+    padding: 12px 16px; border-bottom: 1px solid var(--hairline);
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  }
+  .sheet-body { padding: 18px 20px 24px; overflow-y: auto; flex: 1; }
+  .sheet-tab { display: none; }
+  .sheet-tab.active { display: block; }
+
+  .code-card {
+    border-radius: 12px; background: rgba(255, 255, 255, 0.85);
+    border: 1px solid var(--hairline); margin-bottom: 12px; overflow: hidden;
+  }
+  .code-head {
+    padding: 7px 12px; display: flex; align-items: center; justify-content: space-between;
+    border-bottom: 1px solid var(--hairline); font-size: 12px; font-weight: 600; color: var(--ink-2);
+  }
+  pre.code-body {
+    margin: 0; padding: 12px 14px; font-family: var(--mono); font-size: 11.6px;
+    line-height: 1.55; color: var(--ink-2); white-space: pre-wrap;
+  }
+  .table-card { border-radius: 12px; background: #fff; border: 1px solid var(--hairline); overflow: hidden; }
+  table.bench { width: 100%; border-collapse: collapse; font-size: 12.2px; font-variant-numeric: tabular-nums; }
+  table.bench th, table.bench td { padding: 8px 11px; text-align: left; border-bottom: 1px solid var(--hairline); }
+  table.bench th { font-size: 11px; color: var(--ink-3); background: rgba(248, 250, 252, 0.85); }
+  table.bench tr.hl td { background: rgba(37, 99, 235, 0.055); font-weight: 600; }
+
+  /* Command Palette (Cmd+K — instant Raycast open) */
+  .cmdk-backdrop {
+    position: fixed; inset: 0; background: rgba(15, 23, 42, 0.18);
+    backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px);
+    display: none; align-items: flex-start; justify-content: center; padding-top: 13vh; z-index: 100;
+  }
+  .cmdk-backdrop.open { display: flex; }
+  .cmdk-box {
+    width: min(540px, 92vw); border-radius: 18px;
+    background: rgba(255, 255, 255, 0.94); backdrop-filter: blur(22px) saturate(190%);
+    -webkit-backdrop-filter: blur(22px) saturate(190%);
+    border: 1px solid var(--hairline); box-shadow: 0 24px 64px -12px rgba(15, 23, 42, 0.22);
+    overflow: hidden;
+  }
+  .cmdk-input {
+    width: 100%; height: 48px; padding: 0 16px; border: 0;
+    border-bottom: 1px solid var(--hairline); background: transparent;
+    color: var(--ink); font-family: var(--sans); font-size: 14.5px; outline: none;
+  }
+  .cmdk-list { max-height: 320px; overflow-y: auto; padding: 6px; }
+  .cmdk-item {
+    width: 100%; display: flex; align-items: center; justify-content: space-between;
+    padding: 9px 11px; border: 0; border-radius: 10px; background: transparent;
+    color: var(--ink); font-family: var(--sans); font-size: 13px; font-weight: 500;
+    cursor: pointer; text-align: left;
+  }
+  .cmdk-item.active, .cmdk-item:hover { background: rgba(37, 99, 235, 0.10); color: #1d4ed8; }
+  .cmdk-item .cat { font-size: 11px; color: var(--ink-3); }
+
+  /* Keynote Slide Presenter Lightbox */
+  .presenter {
+    position: fixed; inset: 0; background: rgba(241, 245, 249, 0.90);
+    backdrop-filter: blur(24px) saturate(180%); -webkit-backdrop-filter: blur(24px) saturate(180%);
+    display: none; flex-direction: column; align-items: center; justify-content: center;
+    gap: 16px; padding: 28px; z-index: 110;
+  }
+  .presenter.open { display: flex; }
+  .presenter img {
+    max-width: min(1240px, 94vw); max-height: 82vh; border-radius: 14px;
+    box-shadow: 0 28px 70px -16px rgba(15, 23, 42, 0.24), 0 0 0 1px rgba(15, 23, 42, 0.06);
+  }
+  .presenter-bar {
+    display: flex; align-items: center; gap: 10px; padding: 6px 10px; border-radius: 999px;
+    background: rgba(255, 255, 255, 0.92); border: 1px solid var(--hairline);
+    box-shadow: var(--shadow-popover); font-size: 12.5px; font-weight: 500;
+    color: var(--ink-2); font-variant-numeric: tabular-nums;
+  }
+
+  /* Drag-and-drop overlay */
+  .drop-overlay {
+    position: fixed; inset: 14px; border-radius: 22px;
+    background: rgba(239, 246, 255, 0.84); backdrop-filter: blur(14px);
+    border: 2px dashed rgba(37, 99, 235, 0.55);
+    display: none; align-items: center; justify-content: center; z-index: 120; pointer-events: none;
+    font-size: 16px; font-weight: 600; color: #1d4ed8;
+  }
+  .drop-overlay.show { display: flex; }
+
+  /* Sonner-style translucent toasts */
   .toast-stack {
-    position: fixed;
-    right: 22px;
-    bottom: 22px;
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-    z-index: 70;
-    pointer-events: none;
+    position: fixed; right: 20px; bottom: 20px; display: flex; flex-direction: column;
+    gap: 8px; z-index: 130; pointer-events: none;
   }
   .toast {
-    pointer-events: auto;
-    display: flex;
-    align-items: center;
-    gap: 9px;
-    padding: 10px 14px;
-    border-radius: 13px;
-    background: rgba(255, 255, 255, 0.88);
-    backdrop-filter: blur(18px) saturate(185%);
+    pointer-events: auto; display: flex; align-items: center; gap: 9px;
+    padding: 9px 14px; border-radius: 13px;
+    background: rgba(255, 255, 255, 0.92); backdrop-filter: blur(18px) saturate(185%);
     -webkit-backdrop-filter: blur(18px) saturate(185%);
-    border: 1px solid var(--hairline);
-    box-shadow: var(--shadow-popover);
-    font-size: 12.5px;
-    font-weight: 500;
-    color: var(--ink);
-    font-variant-numeric: tabular-nums;
-    opacity: 1;
-    transform: translateY(0) scale(1);
+    border: 1px solid var(--hairline); box-shadow: var(--shadow-popover);
+    font-size: 12.5px; font-weight: 500; color: var(--ink); font-variant-numeric: tabular-nums;
+    opacity: 1; transform: translateY(0) scale(1);
     transition: transform 340ms var(--ease-out), opacity 260ms var(--ease-out);
   }
-  @starting-style {
-    .toast { opacity: 0; transform: translateY(100%) scale(0.96); }
-  }
-  .toast.leaving { opacity: 0; transform: translateY(16px) scale(0.96); }
-
-  .spin {
-    width: 12px; height: 12px;
-    border: 1.75px solid rgba(255, 255, 255, 0.35);
-    border-top-color: #fff;
-    border-radius: 50%;
-    animation: spin 500ms linear infinite;
-  }
-  @keyframes spin { to { transform: rotate(360deg); } }
+  @starting-style { .toast { opacity: 0; transform: translateY(100%) scale(0.96); } }
+  .toast.leaving { opacity: 0; transform: translateY(14px) scale(0.96); }
 
   .tooltip-box {
-    position: fixed;
-    padding: 5px 9px;
-    border-radius: 8px;
-    background: rgba(15, 23, 42, 0.88);
-    backdrop-filter: blur(10px);
-    color: #fff;
-    font-size: 11.5px;
-    font-weight: 500;
-    pointer-events: none;
-    z-index: 90;
-    opacity: 0;
-    transform: translateY(3px) scale(0.97);
-    transform-origin: top center;
+    position: fixed; padding: 5px 9px; border-radius: 8px;
+    background: rgba(15, 23, 42, 0.88); backdrop-filter: blur(10px);
+    color: #fff; font-size: 11.5px; font-weight: 500; pointer-events: none; z-index: 140;
+    opacity: 0; transform: translateY(3px) scale(0.97); transform-origin: top center;
     transition: opacity 125ms var(--ease-out), transform 125ms var(--ease-out);
   }
   .tooltip-box.show { opacity: 1; transform: translateY(0) scale(1); }
@@ -817,10 +947,6 @@
   @media (prefers-reduced-motion: reduce) {
     *, *::before, *::after { transition-duration: 0ms !important; animation-duration: 0ms !important; }
   }
-  @media (max-width: 1040px) {
-    .workspace { grid-template-columns: 1fr; }
-    .stat-strip { grid-template-columns: repeat(2, 1fr); }
-  }
 </style>
 </head>
 <body>
@@ -828,394 +954,1150 @@
   <header class="topbar">
     <div class="brand">
       <img src="/icon.png" alt="RattleDoc">
-      <div>
-        <div class="brand-name">RattleDoc</div>
-        <div class="brand-meta">Verified PDF &amp; Slide Engine · Anthropic Rattle + Native O3</div>
-      </div>
-    </div>
+      <input class="title-input" id="docTitleInput" value="Series A Pitch Deck" aria-label="Document title">
 
-    <button class="engine-pill" id="enginePill" data-tip="Switch between Native O3 and Verified Rattle ELF">
-      <span class="dot" id="engineDot"></span>
-      <span id="engineLabel">Native O3 Engine</span>
-    </button>
-
-    <div class="controls">
-      <!-- 8-Template Gallery Popover -->
+      <!-- Templates Gallery -->
       <div class="pop-wrap">
         <button class="btn" id="tplBtn" aria-expanded="false">
-          <span id="tplBtnText">Templates</span>
+          <span>Templates</span>
           <svg width="11" height="11" viewBox="0 0 12 12" fill="none"><path d="M3 4.5L6 7.5L9 4.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
         </button>
-        <div class="popover" id="tplMenu">
-          <div class="pop-head">8 Production Templates</div>
+        <div class="popover left" id="tplMenu">
+          <div class="pop-head">Start From a Template</div>
           <div id="tplList"></div>
         </div>
       </div>
+    </div>
 
-      <!-- Brand Kit Popover -->
+    <!-- Visual vs Code Switcher -->
+    <div class="seg-shell" id="modeShell" role="tablist">
+      <div class="seg-layer">
+        <button class="seg-btn" data-mode="visual" role="tab">Visual</button>
+        <button class="seg-btn" data-mode="code" role="tab">Code</button>
+      </div>
+      <div class="seg-overlay" id="modeOverlay" aria-hidden="true">
+        <span>Visual</span>
+        <span>Code</span>
+      </div>
+    </div>
+
+    <div class="controls">
+      <!-- Style / Brand Kit (instant live updates!) -->
       <div class="pop-wrap">
-        <button class="btn" id="bkBtn" aria-expanded="false" data-tip="Logo, brand colors, theme & page size">Brand Kit</button>
-        <div class="popover wide" id="bkMenu">
-          <div class="pop-head" style="padding-left:0">Brand Kit Overrides</div>
+        <button class="btn" id="styleBtn" aria-expanded="false" data-tip="Theme, page size, brand colors & logo">Style</button>
+        <div class="popover wide" id="styleMenu">
+          <div class="pop-head" style="padding-left:0">Theme Palette</div>
+          <div class="swatches" id="themeSwatches">
+            <button class="swatch" data-theme="slate" style="background:#0f172a">Slate</button>
+            <button class="swatch" data-theme="ocean" style="background:#0284c7">Ocean</button>
+            <button class="swatch" data-theme="forest" style="background:#15803d">Forest</button>
+            <button class="swatch" data-theme="warm" style="background:#b45309">Warm</button>
+            <button class="swatch" data-theme="dark" style="background:#1e293b">Dark</button>
+          </div>
+
           <div class="bk-grid bk-row">
             <div>
-              <label class="bk-label">Theme</label>
-              <select class="bk-select" id="bkTheme">
-                <option value="">Document Default</option>
-                <option value="slate">Slate (Executive)</option>
-                <option value="ocean">Ocean (SaaS)</option>
-                <option value="forest">Forest (Advisory)</option>
-                <option value="warm">Warm (Editorial)</option>
-                <option value="dark">Dark (Keynote)</option>
+              <label class="bk-label">Page Size</label>
+              <select class="select" id="bkPage">
+                <option value="">Auto</option>
+                <option value="16x9">16:9 Slide</option>
+                <option value="a4">A4 Portrait</option>
+                <option value="letter">US Letter</option>
               </select>
             </div>
             <div>
-              <label class="bk-label">Page Size</label>
-              <select class="bk-select" id="bkPage">
-                <option value="">Document Default</option>
-                <option value="a4">A4 Portrait</option>
-                <option value="letter">US Letter</option>
-                <option value="16x9">16:9 Widescreen</option>
+              <label class="bk-label">Document Type</label>
+              <select class="select" id="bkMode">
+                <option value="">Auto</option>
+                <option value="deck">Slide Deck</option>
+                <option value="report">Report</option>
+                <option value="invoice">Invoice</option>
               </select>
             </div>
           </div>
+
           <div class="bk-grid bk-row">
             <div>
               <label class="bk-label">Primary Color</label>
-              <div class="bk-color-wrap">
+              <div class="color-box">
                 <input type="color" id="bkPrimaryPick" value="#0f172a">
-                <span id="bkPrimaryHex">Default</span>
+                <span id="bkPrimaryHex">Auto</span>
               </div>
             </div>
             <div>
               <label class="bk-label">Accent Color</label>
-              <div class="bk-color-wrap">
+              <div class="color-box">
                 <input type="color" id="bkAccentPick" value="#2563eb">
-                <span id="bkAccentHex">Default</span>
+                <span id="bkAccentHex">Auto</span>
               </div>
             </div>
           </div>
+
           <div class="bk-row">
-            <label class="bk-label">Custom Footer</label>
-            <input class="bk-input" id="bkFooter" placeholder="e.g. Acme Corp · Page {page} of {pages}">
+            <label class="bk-label">Footer Text</label>
+            <input class="field" id="bkFooter" placeholder="Company Name | Page {page} of {pages}">
           </div>
+
           <div class="bk-row">
-            <label class="bk-label">Company Logo (PDF Page 1)</label>
-            <div class="logo-preview" id="logoPreviewBox">
-              <span id="logoStatusText">No logo uploaded</span>
-              <div style="display:flex;gap:5px">
+            <label class="bk-label">Company Logo (Embedded on PDF Page 1)</label>
+            <div class="logo-drop">
+              <span id="logoStatusText">Drop or upload PNG / JPG</span>
+              <div style="display:flex;gap:4px">
                 <button class="chip" id="btnUploadLogo" type="button">Upload</button>
                 <button class="chip" id="btnClearLogo" type="button" style="display:none">Clear</button>
               </div>
             </div>
             <input type="file" id="logoFileInput" accept="image/png,image/jpeg,image/webp" hidden>
           </div>
-          <div style="display:flex;justify-content:space-between;gap:8px;margin-top:10px">
-            <button class="btn ghost" id="btnResetBrand" type="button" style="height:29px;font-size:12px">Reset</button>
-            <button class="btn primary" id="btnApplyBrand" type="button" style="height:29px;font-size:12px">Apply &amp; Render</button>
+
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-top:10px;padding-top:8px;border-top:1px solid var(--hairline)">
+            <span style="font-size:11px;color:var(--ink-3)">Changes preview live</span>
+            <button class="btn ghost sm" id="btnResetBrand" type="button">Reset Defaults</button>
           </div>
         </div>
       </div>
 
-      <!-- Saved Projects Popover -->
+      <!-- Saved Documents -->
       <div class="pop-wrap">
-        <button class="btn" id="projBtn" aria-expanded="false" data-tip="Save & open local projects">Library</button>
+        <button class="btn" id="projBtn" aria-expanded="false" data-tip="Saved documents (⌘S)">Saved</button>
         <div class="popover" id="projMenu">
-          <div class="pop-head">Saved Documents</div>
+          <div class="pop-head">My Documents</div>
           <div id="projList"></div>
           <div style="border-top:1px solid var(--hairline);margin-top:5px;padding-top:5px;display:flex;gap:4px">
             <button class="pop-item" id="btnSaveDoc" style="justify-content:center;color:var(--accent)">Save Current</button>
-            <button class="pop-item" id="btnDownloadRdoc" style="justify-content:center">Export .rdoc</button>
+            <button class="pop-item" id="btnOpenFile" style="justify-content:center">Open .rdoc</button>
           </div>
+          <input type="file" id="openRdocInput" accept=".rdoc,.md,.txt" hidden>
         </div>
       </div>
 
       <button class="btn" id="btnCmdK" data-tip="Command Palette (⌘K)" style="padding:0 9px;color:var(--ink-2)">⌘K</button>
-      <button class="btn" id="btnFocus" data-tip="Toggle full-width preview">Focus</button>
-      <button class="btn primary" id="btnRenderPdf" data-tip="Compile vector PDF (⌘Enter)">
-        <span class="btn-label" id="pdfBtnLabel">Render PDF</span>
-      </button>
-      <button class="btn" id="btnExportZip" data-tip="Download PDF + compressed PNG slides (.zip)">Export ZIP</button>
-      <button class="btn" id="btnDownloadPdf" disabled data-tip="Download current vector PDF">PDF</button>
-      <button class="btn ghost" id="btnQuit" style="display:none" data-tip="Stop local desktop server">Quit</button>
+
+      <!-- Export Menu -->
+      <div class="pop-wrap">
+        <button class="btn primary" id="exportBtn" aria-expanded="false">
+          <span>Export</span>
+          <svg width="11" height="11" viewBox="0 0 12 12" fill="none"><path d="M3 4.5L6 7.5L9 4.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </button>
+        <div class="popover" id="exportMenu">
+          <div class="pop-head">Export Document</div>
+          <button class="pop-item" id="actExportPdf"><span>Vector PDF (.pdf)</span><span class="tag">⌘E</span></button>
+          <button class="pop-item" id="actExportZip"><span>PDF + PNG Slides (.zip)</span><span class="tag">⇧⌘E</span></button>
+          <button class="pop-item" id="actExportSlidesZip"><span>PNG Slides Only (.zip)</span><span class="tag">DEFLATE</span></button>
+          <button class="pop-item" id="actExportRdoc"><span>Source Markup (.rdoc)</span><span class="tag">Text</span></button>
+        </div>
+      </div>
+
+      <button class="btn ghost icon" id="btnDevSheet" data-tip="Developer API, Benchmarks & Formal Proofs" style="font-family:var(--mono);font-size:11.5px">&lt;/&gt;</button>
     </div>
   </header>
 
   <main class="workspace" id="workspace">
+    <!-- Left Editor Panel (Clean Visual Block Editor OR Raw Code) -->
     <section class="glass-panel" id="editorPane">
       <div class="panel-head">
-        <div class="panel-title">
-          <input class="doc-name-input" id="docTitleInput" value="Series A Pitch Deck" aria-label="Document title">
-          <span style="color:var(--ink-4);font-weight:400">.rdoc</span>
+        <div class="scope-row">
+          <span class="page-badge" id="editorPageLabel">Page 1 of 6</span>
+          <button class="scope-toggle active" id="btnScopePage" type="button" data-tip="Focus editor on active page only">This Page</button>
+          <button class="scope-toggle" id="btnScopeAll" type="button" data-tip="Show all pages in one scroll">All</button>
         </div>
-        <label class="live-toggle" data-tip="Auto-render PDF as you type">
-          <input type="checkbox" id="liveToggle" checked>
-          <span>Live</span>
-        </label>
+
+        <div style="display:flex;align-items:center;gap:5px">
+          <button class="btn sm" id="btnAddPage" type="button" data-tip="Insert a new slide or page">+ Page</button>
+          <div class="pop-wrap">
+            <button class="btn sm primary" id="addBlockBtn" type="button" aria-expanded="false">+ Add Block</button>
+            <div class="popover blocks-pop" id="addBlockMenu">
+              <div class="pop-head">Insert Section</div>
+              <div class="block-grid">
+                <button class="block-opt" data-add="heading"><span class="block-ico">H1</span><div><strong>Heading</strong><span>Section title</span></div></button>
+                <button class="block-opt" data-add="paragraph"><span class="block-ico">¶</span><div><strong>Text</strong><span>Body paragraph</span></div></button>
+                <button class="block-opt" data-add="kpi"><span class="block-ico">KPI</span><div><strong>Metric Cards</strong><span>2–4 headline stats</span></div></button>
+                <button class="block-opt" data-add="chart"><span class="block-ico">|||</span><div><strong>Bar Chart</strong><span>Vertical or horizontal</span></div></button>
+                <button class="block-opt" data-add="table"><span class="block-ico">⊞</span><div><strong>Data Table</strong><span>Styled rows &amp; columns</span></div></button>
+                <button class="block-opt" data-add="bullets"><span class="block-ico">•</span><div><strong>Bullet List</strong><span>Key takeaways</span></div></button>
+                <button class="block-opt" data-add="callout"><span class="block-ico">!</span><div><strong>Callout Box</strong><span>Highlight or quote</span></div></button>
+                <button class="block-opt" data-add="columns"><span class="block-ico">◫</span><div><strong>2-Column Grid</strong><span>Side-by-side layout</span></div></button>
+                <button class="block-opt" data-add="cover"><span class="block-ico">★</span><div><strong>Cover Hero</strong><span>Full-bleed title slide</span></div></button>
+                <button class="block-opt" data-add="invoice"><span class="block-ico">$</span><div><strong>Invoice Header</strong><span>Billing &amp; due dates</span></div></button>
+                <button class="block-opt" data-add="totals"><span class="block-ico">Σ</span><div><strong>Invoice Totals</strong><span>Subtotal, tax &amp; total</span></div></button>
+                <button class="block-opt" data-add="code"><span class="block-ico">&lt;/&gt;</span><div><strong>Code Block</strong><span>Monospace snippet</span></div></button>
+              </div>
+            </div>
+          </div>
+        </div>
       </div>
 
-      <div class="insert-bar" aria-label="Insert document blocks">
-        <button class="chip" data-insert="cover">+ Cover</button>
-        <button class="chip" data-insert="kpi">+ KPIs</button>
-        <button class="chip" data-insert="cols">+ 2-Col</button>
-        <button class="chip" data-insert="table">+ Table</button>
-        <button class="chip" data-insert="chart">+ Chart</button>
-        <button class="chip" data-insert="callout">+ Callout</button>
-        <button class="chip" data-insert="code">+ Code</button>
-        <button class="chip" data-insert="invoice">+ Invoice</button>
-        <button class="chip" data-insert="slide">+ Slide</button>
+      <div class="visual-scroll" id="visualEditor"></div>
+
+      <div class="code-wrap hidden" id="codeWrap">
+        <textarea id="editor" spellcheck="false" aria-label="Document source markup"></textarea>
       </div>
 
-      <textarea id="editor" spellcheck="false" aria-label="RattleDoc source editor"></textarea>
       <div class="panel-foot">
         <span id="statusText">Ready</span>
-        <span id="docStats">86 AnTT theorems · 0 holes · 0 axioms</span>
+        <span id="docStats"></span>
       </div>
     </section>
 
-    <div class="split-handle" id="splitHandle" title="Drag to resize panes"></div>
+    <div class="split-handle" id="splitHandle" title="Drag to resize"></div>
 
+    <!-- Right Preview Canvas (DEFAULT: Crisp Live Canvas + Filmstrip, Grid, Vector PDF) -->
     <section class="glass-panel" id="previewPane">
       <div class="panel-head">
-        <div class="tabs-shell" id="tabsShell" role="tablist">
-          <div class="tabs-layer">
-            <button class="tab-btn" data-tab="pdf" role="tab">Vector PDF</button>
-            <button class="tab-btn" data-tab="png" role="tab">PNG Slides</button>
-            <button class="tab-btn" data-tab="api" role="tab">Agent API</button>
-            <button class="tab-btn" data-tab="bench" role="tab">Benchmarks</button>
-            <button class="tab-btn" data-tab="proofs" role="tab">Proofs</button>
+        <div class="seg-shell" id="outShell" role="tablist">
+          <div class="seg-layer">
+            <button class="seg-btn" data-tab="canvas" role="tab">Canvas</button>
+            <button class="seg-btn" data-tab="grid" role="tab">Grid</button>
+            <button class="seg-btn" data-tab="pdf" role="tab">Vector PDF</button>
           </div>
-          <div class="tabs-active-overlay" id="tabsOverlay" aria-hidden="true">
+          <div class="seg-overlay" id="outOverlay" aria-hidden="true">
+            <span>Canvas</span>
+            <span>Grid</span>
             <span>Vector PDF</span>
-            <span>PNG Slides</span>
-            <span>Agent API</span>
-            <span>Benchmarks</span>
-            <span>Proofs</span>
           </div>
         </div>
-        <span id="latencyReadout" style="font-size:12px;color:var(--ink-3);font-variant-numeric:tabular-nums"></span>
-      </div>
 
-      <div class="view active" id="view-pdf">
-        <div class="pdf-wrap">
-          <iframe id="pdfFrame" title="Rendered PDF Preview"></iframe>
+        <div style="display:flex;align-items:center;gap:6px">
+          <span id="latencyReadout" style="font-size:11.5px;color:var(--ink-3);font-variant-numeric:tabular-nums;margin-right:2px"></span>
+          <button class="btn sm" id="btnPresentTop" data-tip="Present full-screen">Present</button>
+          <button class="btn sm icon" id="btnFocus" data-tip="Expand preview">
+            <svg width="13" height="13" viewBox="0 0 16 16" fill="none"><path d="M2.5 6V2.5H6M10 2.5H13.5V6M13.5 10V13.5H10M6 13.5H2.5V10" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </button>
         </div>
       </div>
 
-      <div class="view" id="view-png">
+      <!-- DEFAULT VIEW: Keynote / Craft Live Stage Canvas -->
+      <div class="view active" id="view-canvas">
+        <div class="stage-shell">
+          <div class="stage-viewport">
+            <button class="stage-nav prev hidden" id="stagePrev" aria-label="Previous page">‹</button>
+            <div class="stage-paper-wrap">
+              <img id="stageImg" alt="Live document preview">
+            </div>
+            <button class="stage-nav next hidden" id="stageNext" aria-label="Next page">›</button>
+          </div>
+          <div class="filmstrip-bar">
+            <div class="filmstrip" id="filmstrip"></div>
+            <div class="stage-meta">
+              <span id="stageCounter">Page 1 / 1</span>
+              <button class="btn sm" id="btnSaveActivePng" type="button" data-tip="Save current page as PNG">Save PNG</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Grid Overview -->
+      <div class="view" id="view-grid">
         <div class="slides-bar">
-          <span id="pngSummary" style="font-size:12.5px;color:var(--ink-3);font-variant-numeric:tabular-nums">DEFLATE-compressed 1280×720 / A4 RGB PNGs</span>
-          <div style="display:flex;gap:6px">
-            <button class="btn" id="btnPresent" style="height:29px;font-size:12px">Present</button>
-            <button class="btn" id="btnRefreshPng" style="height:29px;font-size:12px">Render PNGs</button>
-            <button class="btn primary" id="btnDownloadSlidesZip" style="height:29px;font-size:12px">Download Slides (.zip)</button>
-          </div>
+          <span id="pngSummary" style="font-size:12px;color:var(--ink-3);font-variant-numeric:tabular-nums">All pages</span>
+          <button class="btn sm primary" id="btnDownloadSlidesZip" type="button">Download Slides (.zip)</button>
         </div>
         <div class="slides-grid" id="slidesGrid"></div>
       </div>
 
-      <div class="view" id="view-api">
-        <div class="doc-pad">
-          <h3 class="sec-title">Production AI Agent REST API</h3>
-          <div class="sec-sub">Drop-in replacement for Playwright / Puppeteer / WeasyPrint. Supports Bearer auth (<code>RATTLEDOC_API_KEYS</code>), per-IP rate limiting, Brand Kit overrides, and ZIP slide bundles.</div>
-
-          <div class="code-card">
-            <div class="code-head">
-              <span>cURL — Stream Vector PDF (sub-5 ms)</span>
-              <button class="chip" data-copy="curlCode">Copy</button>
-            </div>
-            <pre class="code-body" id="curlCode"></pre>
-          </div>
-
-          <div class="code-card">
-            <div class="code-head">
-              <span>Python — AI Agent Tool Function</span>
-              <button class="chip" data-copy="pyCode">Copy</button>
-            </div>
-            <pre class="code-body" id="pyCode"></pre>
-          </div>
-
-          <div class="code-card">
-            <div class="code-head">
-              <span>TypeScript / Node — PDF &amp; Slide ZIP Export</span>
-              <button class="chip" data-copy="tsCode">Copy</button>
-            </div>
-            <pre class="code-body" id="tsCode"></pre>
-          </div>
+      <!-- Raw Vector PDF View -->
+      <div class="view" id="view-pdf">
+        <div class="pdf-banner">
+          <span id="pdfInfoText">Native PDF 1.4 vector output — exact Adobe Standard 14 metrics</span>
+          <button class="btn sm primary" id="btnDownloadPdfInline" type="button">Download Vector PDF</button>
         </div>
-      </div>
-
-      <div class="view" id="view-bench">
-        <div class="doc-pad">
-          <div class="stat-strip">
-            <div class="stat"><div class="k">Native O3 PDF</div><div class="v">~1–2 ms</div><div class="s">700×+ vs Playwright</div></div>
-            <div class="stat"><div class="k">Rattle ELF PDF</div><div class="v">5.07 ms</div><div class="s">294.7× vs Playwright</div></div>
-            <div class="stat"><div class="k">Compressed PNG</div><div class="v">~45 KB</div><div class="s">60× smaller · DEFLATE</div></div>
-            <div class="stat"><div class="k">Formal Proofs</div><div class="v">86</div><div class="s">0 holes · 0 axioms</div></div>
-          </div>
-          <h3 class="sec-title">Measured Head-to-Head Cold-Start Benchmarks</h3>
-          <div class="sec-sub">Exact Linux <code>os.wait4</code> latency &amp; peak RSS across validated outputs (<code>qpdf --check</code> &amp; <code>pngcheck</code>).</div>
-          <div class="table-card">
-            <table>
-              <thead><tr><th>Workload</th><th>Engine</th><th>p50 (ms)</th><th>RSS (MB)</th><th>Status</th></tr></thead>
-              <tbody id="benchBody"></tbody>
-            </table>
-          </div>
-        </div>
-      </div>
-
-      <div class="view" id="view-proofs">
-        <div class="doc-pad">
-          <h3 class="sec-title">Machine-Checked AnTT Verification Suite</h3>
-          <div class="sec-sub">7 modules · 171 declarations · 86 theorems · independently re-checked by <code>antt-core --kernel both</code> across 1,585 items.</div>
-          <pre class="proofs" id="proofsPre">Loading verification catalog…</pre>
+        <div class="pdf-wrap">
+          <iframe id="pdfFrame" title="Vector PDF Preview"></iframe>
         </div>
       </div>
     </section>
   </main>
 </div>
 
-<!-- Raycast-style Instant Command Palette (Cmd+K) -->
-<div class="cmdk-backdrop" id="cmdkBackdrop" role="dialog" aria-modal="true" aria-label="Command Palette">
-  <div class="cmdk-box">
-    <input class="cmdk-input" id="cmdkInput" placeholder="Search templates, blocks, themes, exports…" autocomplete="off">
+<!-- Developer / Agent API / Benchmarks / Proofs Modal Sheet -->
+<div class="sheet-backdrop" id="devSheet">
+  <div class="sheet" role="dialog" aria-modal="true" aria-label="Developer API & Verification">
+    <div class="sheet-head">
+      <div style="display:flex;align-items:center;gap:10px">
+        <strong style="font-size:14px;letter-spacing:-0.02em">Developer &amp; Verification</strong>
+        <div class="seg-shell" id="devShell">
+          <div class="seg-layer">
+            <button class="seg-btn" data-dev="api">Agent API</button>
+            <button class="seg-btn" data-dev="bench">Benchmarks</button>
+            <button class="seg-btn" data-dev="proofs">Formal Proofs</button>
+          </div>
+          <div class="seg-overlay" id="devOverlay" aria-hidden="true">
+            <span>Agent API</span>
+            <span>Benchmarks</span>
+            <span>Formal Proofs</span>
+          </div>
+        </div>
+      </div>
+      <div style="display:flex;align-items:center;gap:8px">
+        <button class="chip" id="engineSwitchBtn" style="display:none">Engine: Native O3</button>
+        <button class="btn ghost sm" id="btnCloseDev">Close</button>
+      </div>
+    </div>
+    <div class="sheet-body">
+      <div class="sheet-tab active" id="dev-api">
+        <div class="code-card">
+          <div class="code-head"><span>cURL · Render Vector PDF</span><button class="chip" data-copy="curlCode">Copy</button></div>
+          <pre class="code-body" id="curlCode"></pre>
+        </div>
+        <div class="code-card">
+          <div class="code-head"><span>Python · Agent Invoice &amp; Deck Pipeline</span><button class="chip" data-copy="pyCode">Copy</button></div>
+          <pre class="code-body" id="pyCode"></pre>
+        </div>
+        <div class="code-card">
+          <div class="code-head"><span>TypeScript · Bundle PDF + PNG Slides ZIP</span><button class="chip" data-copy="tsCode">Copy</button></div>
+          <pre class="code-body" id="tsCode"></pre>
+        </div>
+      </div>
+      <div class="sheet-tab" id="dev-bench">
+        <div class="table-card">
+          <table class="bench">
+            <thead><tr><th>Workload</th><th>Engine</th><th>p50 (ms)</th><th>Peak RSS (MB)</th><th>Valid</th></tr></thead>
+            <tbody id="benchBody"></tbody>
+          </table>
+        </div>
+      </div>
+      <div class="sheet-tab" id="dev-proofs">
+        <pre class="code-body" id="proofsPre" style="background:#fff;border:1px solid var(--hairline);border-radius:12px">Loading AnTT verification summary…</pre>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Command Palette (Cmd+K) -->
+<div class="cmdk-backdrop" id="cmdkBackdrop">
+  <div class="cmdk-box" role="dialog" aria-modal="true" aria-label="Command Palette">
+    <input class="cmdk-input" id="cmdkInput" placeholder="Search templates, add blocks, themes, export…" autocomplete="off">
     <div class="cmdk-list" id="cmdkList"></div>
   </div>
 </div>
 
-<!-- Keynote Full-Screen Slide Presenter Lightbox -->
-<div class="presenter" id="presenter" role="dialog" aria-modal="true" aria-label="Slide Presenter">
-  <img id="presenterImg" alt="Slide preview">
+<!-- Keynote Full-Screen Presenter -->
+<div class="presenter" id="presenter">
+  <img id="presenterImg" alt="Slide presentation">
   <div class="presenter-bar">
-    <button class="chip" id="presPrev">← Prev</button>
+    <button class="btn sm" id="presPrev">← Prev</button>
     <span id="presCounter">Slide 1 of 1</span>
-    <button class="chip" id="presNext">Next →</button>
-    <button class="chip" id="presClose">Esc · Close</button>
+    <button class="btn sm" id="presNext">Next →</button>
+    <button class="btn ghost sm" id="presClose">Esc</button>
   </div>
 </div>
 
+<div class="drop-overlay" id="dropOverlay">Drop a .rdoc document or PNG/JPG company logo</div>
 <div class="toast-stack" id="toastStack" aria-live="polite"></div>
 <div class="tooltip-box" id="tooltipBox" role="tooltip"></div>
 
 <script>
   const $ = id => document.getElementById(id);
-  let activeTab = "pdf";
-  let lastPdfBlobUrl = null;
+  const isNativeMac = Boolean(window.__RATTLEDOC_NATIVE_MACOS__ || (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.rattledoc));
+  if (isNativeMac) {
+    document.documentElement.classList.add("native-macos");
+    document.body.classList.add("native-macos");
+  }
+
+  let activeTab = "canvas";
+  let editorMode = "visual";
+  let scopeMode = "page"; /* "page" (focused active slide/page) | "all" */
+  let activePageIdx = 0;
+  let activeDevTab = "api";
+  let activeEngine = "native";
   let hasRattleElf = false;
-  let activeEngine = "native"; // "native" | "rattle-elf"
+  let cachedTemplates = [];
+  let lastSlides = [];
+  let lastPdfBase64 = "";
+  let lastPdfBlobUrl = null;
+  let lastPdfSize = 0;
+  let pdfNonce = 0;
+  let presIdx = 0;
   let liveTimer = null;
-  let brandKit = { theme: "", page: "", primary: "", accent: "", footer: "", logo_base64: "" };
+  let renderSeq = 0;
+  let undoStack = [];
+  let redoStack = [];
+  let parsedDoc = { fm: {}, blocks: [] };
+  let brandKit = { theme: "", page: "", mode: "", primary: "", accent: "", footer: "", logo_base64: "" };
 
-  const SNIPPETS = {
-    cover: `\n:::cover\nbadge: EXECUTIVE BRIEF\ntitle: Your Bold Title Here\nsubtitle: Crisp one-line value proposition\nmeta: Your Name · December 2026\n:::\n`,
-    kpi: `\n:::kpi\nAnnual ARR | $2.4M | +142% YoY | up\nLatency | 1.8 ms | -99% vs Chrome | up\nCustomers | 1,420 | +68% QoQ | up\n:::\n`,
-    cols: `\n:::columns 2\n## Left Column\n- First key point\n- Second key point\n:::col\n## Right Column\n- Supporting detail\n- Quantified outcome\n:::\n`,
-    table: `\n:::table\nalign: l,r,r\nItem | Metric | Status\nCore Engine | 1.8 ms | Verified\nSlide Export | 45 KB | Compressed\n:::\n`,
-    chart: `\n:::chart bar\ntitle: Quarterly Growth ($k)\nunit: k\nQ1 | 120 | #94A3B8\nQ2 | 240 | #38BDF8\nQ3 | 410 | #2563EB\nQ4 | 680 | #059669\n:::\n`,
-    callout: `\n:::callout info\ntitle: Key Takeaway\nHighlight an important insight, payment instruction, or executive decision.\n:::\n`,
-    code: `\n\`\`\`rust\npub fn render(doc: &[u8]) -> Vec<u8> {\n    pdf::emit_pdf(&layout::layout_document(&parser::parse_document(doc)))\n}\n\`\`\`\n`,
-    invoice: `\n:::invoice\nnumber: INV-2026-001\nissued: 2026-12-19\ndue: 2027-01-18\ncurrency: $\nterms: Net 30\nfrom: Your Studio LLC; 100 Main St; San Francisco, CA\nto: Client Corp; Accounts Payable; New York, NY\n:::\n`,
-    slide: `\n===\n\n# New Slide Title\n\n- Crisp bullet point one\n- Crisp bullet point two\n`
-  };
+  /* Native WKWebView / HTTP API bridge */
+  async function apiJson(path, bodyObj) {
+    if (isNativeMac && window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.rattledoc) {
+      const raw = await window.webkit.messageHandlers.rattledoc.postMessage({
+        op: "rpc", path, body: bodyObj ? JSON.stringify(bodyObj) : ""
+      });
+      const parsed = typeof raw === "string" ? JSON.parse(raw) : raw;
+      return { ok: !parsed.error, data: parsed };
+    }
+    const opts = bodyObj
+      ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(bodyObj) }
+      : { method: "GET" };
+    const res = await fetch(path, opts);
+    const data = await res.json();
+    return { ok: res.ok && !data.error, data };
+  }
 
-  /* Sonner-style interruptible glass toast */
-  function toast(message, color) {
+  async function saveFile(filename, { base64 = null, text = null, blobUrl = null }) {
+    if (isNativeMac && window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.rattledoc) {
+      const resRaw = await window.webkit.messageHandlers.rattledoc.postMessage({
+        op: "save", filename, base64: base64 || "", text: text === null ? undefined : text
+      });
+      const res = typeof resRaw === "string" ? JSON.parse(resRaw) : resRaw;
+      if (res && res.saved) toast(`Saved ${filename}`);
+      return;
+    }
+    const a = document.createElement("a");
+    if (blobUrl) a.href = blobUrl;
+    else if (text !== null) a.href = URL.createObjectURL(new Blob([text], { type: "text/plain" }));
+    else {
+      const bytes = Uint8Array.from(atob(base64), c => c.charCodeAt(0));
+      a.href = URL.createObjectURL(new Blob([bytes]));
+    }
+    a.download = filename;
+    a.click();
+    toast(`Downloaded ${filename}`);
+  }
+
+  /* Sonner Toasts */
+  function toast(msg, color = "var(--emerald)") {
     const stack = $("toastStack");
     const el = document.createElement("div");
     el.className = "toast";
-    el.innerHTML = `<span style="width:7px;height:7px;border-radius:50%;background:${color || 'var(--emerald)'};flex-shrink:0"></span><span>${message}</span>`;
+    el.innerHTML = `<span style="width:7px;height:7px;border-radius:50%;background:${color};flex-shrink:0"></span><span>${escHtml(msg)}</span>`;
     stack.appendChild(el);
-    while (stack.children.length > 3) stack.firstElementChild.remove();
-    setTimeout(() => {
-      el.classList.add("leaving");
-      setTimeout(() => el.remove(), 280);
-    }, 2400);
+    setTimeout(() => { el.classList.add("leaving"); setTimeout(() => el.remove(), 280); }, 2500);
   }
 
-  /* Emil Kowalski clip-path segmented tabs */
-  function updateTabClip(name) {
-    const shell = $("tabsShell");
-    const overlay = $("tabsOverlay");
-    const btn = shell.querySelector(`.tab-btn[data-tab="${name}"]`);
+  /* Emil Kowalski Tooltips (instant subsequent hovers) */
+  (function initTooltips() {
+    const box = $("tooltipBox");
+    let timer = null, warm = false, coolTimer = null;
+    function show(target, instant) {
+      const txt = target.getAttribute("data-tip");
+      if (!txt) return;
+      box.textContent = txt;
+      box.setAttribute("data-instant", instant ? "true" : "false");
+      const r = target.getBoundingClientRect();
+      box.style.left = Math.min(window.innerWidth - 220, Math.max(8, r.left + r.width / 2 - box.offsetWidth / 2)) + "px";
+      box.style.top = (r.bottom + 7) + "px";
+      box.classList.add("show");
+      warm = true;
+      clearTimeout(coolTimer);
+    }
+    function hide() {
+      clearTimeout(timer);
+      box.classList.remove("show");
+      coolTimer = setTimeout(() => { warm = false; }, 350);
+    }
+    document.querySelectorAll("[data-tip]").forEach(el => {
+      el.addEventListener("mouseenter", () => { clearTimeout(timer); warm ? show(el, true) : (timer = setTimeout(() => show(el, false), 360)); });
+      el.addEventListener("mouseleave", hide);
+      el.addEventListener("mousedown", hide);
+    });
+  })();
+
+  /* Clip-path Segmented Control Sync */
+  function syncSeg(shellId, overlayId, attr, val) {
+    const shell = $(shellId);
+    const overlay = $(overlayId);
+    if (!shell || !overlay) return;
+    const btn = shell.querySelector(`.seg-btn[data-${attr}="${val}"]`);
     if (!btn) return;
-    const sr = overlay.getBoundingClientRect();
-    const br = btn.getBoundingClientRect();
-    const left = Math.max(0, br.left - sr.left);
-    const right = Math.max(0, sr.right - br.right);
-    overlay.style.clipPath = `inset(0 ${right}px 0 ${left}px round 8px)`;
+    const total = shell.clientWidth - 6;
+    if (total <= 0) return;
+    const left = btn.offsetLeft - 3;
+    const right = Math.max(0, total - (left + btn.offsetWidth));
+    overlay.style.clipPath = `inset(0 ${right.toFixed(1)}px 0 ${left.toFixed(1)}px round 8px)`;
   }
 
-  function setTab(name) {
-    activeTab = name;
-    document.querySelectorAll(".view").forEach(v => v.classList.toggle("active", v.id === "view-" + name));
-    updateTabClip(name);
-    if (name === "png") doRenderPngs(false);
-    if (name === "api") updateApiSnippets();
-  }
-
-  document.querySelectorAll(".tab-btn").forEach(b => b.addEventListener("click", () => setTab(b.dataset.tab)));
-  window.addEventListener("resize", () => updateTabClip(activeTab));
-
-  /* Popover manager */
-  const popovers = [
-    [$("tplBtn"), $("tplMenu")],
-    [$("bkBtn"), $("bkMenu")],
-    [$("projBtn"), $("projMenu")]
+  /* Popovers */
+  const POPOVERS = [
+    ["tplBtn", "tplMenu"],
+    ["styleBtn", "styleMenu"],
+    ["projBtn", "projMenu"],
+    ["exportBtn", "exportMenu"],
+    ["addBlockBtn", "addBlockMenu"]
   ];
-  function closeAllPopovers(except) {
-    popovers.forEach(([btn, menu]) => {
-      if (menu !== except) {
-        menu.classList.remove("open");
-        btn.setAttribute("aria-expanded", "false");
-      }
-    });
+  function closePopovers(except) {
+    for (const [b, m] of POPOVERS) {
+      if (m === except) continue;
+      $(m).classList.remove("open");
+      $(b).setAttribute("aria-expanded", "false");
+    }
   }
-  popovers.forEach(([btn, menu]) => {
-    btn.addEventListener("click", e => {
+  for (const [b, m] of POPOVERS) {
+    $(b).addEventListener("click", e => {
       e.stopPropagation();
-      const willOpen = !menu.classList.contains("open");
-      closeAllPopovers(menu);
-      menu.classList.toggle("open", willOpen);
-      btn.setAttribute("aria-expanded", String(willOpen));
+      const willOpen = !$(m).classList.contains("open");
+      closePopovers(willOpen ? m : null);
+      $(m).classList.toggle("open", willOpen);
+      $(b).setAttribute("aria-expanded", String(willOpen));
     });
-    menu.addEventListener("click", e => e.stopPropagation());
-  });
-  document.addEventListener("click", () => closeAllPopovers(null));
-  document.addEventListener("keydown", e => { if (e.key === "Escape") closeAllPopovers(null); });
-
-  /* Instant-after-first tooltip group */
-  const tipBox = $("tooltipBox");
-  let tipTimer = null, tipWarm = false, tipCool = null;
-  document.querySelectorAll("[data-tip]").forEach(el => {
-    el.addEventListener("mouseenter", () => {
-      clearTimeout(tipTimer); clearTimeout(tipCool);
-      const show = () => {
-        tipBox.textContent = el.dataset.tip;
-        tipBox.dataset.instant = tipWarm ? "true" : "false";
-        const r = el.getBoundingClientRect();
-        tipBox.style.left = `${Math.max(8, Math.round(r.left + r.width / 2 - tipBox.offsetWidth / 2))}px`;
-        tipBox.style.top = `${Math.round(r.bottom + 8)}px`;
-        tipBox.classList.add("show");
-        tipWarm = true;
-      };
-      if (tipWarm) show();
-      else tipTimer = setTimeout(show, 380);
-    });
-    el.addEventListener("mouseleave", () => {
-      clearTimeout(tipTimer);
-      tipBox.classList.remove("show");
-      tipCool = setTimeout(() => { tipWarm = false; }, 350);
-    });
+  }
+  document.addEventListener("click", e => {
+    if (!e.target.closest(".pop-wrap")) closePopovers(null);
   });
 
-  function setBtnLabel(el, html) {
-    el.classList.add("morphing");
-    setTimeout(() => { el.innerHTML = html; el.classList.remove("morphing"); }, 85);
+  function escHtml(s) {
+    return String(s == null ? "" : s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
   }
 
+  /* ============================================================================
+     2-Way .rdoc <-> Structured Visual Blocks Parser & Serializer
+     ============================================================================ */
+  function parseRdocToBlocks(src) {
+    const lines = String(src || "").replace(/\r\n/g, "\n").split("\n");
+    const fm = {};
+    let i = 0;
+    if (lines[0] && lines[0].trim() === "---") {
+      i = 1;
+      while (i < lines.length && lines[i].trim() !== "---") {
+        const m = lines[i].match(/^([a-zA-Z0-9_-]+):\s*(.*)$/);
+        if (m) fm[m[1].trim()] = m[2].trim();
+        i++;
+      }
+      if (i < lines.length) i++;
+    }
+    const blocks = [];
+    while (i < lines.length) {
+      const line = lines[i];
+      const tr = line.trim();
+      if (!tr) { i++; continue; }
+      if (tr === "===") { blocks.push({ type: "slide" }); i++; continue; }
+
+      if (tr.startsWith(":::")) {
+        const header = tr.slice(3).trim();
+        const [kind, ...rest] = header.split(/\s+/);
+        const body = [];
+        i++;
+        while (i < lines.length && lines[i].trim() !== ":::") { body.push(lines[i]); i++; }
+        if (i < lines.length) i++;
+
+        if (kind === "cover") {
+          const obj = { type: "cover", badge: "", title: "", subtitle: "", meta: "" };
+          for (const bl of body) {
+            const m = bl.match(/^([a-z]+):\s*(.*)$/i);
+            if (m && m[1] in obj) obj[m[1]] = m[2];
+          }
+          blocks.push(obj);
+        } else if (kind === "kpi") {
+          const items = body.filter(x => x.trim()).map(x => {
+            const p = x.split("|").map(s => s.trim());
+            return { label: p[0] || "", value: p[1] || "", delta: p[2] || "", tone: p[3] || "neutral" };
+          });
+          blocks.push({ type: "kpi", items });
+        } else if (kind === "chart") {
+          const obj = { type: "chart", style: rest[0] || "bar", title: "", unit: "", bars: [] };
+          for (const bl of body) {
+            const mt = bl.match(/^title:\s*(.*)$/i);
+            const mu = bl.match(/^unit:\s*(.*)$/i);
+            if (mt) obj.title = mt[1].trim();
+            else if (mu) obj.unit = mu[1].trim();
+            else if (bl.includes("|")) {
+              const p = bl.split("|").map(s => s.trim());
+              obj.bars.push({ label: p[0] || "", value: p[1] || "0", color: p[2] || "#2563EB" });
+            }
+          }
+          blocks.push(obj);
+        } else if (kind === "callout") {
+          const obj = { type: "callout", kind: rest[0] || "info", title: "", text: "" };
+          const tlines = [];
+          for (const bl of body) {
+            const mt = bl.match(/^title:\s*(.*)$/i);
+            if (mt && !obj.title) obj.title = mt[1].trim();
+            else tlines.push(bl);
+          }
+          obj.text = tlines.join("\n").trim();
+          blocks.push(obj);
+        } else if (kind === "invoice") {
+          const obj = { type: "invoice", number: "", issued: "", due: "", currency: "$", terms: "", from: "", to: "" };
+          for (const bl of body) {
+            const m = bl.match(/^([a-z]+):\s*(.*)$/i);
+            if (m && m[1] in obj) obj[m[1]] = m[2];
+          }
+          blocks.push(obj);
+        } else if (kind === "totals") {
+          const rows = body.filter(x => x.trim()).map(x => {
+            const p = x.split("|").map(s => s.trim());
+            return { label: p[0] || "", amount: p[1] || "" };
+          });
+          blocks.push({ type: "totals", rows });
+        } else if (kind === "table") {
+          let align = "";
+          const rows = [];
+          for (const bl of body) {
+            const ma = bl.match(/^align:\s*(.*)$/i);
+            if (ma) align = ma[1].trim();
+            else if (bl.trim()) rows.push(bl.split("|").map(s => s.trim()));
+          }
+          blocks.push({ type: "table", fenced: true, align, rows });
+        } else if (kind === "columns") {
+          const idx = body.findIndex(l => l.trim() === "|||");
+          const left = (idx >= 0 ? body.slice(0, idx) : body).join("\n").trim();
+          const right = (idx >= 0 ? body.slice(idx + 1) : []).join("\n").trim();
+          blocks.push({ type: "columns", left, right });
+        } else {
+          blocks.push({ type: "raw", text: `:::${header}\n${body.join("\n")}\n:::` });
+        }
+        continue;
+      }
+
+      if (tr.startsWith("```")) {
+        const lang = tr.slice(3).trim();
+        const body = [];
+        i++;
+        while (i < lines.length && !lines[i].trim().startsWith("```")) { body.push(lines[i]); i++; }
+        if (i < lines.length) i++;
+        blocks.push({ type: "code", lang, text: body.join("\n") });
+        continue;
+      }
+
+      const hm = tr.match(/^(#{1,3})\s+(.*)$/);
+      if (hm) { blocks.push({ type: "heading", level: hm[1].length, text: hm[2] }); i++; continue; }
+
+      if (tr.startsWith("|") && lines[i + 1] && /^\|\s*[-:]+/.test(lines[i + 1].trim())) {
+        const splitRow = r => r.trim().replace(/^\|/, "").replace(/\|$/, "").split("|").map(c => c.trim());
+        const head = splitRow(lines[i]);
+        const sep = splitRow(lines[i + 1]);
+        const align = sep.map(c => (c.startsWith(":") && c.endsWith(":") ? "c" : c.endsWith(":") ? "r" : "l")).join(",");
+        i += 2;
+        const rows = [head];
+        while (i < lines.length && lines[i].trim().startsWith("|")) { rows.push(splitRow(lines[i])); i++; }
+        blocks.push({ type: "table", align, rows });
+        continue;
+      }
+
+      if (/^[-*]\s+/.test(tr)) {
+        const items = [];
+        while (i < lines.length && /^[-*]\s+/.test(lines[i].trim())) { items.push(lines[i].trim().replace(/^[-*]\s+/, "")); i++; }
+        blocks.push({ type: "bullets", items });
+        continue;
+      }
+
+      if (/^\d+\.\s+/.test(tr)) {
+        const items = [];
+        while (i < lines.length && /^\d+\.\s+/.test(lines[i].trim())) { items.push(lines[i].trim().replace(/^\d+\.\s+/, "")); i++; }
+        blocks.push({ type: "numbered", items });
+        continue;
+      }
+
+      const para = [];
+      while (i < lines.length) {
+        const t = lines[i].trim();
+        if (!t || t === "===" || t.startsWith(":::") || t.startsWith("```") || /^#{1,3}\s+/.test(t) || /^[-*]\s+/.test(t) || /^\d+\.\s+/.test(t) || t.startsWith("|")) break;
+        para.push(lines[i]);
+        i++;
+      }
+      blocks.push({ type: "paragraph", text: para.join("\n") });
+    }
+    return { fm, blocks };
+  }
+
+  function serializeBlocksToRdoc(doc) {
+    const out = [];
+    const fmKeys = Object.keys(doc.fm || {});
+    if (fmKeys.length) {
+      out.push("---");
+      for (const k of fmKeys) out.push(`${k}: ${doc.fm[k]}`);
+      out.push("---", "");
+    }
+    for (const b of doc.blocks) {
+      if (b.type === "slide") out.push("===", "");
+      else if (b.type === "cover") {
+        out.push(":::cover");
+        if (b.badge) out.push(`badge: ${b.badge}`);
+        if (b.title) out.push(`title: ${b.title}`);
+        if (b.subtitle) out.push(`subtitle: ${b.subtitle}`);
+        if (b.meta) out.push(`meta: ${b.meta}`);
+        out.push(":::", "");
+      } else if (b.type === "heading") out.push(`${"#".repeat(b.level || 1)} ${b.text}`, "");
+      else if (b.type === "paragraph") out.push(b.text, "");
+      else if (b.type === "bullets") { b.items.forEach(it => out.push(`- ${it}`)); out.push(""); }
+      else if (b.type === "numbered") { b.items.forEach((it, idx) => out.push(`${idx + 1}. ${it}`)); out.push(""); }
+      else if (b.type === "kpi") {
+        out.push(":::kpi");
+        b.items.forEach(it => out.push(`${it.label} | ${it.value} | ${it.delta} | ${it.tone || "neutral"}`));
+        out.push(":::", "");
+      } else if (b.type === "table") {
+        const rows = b.rows && b.rows.length ? b.rows : [["Column 1", "Column 2"]];
+        const cols = rows[0].length;
+        if (b.fenced) {
+          out.push(":::table");
+          if (b.align) out.push(`align: ${b.align}`);
+          rows.forEach(r => out.push(Array.from({ length: cols }, (_, ci) => r[ci] || "").join(" | ")));
+          out.push(":::", "");
+        } else {
+          const als = (b.align || "").split(",");
+          const sep = Array.from({ length: cols }, (_, ci) => als[ci] === "r" ? "---:" : als[ci] === "c" ? ":---:" : "---");
+          out.push("| " + rows[0].join(" | ") + " |");
+          out.push("| " + sep.join(" | ") + " |");
+          rows.slice(1).forEach(r => out.push("| " + Array.from({ length: cols }, (_, ci) => r[ci] || "").join(" | ") + " |"));
+          out.push("");
+        }
+      } else if (b.type === "chart") {
+        out.push(`:::chart ${b.style || "bar"}`);
+        if (b.title) out.push(`title: ${b.title}`);
+        if (b.unit) out.push(`unit: ${b.unit}`);
+        b.bars.forEach(bar => out.push(`${bar.label} | ${bar.value} | ${bar.color || "#2563EB"}`));
+        out.push(":::", "");
+      } else if (b.type === "callout") {
+        out.push(`:::callout ${b.kind || "info"}`);
+        if (b.title) out.push(`title: ${b.title}`);
+        if (b.text) out.push(b.text);
+        out.push(":::", "");
+      } else if (b.type === "invoice") {
+        out.push(":::invoice");
+        ["number", "issued", "due", "currency", "terms", "from", "to"].forEach(k => { if (b[k]) out.push(`${k}: ${b[k]}`); });
+        out.push(":::", "");
+      } else if (b.type === "totals") {
+        out.push(":::totals");
+        b.rows.forEach(r => out.push(`${r.label} | ${r.amount}`));
+        out.push(":::", "");
+      } else if (b.type === "columns") {
+        out.push(":::columns", b.left || "", "|||", b.right || "", ":::", "");
+      } else if (b.type === "code") {
+        out.push("```" + (b.lang || ""), b.text || "", "```", "");
+      } else if (b.type === "raw") out.push(b.text, "");
+    }
+    return out.join("\n").trimEnd() + "\n";
+  }
+
+  /* Page index helpers for clean per-page editing */
+  function blockPageMap() {
+    let page = 0;
+    return parsedDoc.blocks.map(b => {
+      if (b.type === "slide") { page += 1; return page; }
+      return page;
+    });
+  }
+  function totalPagesInBlocks() {
+    return parsedDoc.blocks.filter(b => b.type === "slide").length + 1;
+  }
+
+  function pushUndoSnapshot() {
+    const cur = $("editor").value;
+    if (undoStack[undoStack.length - 1] !== cur) {
+      undoStack.push(cur);
+      if (undoStack.length > 40) undoStack.shift();
+      redoStack = [];
+    }
+  }
+
+  function syncFromVisual() {
+    const rdoc = serializeBlocksToRdoc(parsedDoc);
+    $("editor").value = rdoc;
+    updateStats();
+    scheduleRender();
+  }
+
+  function moveBlock(idx, dir) {
+    const t = idx + dir;
+    if (t < 0 || t >= parsedDoc.blocks.length) return;
+    pushUndoSnapshot();
+    const tmp = parsedDoc.blocks[idx];
+    parsedDoc.blocks[idx] = parsedDoc.blocks[t];
+    parsedDoc.blocks[t] = tmp;
+    renderVisualEditor();
+    syncFromVisual();
+  }
+  function duplicateBlock(idx) {
+    pushUndoSnapshot();
+    const clone = JSON.parse(JSON.stringify(parsedDoc.blocks[idx]));
+    parsedDoc.blocks.splice(idx + 1, 0, clone);
+    renderVisualEditor();
+    syncFromVisual();
+    toast("Duplicated section");
+  }
+  function deleteBlock(idx) {
+    pushUndoSnapshot();
+    parsedDoc.blocks.splice(idx, 1);
+    const maxP = Math.max(0, totalPagesInBlocks() - 1);
+    if (activePageIdx > maxP) activePageIdx = maxP;
+    renderVisualEditor();
+    syncFromVisual();
+  }
+
+  function cardShell(idx, label, innerHtml) {
+    return `
+      <div class="bcard" data-bidx="${idx}">
+        <div class="bcard-head">
+          <span class="bcard-tag"><span class="pill-dot"></span>${label}</span>
+          <div class="bcard-actions">
+            <button class="icon-btn" data-mv="${idx}:-1" title="Move up">↑</button>
+            <button class="icon-btn" data-mv="${idx}:1" title="Move down">↓</button>
+            <button class="icon-btn" data-dup="${idx}" title="Duplicate">⧉</button>
+            <button class="icon-btn del" data-rm="${idx}" title="Remove">×</button>
+          </div>
+        </div>
+        ${innerHtml}
+      </div>`;
+  }
+
+  function renderVisualEditor() {
+    const root = $("visualEditor");
+    const pageMap = blockPageMap();
+    const totalP = totalPagesInBlocks();
+    if (activePageIdx >= totalP) activePageIdx = Math.max(0, totalP - 1);
+
+    $("editorPageLabel").textContent = totalP <= 1
+      ? "Page 1"
+      : scopeMode === "page"
+        ? `Page ${activePageIdx + 1} of ${totalP}`
+        : `All ${totalP} pages`;
+    $("btnScopePage").style.display = totalP > 1 ? "" : "none";
+    $("btnScopeAll").style.display = totalP > 1 ? "" : "none";
+    $("btnScopePage").classList.toggle("active", scopeMode === "page");
+    $("btnScopeAll").classList.toggle("active", scopeMode === "all");
+
+    let slideNo = 1;
+    const html = parsedDoc.blocks.map((b, idx) => {
+      const bPage = pageMap[idx];
+      if (b.type === "slide") {
+        slideNo++;
+        if (scopeMode === "page") return "";
+        return `<div class="slide-sep" data-page-anchor="${slideNo - 1}">Page ${slideNo} <button class="icon-btn del" data-rm="${idx}" title="Remove page break" style="width:18px;height:18px">×</button></div>`;
+      }
+      if (scopeMode === "page" && bPage !== activePageIdx) return "";
+
+      if (b.type === "cover") {
+        return cardShell(idx, "Cover Hero", `
+          <div class="field-group">
+            <span class="flabel">Headline</span>
+            <input class="field title-lg" data-f="${idx}:title" value="${escHtml(b.title)}" placeholder="Presentation Title">
+          </div>
+          <div class="field-group">
+            <span class="flabel">Subtitle</span>
+            <textarea class="area" data-f="${idx}:subtitle" style="min-height:46px" placeholder="One-line executive summary">${escHtml(b.subtitle)}</textarea>
+          </div>
+          <div class="bk-grid">
+            <div class="field-group">
+              <span class="flabel">Eyebrow Badge</span>
+              <input class="field" data-f="${idx}:badge" value="${escHtml(b.badge)}" placeholder="SERIES A | $12M">
+            </div>
+            <div class="field-group">
+              <span class="flabel">Author / Date</span>
+              <input class="field" data-f="${idx}:meta" value="${escHtml(b.meta)}" placeholder="Name | Date">
+            </div>
+          </div>
+        `);
+      }
+      if (b.type === "heading") {
+        return cardShell(idx, `Heading`, `
+          <div style="display:grid;grid-template-columns:72px 1fr;gap:8px;align-items:center">
+            <select class="select" data-f="${idx}:level">
+              <option value="1" ${b.level===1?"selected":""}>H1</option>
+              <option value="2" ${b.level===2?"selected":""}>H2</option>
+              <option value="3" ${b.level===3?"selected":""}>H3</option>
+            </select>
+            <input class="field title-lg" data-f="${idx}:text" value="${escHtml(b.text)}" placeholder="Section title">
+          </div>
+        `);
+      }
+      if (b.type === "paragraph") {
+        return cardShell(idx, "Text Paragraph", `<textarea class="area" data-f="${idx}:text" placeholder="Write clear copy…">${escHtml(b.text)}</textarea>`);
+      }
+      if (b.type === "bullets" || b.type === "numbered") {
+        return cardShell(idx, b.type === "bullets" ? "Bullet List" : "Numbered List", `
+          <textarea class="area" data-list="${idx}" style="min-height:78px" placeholder="One point per line">${escHtml(b.items.join("\n"))}</textarea>
+        `);
+      }
+      if (b.type === "kpi") {
+        const tiles = b.items.map((it, ri) => {
+          const tone = it.tone === "down" ? "down" : it.tone === "up" ? "up" : "neutral";
+          const toneLabel = tone === "up" ? "↗ Up" : tone === "down" ? "↘ Down" : "• Flat";
+          return `
+            <div class="kpi-tile">
+              <div class="kpi-tile-top">
+                <input class="kpi-in lbl" data-kpi="${idx}:${ri}:label" value="${escHtml(it.label)}" placeholder="Metric label">
+                <button class="icon-btn del" data-kpi-rm="${idx}:${ri}" title="Remove metric" style="width:20px;height:20px">×</button>
+              </div>
+              <input class="kpi-in val" data-kpi="${idx}:${ri}:value" value="${escHtml(it.value)}" placeholder="$2.4M">
+              <div class="kpi-bot">
+                <input class="kpi-in dlt" data-kpi="${idx}:${ri}:delta" value="${escHtml(it.delta)}" placeholder="+42% YoY">
+                <button class="tone-pill ${tone}" type="button" data-kpi-tone="${idx}:${ri}" title="Cycle trend style">${toneLabel}</button>
+              </div>
+            </div>`;
+        }).join("");
+        return cardShell(idx, "KPI Metric Cards", `
+          <div class="kpi-grid">${tiles}</div>
+          <div><button class="chip" type="button" data-kpi-add="${idx}">+ Add Metric</button></div>
+        `);
+      }
+      if (b.type === "table") {
+        const trs = b.rows.map((r, ri) => `<tr>${r.map((c, ci) => `<td><input data-tbl="${idx}:${ri}:${ci}" value="${escHtml(c)}"></td>`).join("")}<td style="width:26px"><button class="icon-btn del" data-tbl-rm="${idx}:${ri}" title="Delete row">×</button></td></tr>`).join("");
+        return cardShell(idx, "Data Table", `
+          <div class="mini-table-wrap"><table class="mini-table">${trs}</table></div>
+          <div style="display:flex;gap:6px">
+            <button class="chip" type="button" data-tbl-add="${idx}">+ Add Row</button>
+            <button class="chip" type="button" data-tbl-col="${idx}">+ Add Column</button>
+          </div>
+        `);
+      }
+      if (b.type === "chart") {
+        const bars = b.bars.map((bar, ri) => `
+          <div class="mini-row chart">
+            <input type="color" data-bar="${idx}:${ri}:color" value="${/^#[0-9a-fA-F]{6}$/.test(bar.color) ? bar.color : '#2563EB'}" style="width:22px;height:22px;border:0;background:none;cursor:pointer">
+            <input class="field" data-bar="${idx}:${ri}:label" value="${escHtml(bar.label)}" placeholder="Label">
+            <input class="field" data-bar="${idx}:${ri}:value" value="${escHtml(bar.value)}" placeholder="100" style="font-variant-numeric:tabular-nums">
+            <button class="icon-btn del" data-bar-rm="${idx}:${ri}">×</button>
+          </div>`).join("");
+        return cardShell(idx, "Bar Chart", `
+          <div style="display:grid;grid-template-columns:1.5fr 102px 68px;gap:6px">
+            <input class="field" data-f="${idx}:title" value="${escHtml(b.title)}" placeholder="Chart title">
+            <select class="select" data-f="${idx}:style">
+              <option value="bar" ${b.style==="bar"?"selected":""}>Vertical</option>
+              <option value="hbar" ${b.style==="hbar"?"selected":""}>Horizontal</option>
+            </select>
+            <input class="field" data-f="${idx}:unit" value="${escHtml(b.unit)}" placeholder="Unit">
+          </div>
+          ${bars}
+          <div><button class="chip" type="button" data-bar-add="${idx}">+ Add Bar</button></div>
+        `);
+      }
+      if (b.type === "callout") {
+        return cardShell(idx, "Callout Box", `
+          <div style="display:grid;grid-template-columns:108px 1fr;gap:7px">
+            <select class="select" data-f="${idx}:kind">
+              <option value="info" ${b.kind==="info"?"selected":""}>Info</option>
+              <option value="success" ${b.kind==="success"?"selected":""}>Success</option>
+              <option value="warn" ${b.kind==="warn"?"selected":""}>Warning</option>
+              <option value="quote" ${b.kind==="quote"?"selected":""}>Quote</option>
+            </select>
+            <input class="field" data-f="${idx}:title" value="${escHtml(b.title)}" placeholder="Callout headline" style="font-weight:600">
+          </div>
+          <textarea class="area" data-f="${idx}:text">${escHtml(b.text)}</textarea>
+        `);
+      }
+      if (b.type === "invoice") {
+        const fmtAddr = s => String(s || "").split(";").map(x => x.trim()).filter(Boolean).join("\n");
+        return cardShell(idx, "Invoice Header", `
+          <div class="bk-grid">
+            <div class="field-group"><span class="flabel">Invoice Number</span><input class="field" data-f="${idx}:number" value="${escHtml(b.number)}"></div>
+            <div class="field-group"><span class="flabel">Payment Terms</span><input class="field" data-f="${idx}:terms" value="${escHtml(b.terms)}"></div>
+            <div class="field-group"><span class="flabel">Issue Date</span><input class="field" data-f="${idx}:issued" value="${escHtml(b.issued)}"></div>
+            <div class="field-group"><span class="flabel">Due Date</span><input class="field" data-f="${idx}:due" value="${escHtml(b.due)}"></div>
+          </div>
+          <div class="bk-grid">
+            <div class="field-group"><span class="flabel">From</span><textarea class="area" data-addr="${idx}:from" style="min-height:66px">${escHtml(fmtAddr(b.from))}</textarea></div>
+            <div class="field-group"><span class="flabel">Bill To</span><textarea class="area" data-addr="${idx}:to" style="min-height:66px">${escHtml(fmtAddr(b.to))}</textarea></div>
+          </div>
+        `);
+      }
+      if (b.type === "totals") {
+        const rows = b.rows.map((r, ri) => `
+          <div class="mini-row total">
+            <input class="field" data-tot="${idx}:${ri}:label" value="${escHtml(r.label)}" placeholder="Subtotal / Tax / Total">
+            <input class="field" data-tot="${idx}:${ri}:amount" value="${escHtml(r.amount)}" placeholder="$1,000.00" style="font-weight:600;text-align:right;font-variant-numeric:tabular-nums">
+            <button class="icon-btn del" data-tot-rm="${idx}:${ri}">×</button>
+          </div>`).join("");
+        return cardShell(idx, "Invoice Totals", `${rows}<div><button class="chip" type="button" data-tot-add="${idx}">+ Add Line</button></div>`);
+      }
+      if (b.type === "columns") {
+        return cardShell(idx, "Two-Column Grid", `
+          <div class="bk-grid">
+            <div class="field-group"><span class="flabel">Left Column</span><textarea class="area" data-f="${idx}:left" style="min-height:96px">${escHtml(b.left)}</textarea></div>
+            <div class="field-group"><span class="flabel">Right Column</span><textarea class="area" data-f="${idx}:right" style="min-height:96px">${escHtml(b.right)}</textarea></div>
+          </div>
+        `);
+      }
+      if (b.type === "code") {
+        return cardShell(idx, "Code Snippet", `
+          <input class="field" data-f="${idx}:lang" value="${escHtml(b.lang)}" placeholder="Language (bash, python, ts)">
+          <textarea class="area" data-f="${idx}:text" style="font-family:var(--mono);font-size:11.8px;min-height:86px">${escHtml(b.text)}</textarea>
+        `);
+      }
+      return cardShell(idx, "Markup Block", `<textarea class="area" data-f="${idx}:text" style="font-family:var(--mono)">${escHtml(b.text)}</textarea>`);
+    }).join("");
+
+    root.innerHTML = html || `<div style="padding:36px 20px;text-align:center;color:var(--ink-3);font-size:13px">This page is empty.<br><br><button class="btn sm primary" onclick="document.getElementById('addBlockBtn').click()">+ Add a Block</button></div>`;
+
+    /* Bind visual listeners */
+    root.querySelectorAll("[data-mv]").forEach(el => el.addEventListener("click", () => {
+      const [i, d] = el.dataset.mv.split(":").map(Number); moveBlock(i, d);
+    }));
+    root.querySelectorAll("[data-dup]").forEach(el => el.addEventListener("click", () => duplicateBlock(Number(el.dataset.dup))));
+    root.querySelectorAll("[data-rm]").forEach(el => el.addEventListener("click", () => deleteBlock(Number(el.dataset.rm))));
+    root.querySelectorAll("[data-f]").forEach(el => el.addEventListener("input", () => {
+      const [i, k] = el.dataset.f.split(":");
+      const b = parsedDoc.blocks[Number(i)];
+      b[k] = k === "level" ? Number(el.value) : el.value;
+      syncFromVisual();
+    }));
+    root.querySelectorAll("[data-addr]").forEach(el => el.addEventListener("input", () => {
+      const [i, k] = el.dataset.addr.split(":");
+      parsedDoc.blocks[Number(i)][k] = el.value.split("\n").map(x => x.trim()).filter(Boolean).join("; ");
+      syncFromVisual();
+    }));
+    root.querySelectorAll("[data-list]").forEach(el => el.addEventListener("input", () => {
+      parsedDoc.blocks[Number(el.dataset.list)].items = el.value.split("\n").filter(x => x.trim() !== "");
+      syncFromVisual();
+    }));
+    root.querySelectorAll("[data-kpi]").forEach(el => el.addEventListener("input", () => {
+      const [i, r, k] = el.dataset.kpi.split(":");
+      parsedDoc.blocks[Number(i)].items[Number(r)][k] = el.value;
+      syncFromVisual();
+    }));
+    root.querySelectorAll("[data-kpi-tone]").forEach(el => el.addEventListener("click", () => {
+      const [i, r] = el.dataset.kpiTone.split(":").map(Number);
+      const item = parsedDoc.blocks[i].items[r];
+      const order = ["up", "down", "neutral"];
+      item.tone = order[(order.indexOf(item.tone || "neutral") + 1) % order.length];
+      renderVisualEditor(); syncFromVisual();
+    }));
+    root.querySelectorAll("[data-kpi-add]").forEach(el => el.addEventListener("click", () => {
+      const b = parsedDoc.blocks[Number(el.dataset.kpiAdd)];
+      if (b.items.length < 4) { pushUndoSnapshot(); b.items.push({ label: "New Metric", value: "99%", delta: "+12% YoY", tone: "up" }); renderVisualEditor(); syncFromVisual(); }
+      else toast("Up to 4 KPI cards per row", "var(--amber)");
+    }));
+    root.querySelectorAll("[data-kpi-rm]").forEach(el => el.addEventListener("click", () => {
+      const [i, r] = el.dataset.kpiRm.split(":").map(Number);
+      pushUndoSnapshot(); parsedDoc.blocks[i].items.splice(r, 1); renderVisualEditor(); syncFromVisual();
+    }));
+    root.querySelectorAll("[data-tbl]").forEach(el => el.addEventListener("input", () => {
+      const [i, r, c] = el.dataset.tbl.split(":").map(Number);
+      parsedDoc.blocks[i].rows[r][c] = el.value;
+      syncFromVisual();
+    }));
+    root.querySelectorAll("[data-tbl-add]").forEach(el => el.addEventListener("click", () => {
+      pushUndoSnapshot();
+      const b = parsedDoc.blocks[Number(el.dataset.tblAdd)];
+      b.rows.push(Array((b.rows[0] || ["Item", "Value"]).length).fill(""));
+      renderVisualEditor(); syncFromVisual();
+    }));
+    root.querySelectorAll("[data-tbl-col]").forEach(el => el.addEventListener("click", () => {
+      pushUndoSnapshot();
+      const b = parsedDoc.blocks[Number(el.dataset.tblCol)];
+      b.rows.forEach((r, ri) => r.push(ri === 0 ? "Column" : ""));
+      renderVisualEditor(); syncFromVisual();
+    }));
+    root.querySelectorAll("[data-tbl-rm]").forEach(el => el.addEventListener("click", () => {
+      const [i, r] = el.dataset.tblRm.split(":").map(Number);
+      if (parsedDoc.blocks[i].rows.length > 1) { pushUndoSnapshot(); parsedDoc.blocks[i].rows.splice(r, 1); renderVisualEditor(); syncFromVisual(); }
+    }));
+    root.querySelectorAll("[data-bar]").forEach(el => el.addEventListener("input", () => {
+      const [i, r, k] = el.dataset.bar.split(":");
+      parsedDoc.blocks[Number(i)].bars[Number(r)][k] = el.value;
+      syncFromVisual();
+    }));
+    root.querySelectorAll("[data-bar-add]").forEach(el => el.addEventListener("click", () => {
+      pushUndoSnapshot(); parsedDoc.blocks[Number(el.dataset.barAdd)].bars.push({ label: "Q5", value: "500", color: "#2563EB" });
+      renderVisualEditor(); syncFromVisual();
+    }));
+    root.querySelectorAll("[data-bar-rm]").forEach(el => el.addEventListener("click", () => {
+      const [i, r] = el.dataset.barRm.split(":").map(Number);
+      pushUndoSnapshot(); parsedDoc.blocks[i].bars.splice(r, 1); renderVisualEditor(); syncFromVisual();
+    }));
+    root.querySelectorAll("[data-tot]").forEach(el => el.addEventListener("input", () => {
+      const [i, r, k] = el.dataset.tot.split(":");
+      parsedDoc.blocks[Number(i)].rows[Number(r)][k] = el.value;
+      syncFromVisual();
+    }));
+    root.querySelectorAll("[data-tot-add]").forEach(el => el.addEventListener("click", () => {
+      pushUndoSnapshot(); parsedDoc.blocks[Number(el.dataset.totAdd)].rows.push({ label: "Tax", amount: "$0.00" });
+      renderVisualEditor(); syncFromVisual();
+    }));
+    root.querySelectorAll("[data-tot-rm]").forEach(el => el.addEventListener("click", () => {
+      const [i, r] = el.dataset.totRm.split(":").map(Number);
+      pushUndoSnapshot(); parsedDoc.blocks[i].rows.splice(r, 1); renderVisualEditor(); syncFromVisual();
+    }));
+  }
+
+  /* Insert block at end of currently active page (or end of document) */
+  function insertIndexForActivePage() {
+    if (scopeMode !== "page") return parsedDoc.blocks.length;
+    const pmap = blockPageMap();
+    let lastOnPage = -1;
+    for (let i = 0; i < parsedDoc.blocks.length; i++) {
+      if (pmap[i] === activePageIdx) lastOnPage = i;
+      else if (pmap[i] > activePageIdx) break;
+    }
+    return lastOnPage >= 0 ? lastOnPage + 1 : parsedDoc.blocks.length;
+  }
+
+  function addSection(kind) {
+    closePopovers(null);
+    const templates = {
+      cover: { type: "cover", badge: "EXECUTIVE BRIEF", title: "Headline Title", subtitle: "Crisp one-line summary", meta: "Your Name | 2026" },
+      heading: { type: "heading", level: 1, text: "Section Heading" },
+      paragraph: { type: "paragraph", text: "Write clear, concise copy here. Use **bold** or *italic* for emphasis." },
+      bullets: { type: "bullets", items: ["Key highlight one", "Key highlight two", "Key highlight three"] },
+      kpi: { type: "kpi", items: [{ label: "Revenue", value: "$1.2M", delta: "+84% YoY", tone: "up" }, { label: "Customers", value: "840", delta: "+32% QoQ", tone: "up" }] },
+      table: { type: "table", align: "l,r,r", rows: [["Item", "Qty", "Amount"], ["Design & Strategy", "1", "$4,500"], ["Engineering", "1", "$6,000"]] },
+      chart: { type: "chart", style: "bar", title: "Growth Overview", unit: "k", bars: [{ label: "Q1", value: "120", color: "#94A3B8" }, { label: "Q2", value: "240", color: "#38BDF8" }, { label: "Q3", value: "410", color: "#2563EB" }, { label: "Q4", value: "620", color: "#059669" }] },
+      callout: { type: "callout", kind: "info", title: "Key Takeaway", text: "Highlight an important note, timeline, or payment detail." },
+      columns: { type: "columns", left: "## Left Column\n- Point one\n- Point two", right: "## Right Column\n- Point three\n- Point four" },
+      invoice: { type: "invoice", number: "INV-2026-001", issued: "2026-12-19", due: "2027-01-18", currency: "$", terms: "Net 30", from: "Your Studio LLC; San Francisco, CA", to: "Client Corp; New York, NY" },
+      totals: { type: "totals", rows: [{ label: "Subtotal", amount: "$10,500.00" }, { label: "Total Due", amount: "$10,500.00" }] },
+      code: { type: "code", lang: "bash", text: "rattledoc document.rdoc --pdf out.pdf" },
+      slide: { type: "slide" }
+    };
+    const item = templates[kind];
+    if (!item) return;
+    pushUndoSnapshot();
+    if (editorMode === "code") parsedDoc = parseRdocToBlocks($("editor").value);
+    if (kind === "slide") {
+      const idx = insertIndexForActivePage();
+      parsedDoc.blocks.splice(idx, 0, { type: "slide" }, { type: "heading", level: 1, text: "New Page" });
+      activePageIdx += 1;
+    } else {
+      const idx = insertIndexForActivePage();
+      parsedDoc.blocks.splice(idx, 0, item);
+    }
+    renderVisualEditor();
+    syncFromVisual();
+    $("visualEditor").scrollTop = $("visualEditor").scrollHeight;
+  }
+  document.querySelectorAll("[data-add]").forEach(b => b.addEventListener("click", () => addSection(b.dataset.add)));
+  $("btnAddPage").addEventListener("click", () => addSection("slide"));
+
+  $("btnScopePage").addEventListener("click", () => { scopeMode = "page"; renderVisualEditor(); });
+  $("btnScopeAll").addEventListener("click", () => { scopeMode = "all"; renderVisualEditor(); });
+
+  /* Editor Mode toggle (Visual <-> Code) */
+  function setEditorMode(mode) {
+    if (mode === editorMode) return;
+    if (mode === "visual") {
+      parsedDoc = parseRdocToBlocks($("editor").value);
+      renderVisualEditor();
+    }
+    editorMode = mode;
+    $("visualEditor").classList.toggle("hidden", mode !== "visual");
+    $("codeWrap").classList.toggle("hidden", mode !== "code");
+    syncSeg("modeShell", "modeOverlay", "mode", mode);
+  }
+  document.querySelectorAll("#modeShell .seg-btn").forEach(b => b.addEventListener("click", () => setEditorMode(b.dataset.mode)));
+
+  /* Preview Tab toggle (Canvas <-> Grid <-> Vector PDF) */
+  function setOutTab(tab) {
+    activeTab = tab;
+    document.querySelectorAll(".view").forEach(v => v.classList.toggle("active", v.id === "view-" + tab));
+    syncSeg("outShell", "outOverlay", "tab", tab);
+    if (tab === "pdf") doRenderPdf(false);
+    else if (!lastSlides.length) doRenderCanvas(false);
+  }
+  document.querySelectorAll("#outShell .seg-btn").forEach(b => b.addEventListener("click", () => setOutTab(b.dataset.tab)));
+
+  /* Developer Sheet */
+  function setDevTab(tab) {
+    activeDevTab = tab;
+    document.querySelectorAll(".sheet-tab").forEach(el => el.classList.toggle("active", el.id === "dev-" + tab));
+    syncSeg("devShell", "devOverlay", "dev", tab);
+    if (tab === "api") updateApiSnippets();
+  }
+  document.querySelectorAll("#devShell .seg-btn").forEach(b => b.addEventListener("click", () => setDevTab(b.dataset.dev)));
+  $("btnDevSheet").addEventListener("click", () => {
+    closePopovers(null);
+    $("devSheet").classList.add("open");
+    requestAnimationFrame(() => setDevTab(activeDevTab));
+  });
+  $("btnCloseDev").addEventListener("click", () => $("devSheet").classList.remove("open"));
+  $("devSheet").addEventListener("click", e => { if (e.target === $("devSheet")) $("devSheet").classList.remove("open"); });
+
+  /* Build Render Payload */
   function buildPayload() {
+    let rdoc = $("editor").value;
+    if (brandKit.mode) {
+      const tmp = parseRdocToBlocks(rdoc);
+      tmp.fm.mode = brandKit.mode;
+      rdoc = serializeBlocksToRdoc(tmp);
+    }
     return {
-      rdoc: $("editor").value,
+      rdoc,
       engine: activeEngine,
       theme: brandKit.theme,
       page: brandKit.page,
@@ -1226,51 +2108,183 @@
     };
   }
 
-  /* Engine toggle */
-  $("enginePill").addEventListener("click", () => {
-    if (!hasRattleElf) {
-      toast("Running Native O3 Engine (zero Docker, zero deps)", "var(--emerald)");
+  /* Select Active Page / Slide (synchronizes Stage, Filmstrip, Grid, AND Visual Editor!) */
+  function selectPage(idx, syncEditor = true) {
+    if (!lastSlides.length) return;
+    activePageIdx = Math.max(0, Math.min(idx, lastSlides.length - 1));
+    const slide = lastSlides[activePageIdx];
+    $("stageImg").src = slide.data_url;
+    $("stageCounter").textContent = `Page ${activePageIdx + 1} / ${lastSlides.length}`;
+    $("stagePrev").classList.toggle("hidden", lastSlides.length <= 1);
+    $("stageNext").classList.toggle("hidden", lastSlides.length <= 1);
+
+    document.querySelectorAll("#filmstrip .thumb").forEach((el, i) => {
+      el.classList.toggle("active", i === activePageIdx);
+      if (i === activePageIdx) el.scrollIntoView({ behavior: "smooth", inline: "nearest", block: "nearest" });
+    });
+    document.querySelectorAll("#slidesGrid .slide-card").forEach((el, i) => {
+      el.classList.toggle("active", i === activePageIdx);
+    });
+    if (syncEditor && editorMode === "visual") {
+      if (scopeMode === "page") renderVisualEditor();
+      else {
+        const anchor = document.querySelector(`[data-page-anchor="${activePageIdx}"]`);
+        if (anchor) anchor.scrollIntoView({ behavior: "smooth", block: "start" });
+        else if (activePageIdx === 0) $("visualEditor").scrollTo({ top: 0, behavior: "smooth" });
+      }
+    }
+  }
+
+  $("stagePrev").addEventListener("click", () => selectPage((activePageIdx - 1 + lastSlides.length) % lastSlides.length));
+  $("stageNext").addEventListener("click", () => selectPage((activePageIdx + 1) % lastSlides.length));
+  $("stageImg").addEventListener("click", () => openPresenter(activePageIdx));
+  $("btnSaveActivePng").addEventListener("click", () => {
+    const s = lastSlides[activePageIdx];
+    if (s) saveFile(`${safeSlug()}-page-${activePageIdx + 1}.png`, { base64: (s.data_url.split("base64,")[1]) || "" });
+  });
+
+  /* Primary Live Canvas Render (Native Rust Rasterizer — crisp on EVERY platform!) */
+  async function doRenderCanvas(showToast = false) {
+    const seq = ++renderSeq;
+    const { ok, data } = await apiJson("/api/render/png", buildPayload());
+    if (seq !== renderSeq) return;
+    if (!ok) {
+      $("statusText").textContent = `Error: ${data.error}`;
+      if (showToast) toast(data.error || "Render failed", "var(--danger)");
       return;
     }
-    activeEngine = activeEngine === "native" ? "rattle-elf" : "native";
-    $("engineLabel").textContent = activeEngine === "native" ? "Native O3 Engine" : "Verified Rattle ELF";
-    $("engineDot").classList.toggle("blue", activeEngine === "rattle-elf");
-    toast(`Switched to ${$("engineLabel").textContent}`, activeEngine === "native" ? "var(--emerald)" : "var(--accent)");
-    doRenderPdf(false);
-  });
+    lastSlides = data.slides || [];
+    if (activePageIdx >= lastSlides.length) activePageIdx = Math.max(0, lastSlides.length - 1);
 
-  /* Quick block insertion */
-  document.querySelectorAll("[data-insert]").forEach(btn => {
-    btn.addEventListener("click", () => {
-      const ed = $("editor");
-      const snip = SNIPPETS[btn.dataset.insert] || "";
-      const start = ed.selectionStart || ed.value.length;
-      const end = ed.selectionEnd || ed.value.length;
-      ed.value = ed.value.slice(0, start) + snip + ed.value.slice(end);
-      ed.focus();
-      ed.selectionStart = ed.selectionEnd = start + snip.length;
-      scheduleLiveRender();
+    /* Render filmstrip (hide redundant single thumb on 1-page docs) */
+    if (lastSlides.length > 1) {
+      $("filmstrip").innerHTML = lastSlides.map((s, idx) => `
+        <button class="thumb ${idx === activePageIdx ? "active" : ""}" data-thumb="${idx}" type="button" title="Page ${idx + 1}">
+          <img src="${s.data_url}" alt="Page ${idx + 1}">
+          <span class="thumb-num">${idx + 1}</span>
+        </button>`).join("");
+      $("filmstrip").querySelectorAll("[data-thumb]").forEach(btn =>
+        btn.addEventListener("click", () => selectPage(Number(btn.dataset.thumb)))
+      );
+      $("stageImg").style.maxHeight = "calc(100vh - 260px)";
+    } else {
+      $("filmstrip").innerHTML = `<span style="font-size:12px;color:var(--ink-3)">Single-page document · Click page to inspect full-screen</span>`;
+      $("stageImg").style.maxHeight = "calc(100vh - 205px)";
+    }
+
+    /* Render Grid view */
+    $("slidesGrid").innerHTML = lastSlides.map((s, idx) => `
+      <div class="slide-card ${idx === activePageIdx ? "active" : ""}" data-gidx="${idx}">
+        <img src="${s.data_url}" alt="Page ${idx + 1}">
+        <div class="slide-cap">
+          <span>Page ${idx + 1} · ${(s.size_bytes / 1024).toFixed(1)} KB</span>
+          <a href="${s.data_url}" data-dl-slide="${idx}" download="${s.name}">Save PNG</a>
+        </div>
+      </div>`).join("");
+    $("slidesGrid").querySelectorAll("[data-gidx]").forEach(card => {
+      card.addEventListener("click", e => {
+        if (e.target.closest("[data-dl-slide]")) return;
+        selectPage(Number(card.dataset.gidx));
+        setOutTab("canvas");
+      });
+    });
+    if (isNativeMac) {
+      $("slidesGrid").querySelectorAll("[data-dl-slide]").forEach(a => a.addEventListener("click", e => {
+        e.preventDefault();
+        const s = lastSlides[Number(a.dataset.dlSlide)];
+        if (s) saveFile(s.name, { base64: (s.data_url.split("base64,")[1]) || "" });
+      }));
+    }
+
+    selectPage(activePageIdx, false);
+    const kb = (data.total_bytes / 1024).toFixed(1);
+    const ms = Number(data.elapsed_ms).toFixed(1);
+    $("pngSummary").textContent = `${lastSlides.length} page${lastSlides.length > 1 ? "s" : ""} · ${kb} KB total · ${ms} ms`;
+    $("statusText").textContent = `Live · ${lastSlides.length} page${lastSlides.length > 1 ? "s" : ""}`;
+    $("latencyReadout").textContent = `${ms} ms · ${lastSlides.length}p`;
+    if (showToast) toast(`Rendered ${lastSlides.length} page(s) in ${ms} ms`);
+  }
+
+  /* On-demand Vector PDF Render */
+  async function doRenderPdf(showToast = false) {
+    const { ok, data } = await apiJson("/api/render/pdf", buildPayload());
+    if (!ok) {
+      if (showToast) toast(data.error || "PDF render failed", "var(--danger)");
+      return false;
+    }
+    lastPdfBase64 = data.pdf_base64 || "";
+    lastPdfSize = data.size_bytes || 0;
+    const kb = (lastPdfSize / 1024).toFixed(1);
+    const ms = Number(data.elapsed_ms).toFixed(2);
+    $("pdfInfoText").textContent = `Vector PDF 1.4 ready · ${kb} KB compiled in ${ms} ms`;
+    if (activeTab === "pdf") {
+      if (isNativeMac) {
+        pdfNonce += 1;
+        $("pdfFrame").src = `rattledoc://app/preview.pdf?v=${pdfNonce}`;
+      } else {
+        const bytes = Uint8Array.from(atob(lastPdfBase64), c => c.charCodeAt(0));
+        const blob = new Blob([bytes], { type: "application/pdf" });
+        if (lastPdfBlobUrl) URL.revokeObjectURL(lastPdfBlobUrl);
+        lastPdfBlobUrl = URL.createObjectURL(blob);
+        $("pdfFrame").src = lastPdfBlobUrl;
+      }
+      $("latencyReadout").textContent = `${ms} ms · ${kb} KB PDF`;
+    }
+    if (showToast) toast(`Compiled ${kb} KB PDF in ${ms} ms`);
+    return true;
+  }
+
+  /* Exports */
+  function safeSlug() { return ($("docTitleInput").value.trim() || "document").toLowerCase().replace(/[^a-z0-9]+/g, "-"); }
+  async function exportPdf() {
+    closePopovers(null);
+    const ok = await doRenderPdf(false);
+    if (!ok) return;
+    await saveFile(`${safeSlug()}.pdf`, { base64: lastPdfBase64 });
+  }
+  async function exportZip(endpoint, suffix) {
+    closePopovers(null);
+    if (isNativeMac) {
+      const { ok, data } = await apiJson(endpoint, buildPayload());
+      if (!ok || !data.zip_base64) { toast("Export failed", "var(--danger)"); return; }
+      await saveFile(`${safeSlug()}-${suffix}.zip`, { base64: data.zip_base64 });
+      return;
+    }
+    const res = await fetch(endpoint, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(buildPayload()) });
+    if (!res.ok) { toast("Export failed", "var(--danger)"); return; }
+    const blob = await res.blob();
+    await saveFile(`${safeSlug()}-${suffix}.zip`, { blobUrl: URL.createObjectURL(blob) });
+  }
+  $("actExportPdf").addEventListener("click", exportPdf);
+  $("btnDownloadPdfInline").addEventListener("click", exportPdf);
+  $("actExportZip").addEventListener("click", () => exportZip("/api/render/zip", "bundle"));
+  $("actExportSlidesZip").addEventListener("click", () => exportZip("/api/render/png?format=zip", "slides"));
+  $("btnDownloadSlidesZip").addEventListener("click", () => exportZip("/api/render/png?format=zip", "slides"));
+  $("actExportRdoc").addEventListener("click", () => { closePopovers(null); saveFile(`${safeSlug()}.rdoc`, { text: $("editor").value }); });
+
+  /* Instant Live Style / Brand Kit */
+  function applyLiveStyle() {
+    doRenderCanvas(false);
+    if (activeTab === "pdf") doRenderPdf(false);
+  }
+  document.querySelectorAll("#themeSwatches .swatch").forEach(sw => {
+    sw.addEventListener("click", () => {
+      document.querySelectorAll("#themeSwatches .swatch").forEach(x => x.classList.remove("active"));
+      sw.classList.add("active");
+      brandKit.theme = sw.dataset.theme;
+      applyLiveStyle();
     });
   });
+  $("bkPage").addEventListener("change", e => { brandKit.page = e.target.value; applyLiveStyle(); });
+  $("bkMode").addEventListener("change", e => { brandKit.mode = e.target.value; applyLiveStyle(); });
+  $("bkPrimaryPick").addEventListener("input", e => { brandKit.primary = e.target.value; $("bkPrimaryHex").textContent = e.target.value.toUpperCase(); scheduleRender(); });
+  $("bkAccentPick").addEventListener("input", e => { brandKit.accent = e.target.value; $("bkAccentHex").textContent = e.target.value.toUpperCase(); scheduleRender(); });
+  $("bkFooter").addEventListener("input", e => { brandKit.footer = e.target.value.trim(); scheduleRender(); });
 
-  /* Brand Kit wiring */
-  $("bkPrimaryPick").addEventListener("input", e => {
-    brandKit.primary = e.target.value;
-    $("bkPrimaryHex").textContent = e.target.value.toUpperCase();
-  });
-  $("bkAccentPick").addEventListener("input", e => {
-    brandKit.accent = e.target.value;
-    $("bkAccentHex").textContent = e.target.value.toUpperCase();
-  });
-  $("btnUploadLogo").addEventListener("click", () => $("logoFileInput").click());
-  $("logoFileInput").addEventListener("change", e => {
-    const file = e.target.files[0];
-    if (!file) return;
+  function ingestLogoFile(file) {
     const img = new Image();
     img.onload = () => {
-      // Convert any uploaded PNG/WebP/JPEG cleanly onto white canvas as crisp JPEG for PDF embedding
-      const maxDim = 480;
-      const sc = Math.min(1, maxDim / Math.max(img.width, img.height));
+      const sc = Math.min(1, 480 / Math.max(img.width, img.height));
       const c = document.createElement("canvas");
       c.width = Math.max(1, Math.round(img.width * sc));
       c.height = Math.max(1, Math.round(img.height * sc));
@@ -1282,507 +2296,288 @@
       brandKit.logo_base64 = dataUrl;
       $("logoStatusText").innerHTML = `<img src="${dataUrl}" alt="Logo">`;
       $("btnClearLogo").style.display = "inline-block";
-      toast("Company logo loaded into Brand Kit");
+      toast("Company logo embedded for PDF export");
     };
     img.src = URL.createObjectURL(file);
-  });
+  }
+  $("btnUploadLogo").addEventListener("click", () => $("logoFileInput").click());
+  $("logoFileInput").addEventListener("change", e => { if (e.target.files[0]) ingestLogoFile(e.target.files[0]); });
   $("btnClearLogo").addEventListener("click", () => {
     brandKit.logo_base64 = "";
-    $("logoStatusText").textContent = "No logo uploaded";
+    $("logoStatusText").textContent = "Drop or upload PNG / JPG";
     $("btnClearLogo").style.display = "none";
     $("logoFileInput").value = "";
   });
   $("btnResetBrand").addEventListener("click", () => {
-    brandKit = { theme: "", page: "", primary: "", accent: "", footer: "", logo_base64: "" };
-    $("bkTheme").value = "";
-    $("bkPage").value = "";
-    $("bkFooter").value = "";
-    $("bkPrimaryHex").textContent = "Default";
-    $("bkAccentHex").textContent = "Default";
-    $("logoStatusText").textContent = "No logo uploaded";
-    $("btnClearLogo").style.display = "none";
-    closeAllPopovers(null);
-    doRenderPdf(true);
-  });
-  $("btnApplyBrand").addEventListener("click", () => {
-    brandKit.theme = $("bkTheme").value;
-    brandKit.page = $("bkPage").value;
-    brandKit.footer = $("bkFooter").value.trim();
-    closeAllPopovers(null);
-    doRenderPdf(true);
+    brandKit = { theme: "", page: "", mode: "", primary: "", accent: "", footer: "", logo_base64: "" };
+    document.querySelectorAll("#themeSwatches .swatch").forEach(x => x.classList.remove("active"));
+    $("bkPage").value = ""; $("bkMode").value = ""; $("bkFooter").value = "";
+    $("bkPrimaryHex").textContent = "Auto"; $("bkAccentHex").textContent = "Auto";
+    $("logoStatusText").textContent = "Drop or upload PNG / JPG"; $("btnClearLogo").style.display = "none";
+    applyLiveStyle();
+    toast("Reset style to template defaults");
   });
 
-  /* Local saved project library */
-  function getSavedDocs() {
-    try { return JSON.parse(localStorage.getItem("rattledoc_library_v1") || "[]"); }
-    catch { return []; }
-  }
-  function setSavedDocs(docs) {
-    localStorage.setItem("rattledoc_library_v1", JSON.stringify(docs));
-    renderSavedList();
-  }
-  function renderSavedList() {
-    const docs = getSavedDocs();
+  /* Drag-and-drop .rdoc or company logo */
+  let dragDepth = 0;
+  window.addEventListener("dragenter", e => { e.preventDefault(); dragDepth++; $("dropOverlay").classList.add("show"); });
+  window.addEventListener("dragover", e => e.preventDefault());
+  window.addEventListener("dragleave", () => { dragDepth = Math.max(0, dragDepth - 1); if (!dragDepth) $("dropOverlay").classList.remove("show"); });
+  window.addEventListener("drop", e => {
+    e.preventDefault(); dragDepth = 0; $("dropOverlay").classList.remove("show");
+    const file = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+    if (!file) return;
+    if (file.type.startsWith("image/")) { ingestLogoFile(file); return; }
+    const reader = new FileReader();
+    reader.onload = () => loadSourceIntoApp(file.name.replace(/\.[^.]+$/, ""), String(reader.result || ""));
+    reader.readAsText(file);
+  });
+
+  /* Saved Library & Open .rdoc */
+  function getSaved() { try { return JSON.parse(localStorage.getItem("rattledoc_library_v1") || "[]"); } catch { return []; } }
+  function setSaved(list) { localStorage.setItem("rattledoc_library_v1", JSON.stringify(list)); renderSaved(); }
+  function renderSaved() {
+    const docs = getSaved();
     const list = $("projList");
-    if (!docs.length) {
-      list.innerHTML = `<div style="padding:10px;font-size:12px;color:var(--ink-3)">No saved documents yet.</div>`;
-      return;
-    }
-    list.innerHTML = docs.map((d, idx) =>
-      `<div style="display:flex;align-items:center;gap:4px">
-        <button class="pop-item" data-load-idx="${idx}"><span>${d.title}</span><span class="tag">${d.updated}</span></button>
-        <button class="chip" data-del-idx="${idx}" title="Delete" style="border:0;background:transparent;color:var(--ink-4)">×</button>
-      </div>`
-    ).join("");
+    if (!docs.length) { list.innerHTML = `<div style="padding:10px;font-size:12px;color:var(--ink-3)">No saved documents yet.</div>`; return; }
+    list.innerHTML = docs.map((d, idx) => `
+      <div style="display:flex;align-items:center;gap:4px">
+        <button class="pop-item" data-load-idx="${idx}"><span>${escHtml(d.title)}</span><span class="tag">${d.updated}</span></button>
+        <button class="icon-btn del" data-del-idx="${idx}">×</button>
+      </div>`).join("");
     list.querySelectorAll("[data-load-idx]").forEach(b => b.addEventListener("click", () => {
-      const d = getSavedDocs()[Number(b.dataset.loadIdx)];
-      if (!d) return;
-      $("docTitleInput").value = d.title;
-      $("editor").value = d.content;
-      closeAllPopovers(null);
-      doRenderPdf(false);
-      toast(`Opened "${d.title}"`);
+      const d = getSaved()[Number(b.dataset.loadIdx)];
+      if (d) { closePopovers(null); loadSourceIntoApp(d.title, d.content); toast(`Opened "${d.title}"`); }
     }));
     list.querySelectorAll("[data-del-idx]").forEach(b => b.addEventListener("click", () => {
-      const next = getSavedDocs().filter((_, i) => i !== Number(b.dataset.delIdx));
-      setSavedDocs(next);
+      setSaved(getSaved().filter((_, i) => i !== Number(b.dataset.delIdx)));
     }));
   }
-  $("btnSaveDoc").addEventListener("click", () => {
+  function saveCurrentDoc() {
     const title = $("docTitleInput").value.trim() || "Untitled Document";
-    const docs = getSavedDocs().filter(d => d.title !== title);
+    const docs = getSaved().filter(d => d.title !== title);
     const now = new Date().toLocaleDateString(undefined, { month: "short", day: "numeric" });
     docs.unshift({ title, content: $("editor").value, updated: now });
-    setSavedDocs(docs.slice(0, 20));
-    closeAllPopovers(null);
-    toast(`Saved "${title}" to Library`);
+    setSaved(docs.slice(0, 25));
+    closePopovers(null);
+    toast(`Saved "${title}"`);
+  }
+  $("btnSaveDoc").addEventListener("click", saveCurrentDoc);
+  $("btnOpenFile").addEventListener("click", () => { closePopovers(null); $("openRdocInput").click(); });
+  $("openRdocInput").addEventListener("change", e => {
+    const f = e.target.files[0];
+    if (!f) return;
+    const r = new FileReader();
+    r.onload = () => loadSourceIntoApp(f.name.replace(/\.[^.]+$/, ""), String(r.result || ""));
+    r.readAsText(f);
   });
-  /* Native macOS WKWebView bridge (zero localhost, zero open TCP ports) */
-  const isNativeMac = !!(window.__RATTLEDOC_NATIVE_MACOS__ || (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.rattledoc));
-  if (isNativeMac) {
-    document.documentElement.classList.add("native-macos");
-    document.body.classList.add("native-macos");
-  }
-  let lastPdfBase64 = "";
-  let pdfPreviewNonce = 0;
 
-  async function apiJson(path, payloadObj = null) {
-    if (isNativeMac) {
-      const raw = await window.webkit.messageHandlers.rattledoc.postMessage({
-        op: "rpc",
-        path,
-        body: payloadObj ? JSON.stringify(payloadObj) : ""
-      });
-      const data = typeof raw === "string" ? JSON.parse(raw) : raw;
-      return { ok: !data.error, data };
-    }
-    const opts = payloadObj
-      ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payloadObj) }
-      : { method: "GET" };
-    const res = await fetch(path, opts);
-    const data = await res.json();
-    return { ok: res.ok && !data.error, data };
-  }
-
-  async function saveNativeOrBrowser(filename, { base64, text, blobUrl }) {
-    if (isNativeMac) {
-      const raw = await window.webkit.messageHandlers.rattledoc.postMessage({
-        op: "save",
-        filename,
-        base64: base64 || "",
-        text: text !== undefined ? text : undefined
-      });
-      const res = typeof raw === "string" ? JSON.parse(raw) : raw;
-      if (res && res.saved) toast(`Saved ${filename}`);
-      return;
-    }
-    const a = document.createElement("a");
-    if (blobUrl) {
-      a.href = blobUrl;
-    } else if (text !== undefined) {
-      a.href = URL.createObjectURL(new Blob([text], { type: "text/plain;charset=utf-8" }));
-    } else if (base64) {
-      const bytes = Uint8Array.from(atob(base64), c => c.charCodeAt(0));
-      a.href = URL.createObjectURL(new Blob([bytes]));
-    }
-    a.download = filename;
-    a.click();
-    toast(`Exported ${filename}`);
-  }
-
-  window.__rattleOpenFile = (name, content) => {
-    $("docTitleInput").value = name || "Document";
+  function loadSourceIntoApp(title, content) {
+    activePageIdx = 0;
+    undoStack = [content || ""];
+    redoStack = [];
+    $("docTitleInput").value = title || "Document";
     $("editor").value = content || "";
-    updateDocStats();
-    doRenderPdf(true);
+    parsedDoc = parseRdocToBlocks(content || "");
+    /* Default to "all" for single-page docs, "page" for multi-page decks */
+    scopeMode = totalPagesInBlocks() > 1 ? "page" : "all";
+    renderVisualEditor();
+    updateStats();
+    doRenderCanvas(false);
+    if (activeTab === "pdf") doRenderPdf(false);
+  }
+  window.__rattleOpenFile = (name, content) => { loadSourceIntoApp(name, content); toast(`Opened ${name}`); };
+  window.__rattleMenuAction = action => {
+    if (action === "export-pdf") exportPdf();
+    else if (action === "export-zip") exportZip("/api/render/zip", "bundle");
+    else if (action === "save") saveCurrentDoc();
   };
 
-  $("btnDownloadRdoc").addEventListener("click", () => {
-    const fname = `${($("docTitleInput").value.trim() || "document").toLowerCase().replace(/[^a-z0-9]+/g, "-")}.rdoc`;
-    closeAllPopovers(null);
-    saveNativeOrBrowser(fname, { text: $("editor").value });
-  });
-
-  /* Templates loader */
-  async function loadTemplateList() {
+  /* Templates */
+  async function loadTemplates() {
     const { data } = await apiJson("/api/templates");
     cachedTemplates = data.templates || [];
-    const list = $("tplList");
-    list.innerHTML = cachedTemplates.map(t =>
+    $("tplList").innerHTML = cachedTemplates.map(t =>
       `<button class="pop-item" data-tpl="${t.id}"><span>${t.name}</span><span class="tag">${t.badge}</span></button>`
     ).join("");
-    list.querySelectorAll("[data-tpl]").forEach(btn => {
-      btn.addEventListener("click", () => {
-        closeAllPopovers(null);
-        loadTemplate(btn.dataset.tpl);
-      });
-    });
+    $("tplList").querySelectorAll("[data-tpl]").forEach(btn => btn.addEventListener("click", () => {
+      closePopovers(null); loadTemplate(btn.dataset.tpl);
+    }));
   }
-
   async function loadTemplate(id) {
     const { data } = await apiJson(`/api/templates/${encodeURIComponent(id)}`);
-    $("docTitleInput").value = data.name || id;
-    $("tplBtnText").textContent = data.name || "Templates";
-    $("editor").value = data.content || "";
-    updateDocStats();
-    await doRenderPdf(false);
-    if (activeTab === "png") doRenderPngs(false);
-    if (activeTab === "api") updateApiSnippets();
+    loadSourceIntoApp(data.name || id, data.content || "");
   }
 
-  /* Render PDF */
-  async function doRenderPdf(showToast = true) {
-    const label = $("pdfBtnLabel");
-    if (showToast) setBtnLabel(label, `<span class="spin"></span>Rendering`);
-    const { ok, data } = await apiJson("/api/render/pdf", buildPayload());
-    if (showToast) setBtnLabel(label, `Render PDF`);
-    if (!ok) {
-      $("statusText").textContent = `Error: ${data.error}`;
-      if (showToast) toast(data.error || "Render failed", "var(--danger)");
-      return;
-    }
-    lastPdfBase64 = data.pdf_base64 || "";
-    if (isNativeMac) {
-      pdfPreviewNonce += 1;
-      $("pdfFrame").src = `rattledoc://app/preview.pdf?v=${pdfPreviewNonce}`;
-    } else {
-      const bytes = Uint8Array.from(atob(lastPdfBase64), c => c.charCodeAt(0));
-      const blob = new Blob([bytes], { type: "application/pdf" });
-      if (lastPdfBlobUrl) URL.revokeObjectURL(lastPdfBlobUrl);
-      lastPdfBlobUrl = URL.createObjectURL(blob);
-      $("pdfFrame").src = lastPdfBlobUrl;
-    }
-    $("btnDownloadPdf").disabled = false;
-    const kb = (data.size_bytes / 1024).toFixed(1);
-    const ms = Number(data.elapsed_ms).toFixed(2);
-    $("statusText").textContent = `Compiled ${kb} KB PDF (${data.engine})`;
-    $("latencyReadout").textContent = `${ms} ms · ${kb} KB`;
-    if (showToast) {
-      setTab("pdf");
-      toast(`PDF compiled in ${ms} ms (${kb} KB)`);
-    }
+  /* Live Render & Stats */
+  function updateStats() {
+    const t = $("editor").value;
+    const words = (t.trim().match(/\S+/g) || []).length;
+    const pages = (t.match(/^===\s*$/gm) || []).length + 1;
+    $("docStats").textContent = `${pages} page${pages > 1 ? "s" : ""} · ${words} words`;
   }
+  function scheduleRender() {
+    clearTimeout(liveTimer);
+    liveTimer = setTimeout(() => {
+      doRenderCanvas(false);
+      if (activeTab === "pdf") doRenderPdf(false);
+    }, 180);
+  }
+  $("editor").addEventListener("input", () => { updateStats(); scheduleRender(); });
 
-  /* Render compressed PNG slides */
-  async function doRenderPngs(showToast = true) {
-    const grid = $("slidesGrid");
-    $("statusText").textContent = "Rasterizing compressed PNG slides…";
-    const { ok, data } = await apiJson("/api/render/png", buildPayload());
-    if (!ok) {
-      toast(data.error || "PNG render failed", "var(--danger)");
-      return;
-    }
-    lastSlides = data.slides || [];
-    grid.innerHTML = lastSlides.map((s, idx) =>
-      `<div class="slide-card">
-        <img src="${s.data_url}" alt="${s.name}" data-pres="${idx}" style="cursor:zoom-in">
-        <div class="slide-cap">
-          <span>${s.name} · ${(s.size_bytes / 1024).toFixed(1)} KB</span>
-          <a href="${s.data_url}" data-dl-slide="${idx}" download="${s.name}">Download</a>
-        </div>
-      </div>`
-    ).join("");
-    grid.querySelectorAll("[data-pres]").forEach(img => {
-      img.addEventListener("click", () => openPresenter(Number(img.dataset.pres)));
+  /* Focus Mode & Draggable Splitter */
+  $("btnFocus").addEventListener("click", () => {
+    $("workspace").classList.toggle("preview-only");
+    requestAnimationFrame(() => syncSeg("outShell", "outOverlay", "tab", activeTab));
+  });
+  (function initSplitter() {
+    const handle = $("splitHandle");
+    const left = $("editorPane");
+    let drag = false;
+    handle.addEventListener("mousedown", e => { drag = true; handle.classList.add("dragging"); document.body.style.cursor = "col-resize"; e.preventDefault(); });
+    window.addEventListener("mousemove", e => {
+      if (!drag) return;
+      const r = $("workspace").getBoundingClientRect();
+      const pct = Math.max(26, Math.min(64, ((e.clientX - r.left) / r.width) * 100));
+      left.style.flex = `0 0 ${pct.toFixed(1)}%`;
+      syncSeg("outShell", "outOverlay", "tab", activeTab);
     });
-    if (isNativeMac) {
-      grid.querySelectorAll("[data-dl-slide]").forEach(a => {
-        a.addEventListener("click", e => {
-          e.preventDefault();
-          const s = lastSlides[Number(a.dataset.dlSlide)];
-          if (!s) return;
-          const b64 = (s.data_url.split("base64,")[1]) || "";
-          saveNativeOrBrowser(s.name, { base64: b64 });
-        });
-      });
-    }
-    const totalKb = (data.total_bytes / 1024).toFixed(1);
-    const ms = Number(data.elapsed_ms).toFixed(1);
-    $("pngSummary").textContent = `${lastSlides.length} slide(s) · ${totalKb} KB total (DEFLATE compressed) · ${ms} ms`;
-    $("statusText").textContent = `Rasterized ${lastSlides.length} compressed PNG slide(s)`;
-    $("latencyReadout").textContent = `${ms} ms · ${totalKb} KB`;
-    if (showToast) toast(`Rasterized ${lastSlides.length} PNGs (${totalKb} KB) in ${ms} ms`);
-  }
+    window.addEventListener("mouseup", () => { if (!drag) return; drag = false; handle.classList.remove("dragging"); document.body.style.cursor = ""; });
+  })();
 
-  /* ZIP downloads */
-  async function downloadZip(endpoint, filename) {
-    if (isNativeMac) {
-      const { ok, data } = await apiJson(endpoint, buildPayload());
-      if (!ok || !data.zip_base64) { toast("ZIP export failed", "var(--danger)"); return; }
-      await saveNativeOrBrowser(filename, { base64: data.zip_base64 });
-      return;
-    }
-    const res = await fetch(endpoint, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(buildPayload())
-    });
-    if (!res.ok) { toast("ZIP export failed", "var(--danger)"); return; }
-    const blob = await res.blob();
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(blob);
-    a.download = filename;
-    a.click();
-    toast(`Downloaded ${filename} (${(blob.size / 1024).toFixed(1)} KB)`);
+  /* Keynote Slide Presenter */
+  function openPresenter(idx = 0) {
+    if (!lastSlides.length) return;
+    presIdx = Math.max(0, Math.min(idx, lastSlides.length - 1));
+    $("presenterImg").src = lastSlides[presIdx].data_url;
+    $("presCounter").textContent = `Page ${presIdx + 1} of ${lastSlides.length}`;
+    $("presenter").classList.add("open");
   }
+  $("btnPresentTop").addEventListener("click", () => openPresenter(activePageIdx));
+  $("presPrev").addEventListener("click", () => openPresenter((presIdx - 1 + lastSlides.length) % lastSlides.length));
+  $("presNext").addEventListener("click", () => openPresenter((presIdx + 1) % lastSlides.length));
+  $("presClose").addEventListener("click", () => $("presenter").classList.remove("open"));
+  $("presenter").addEventListener("click", e => { if (e.target === $("presenter")) $("presenter").classList.remove("open"); });
 
+  /* Developer API Snippets & Engine Switch */
   function updateApiSnippets() {
     const origin = isNativeMac ? "https://api.rattledoc.dev" : window.location.origin;
-    const sample = $("editor").value.slice(0, 260).replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/\n/g, "\\n");
     $("curlCode").textContent =
 `curl -X POST ${origin}/v1/render/pdf \\
   -H "Content-Type: application/json" \\
   -H "Accept: application/pdf" \\
-  -d '{"rdoc":"${sample}..."}' \\
-  --output document.pdf`;
-
+  -d '{"template":"invoice","theme":"slate"}' \\
+  --output invoice.pdf`;
     $("pyCode").textContent =
 `import requests
-
-resp = requests.post(
-    "${origin}/v1/render/pdf",
-    headers={"Accept": "application/pdf"},  # add Authorization: Bearer <KEY> in prod
-    json={"rdoc": open("invoice.rdoc").read(), "theme": "slate"},
-)
-resp.raise_for_status()
-open("invoice.pdf", "wb").write(resp.content)
-print("Rendered in", resp.headers.get("X-Render-Time-Ms"), "ms")`;
-
+r = requests.post("${origin}/v1/render/pdf", headers={"Accept": "application/pdf"}, json={"rdoc": open("doc.rdoc").read()})
+open("output.pdf", "wb").write(r.content)`;
     $("tsCode").textContent =
-`const res = await fetch("${origin}/v1/render/zip", {
-  method: "POST",
-  headers: { "Content-Type": "application/json" },
-  body: JSON.stringify({ template: "pitch-deck", theme: "ocean" }),
-});
-const zipBytes = new Uint8Array(await res.arrayBuffer());
-// Contains vector document.pdf + all DEFLATE-compressed slide_01..N.png`;
+`const res = await fetch("${origin}/v1/render/zip", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ template: "pitch-deck" }) });
+const zip = new Uint8Array(await res.arrayBuffer());`;
   }
-
-  document.querySelectorAll("[data-copy]").forEach(btn => {
-    btn.addEventListener("click", () => {
-      navigator.clipboard.writeText($(btn.dataset.copy).textContent);
-      toast("Copied snippet to clipboard");
-    });
+  document.querySelectorAll("[data-copy]").forEach(b => b.addEventListener("click", () => {
+    navigator.clipboard.writeText($(b.dataset.copy).textContent);
+    toast("Copied to clipboard");
+  }));
+  $("engineSwitchBtn").addEventListener("click", () => {
+    activeEngine = activeEngine === "native" ? "rattle-elf" : "native";
+    $("engineSwitchBtn").textContent = activeEngine === "native" ? "Engine: Native O3" : "Engine: Verified Rattle ELF";
+    doRenderCanvas(true);
   });
 
-  function scheduleLiveRender() {
-    if (!$("liveToggle").checked) return;
-    clearTimeout(liveTimer);
-    liveTimer = setTimeout(() => {
-      if (activeTab === "pdf") doRenderPdf(false);
-    }, 180);
-  }
-  $("editor").addEventListener("input", scheduleLiveRender);
-  $("editor").addEventListener("keydown", e => {
-    if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
-      e.preventDefault();
-      doRenderPdf(false);
-    }
-  });
-
-  $("btnRenderPdf").addEventListener("click", () => doRenderPdf(true));
-  $("btnRefreshPng").addEventListener("click", () => doRenderPngs(true));
-  $("btnExportZip").addEventListener("click", () => downloadZip("/api/render/zip", "rattledoc-bundle.zip"));
-  $("btnDownloadSlidesZip").addEventListener("click", () => downloadZip("/api/render/png?format=zip", "rattledoc-slides.zip"));
-  $("btnDownloadPdf").addEventListener("click", () => {
-    const fname = `${($("docTitleInput").value.trim() || "document").toLowerCase().replace(/[^a-z0-9]+/g, "-")}.pdf`;
-    if (isNativeMac) {
-      if (!lastPdfBase64) return;
-      saveNativeOrBrowser(fname, { base64: lastPdfBase64 });
-      return;
-    }
-    if (!lastPdfBlobUrl) return;
-    saveNativeOrBrowser(fname, { blobUrl: lastPdfBlobUrl });
-  });
-  $("btnQuit").addEventListener("click", async () => {
-    if (isNativeMac) {
-      await window.webkit.messageHandlers.rattledoc.postMessage({ op: "quit" });
-      return;
-    }
-    await fetch("/api/quit", { method: "POST" });
-    document.body.innerHTML = `<div style="display:grid;place-items:center;height:100%;font-family:var(--sans);color:var(--ink-3);text-align:center"><div><div style="font-size:16px;font-weight:600;color:var(--ink);margin-bottom:6px">RattleDoc closed</div><div style="font-size:13px">Relaunch anytime from Applications or Spotlight.</div></div></div>`;
-  });
-
-  /* Slide Presenter Lightbox */
-  let lastSlides = [];
-  let presIdx = 0;
-  function openPresenter(idx = 0) {
-    if (!lastSlides.length) { toast("Render PNG slides first", "var(--amber)"); return; }
-    presIdx = Math.max(0, Math.min(idx, lastSlides.length - 1));
-    renderPresenter();
-    $("presenter").classList.add("open");
-  }
-  function renderPresenter() {
-    if (!lastSlides.length) return;
-    $("presenterImg").src = lastSlides[presIdx].data_url;
-    $("presCounter").textContent = `Slide ${presIdx + 1} of ${lastSlides.length}`;
-  }
-  $("btnPresent").addEventListener("click", () => openPresenter(0));
-  $("presPrev").addEventListener("click", () => { presIdx = (presIdx - 1 + lastSlides.length) % lastSlides.length; renderPresenter(); });
-  $("presNext").addEventListener("click", () => { presIdx = (presIdx + 1) % lastSlides.length; renderPresenter(); });
-  $("presClose").addEventListener("click", () => $("presenter").classList.remove("open"));
-  $("presenter").addEventListener("click", e => { if (e.target === $("presenter")) $("presenter").classList.remove("open"); });
-
-  /* Focus Mode & Draggable Glass Splitter */
-  $("btnFocus").addEventListener("click", () => {
-    const ws = $("workspace");
-    const on = ws.classList.toggle("preview-only");
-    $("btnFocus").textContent = on ? "Split" : "Focus";
-    requestAnimationFrame(() => updateTabClip(activeTab));
-  });
-  (function initSplitter() {
-    const handle = $("splitHandle");
-    const editorPane = $("editorPane");
-    let dragging = false;
-    handle.addEventListener("mousedown", e => {
-      dragging = true;
-      handle.classList.add("dragging");
-      document.body.style.cursor = "col-resize";
-      e.preventDefault();
-    });
-    window.addEventListener("mousemove", e => {
-      if (!dragging) return;
-      const ws = $("workspace").getBoundingClientRect();
-      const pct = Math.max(24, Math.min(72, ((e.clientX - ws.left) / ws.width) * 100));
-      editorPane.style.flex = `0 0 ${pct.toFixed(1)}%`;
-      updateTabClip(activeTab);
-    });
-    window.addEventListener("mouseup", () => {
-      if (!dragging) return;
-      dragging = false;
-      handle.classList.remove("dragging");
-      document.body.style.cursor = "";
-    });
-  })();
-
-  /* Live doc word / slide counter */
-  function updateDocStats() {
-    const text = $("editor").value;
-    const words = (text.trim().match(/\S+/g) || []).length;
-    const slides = (text.match(/^===\s*$/gm) || []).length + 1;
-    $("docStats").textContent = `${slides} section${slides > 1 ? "s" : ""} · ${words} words · 86 AnTT proofs`;
-  }
-  $("editor").addEventListener("input", updateDocStats);
-
-  /* Raycast-style Instant Command Palette (Cmd+K) */
-  let cachedTemplates = [];
-  let cmdkItems = [];
-  let cmdkSel = 0;
-
+  /* Command Palette (Cmd+K) */
+  let cmdkItems = [], cmdkSel = 0;
   function buildCommands() {
     const cmds = [];
-    cachedTemplates.forEach(t => cmds.push({ label: `Template: ${t.name}`, cat: t.badge, run: () => loadTemplate(t.id) }));
-    Object.keys(SNIPPETS).forEach(k => cmds.push({ label: `Insert Block: ${k}`, cat: "Block", run: () => {
-      const ed = $("editor");
-      const pos = ed.selectionStart || ed.value.length;
-      ed.value = ed.value.slice(0, pos) + SNIPPETS[k] + ed.value.slice(pos);
-      updateDocStats();
-      doRenderPdf(false);
-    }}));
-    ["slate", "ocean", "forest", "warm", "dark"].forEach(th => cmds.push({
-      label: `Theme: ${th[0].toUpperCase() + th.slice(1)}`, cat: "Brand Kit",
-      run: () => { brandKit.theme = th; $("bkTheme").value = th; doRenderPdf(true); }
-    }));
-    cmds.push({ label: "Export Vector PDF", cat: "Export", run: () => $("btnDownloadPdf").click() });
-    cmds.push({ label: "Export PDF + Slides (.zip)", cat: "Export", run: () => downloadZip("/api/render/zip", "rattledoc-bundle.zip") });
-    cmds.push({ label: "Present PNG Slides Full-Screen", cat: "View", run: async () => { setTab("png"); await doRenderPngs(false); openPresenter(0); } });
-    cmds.push({ label: "View Agent REST API Snippets", cat: "View", run: () => setTab("api") });
-    cmds.push({ label: "View Head-to-Head Benchmarks", cat: "View", run: () => setTab("bench") });
-    cmds.push({ label: "View 86 AnTT Formal Proofs", cat: "View", run: () => setTab("proofs") });
-    cmds.push({ label: "Save Current Document to Library", cat: "Library", run: () => $("btnSaveDoc").click() });
+    cachedTemplates.forEach(t => cmds.push({ label: `New from Template: ${t.name}`, cat: t.badge, run: () => loadTemplate(t.id) }));
+    ["cover", "heading", "paragraph", "bullets", "kpi", "table", "chart", "callout", "columns", "invoice", "totals", "slide"].forEach(k =>
+      cmds.push({ label: `Add Block: ${k[0].toUpperCase() + k.slice(1)}`, cat: "Insert", run: () => addSection(k) })
+    );
+    ["slate", "ocean", "forest", "warm", "dark"].forEach(th =>
+      cmds.push({ label: `Theme: ${th[0].toUpperCase() + th.slice(1)}`, cat: "Style", run: () => { brandKit.theme = th; applyLiveStyle(); toast(`Applied ${th} theme`); } })
+    );
+    cmds.push({ label: "Switch to Visual Editor", cat: "Editor", run: () => setEditorMode("visual") });
+    cmds.push({ label: "Switch to Code Editor (.rdoc)", cat: "Editor", run: () => setEditorMode("code") });
+    cmds.push({ label: "Export Vector PDF", cat: "Export", run: exportPdf });
+    cmds.push({ label: "Export PDF + Slides (.zip)", cat: "Export", run: () => exportZip("/api/render/zip", "bundle") });
+    cmds.push({ label: "Present Full-Screen", cat: "View", run: () => openPresenter(activePageIdx) });
+    cmds.push({ label: "Save Document", cat: "Library", run: saveCurrentDoc });
+    cmds.push({ label: "Developer API & Formal Proofs", cat: "Developer", run: () => $("btnDevSheet").click() });
     return cmds;
   }
-
   function renderCmdK(q = "") {
-    const query = q.trim().toLowerCase();
+    const ql = q.trim().toLowerCase();
     const all = buildCommands();
-    cmdkItems = query ? all.filter(c => (c.label + " " + c.cat).toLowerCase().includes(query)) : all.slice(0, 14);
+    cmdkItems = ql ? all.filter(c => (c.label + " " + c.cat).toLowerCase().includes(ql)) : all.slice(0, 12);
     cmdkSel = 0;
-    const list = $("cmdkList");
-    list.innerHTML = cmdkItems.map((c, i) =>
+    $("cmdkList").innerHTML = cmdkItems.map((c, i) =>
       `<button class="cmdk-item ${i === 0 ? "active" : ""}" data-ci="${i}"><span>${c.label}</span><span class="cat">${c.cat}</span></button>`
     ).join("") || `<div style="padding:14px;font-size:12.5px;color:var(--ink-3)">No matching commands.</div>`;
-    list.querySelectorAll("[data-ci]").forEach(b => b.addEventListener("click", () => {
-      const idx = Number(b.dataset.ci);
-      closeCmdK();
-      if (cmdkItems[idx]) cmdkItems[idx].run();
+    $("cmdkList").querySelectorAll("[data-ci]").forEach(b => b.addEventListener("click", () => {
+      const fn = cmdkItems[Number(b.dataset.ci)]?.run; closeCmdK(); if (fn) fn();
     }));
   }
-  function openCmdK() {
-    closeAllPopovers(null);
-    $("cmdkBackdrop").classList.add("open");
-    $("cmdkInput").value = "";
-    renderCmdK("");
-    $("cmdkInput").focus();
-  }
+  function openCmdK() { closePopovers(null); $("cmdkBackdrop").classList.add("open"); $("cmdkInput").value = ""; renderCmdK(""); $("cmdkInput").focus(); }
   function closeCmdK() { $("cmdkBackdrop").classList.remove("open"); }
   $("btnCmdK").addEventListener("click", openCmdK);
   $("cmdkBackdrop").addEventListener("click", e => { if (e.target === $("cmdkBackdrop")) closeCmdK(); });
   $("cmdkInput").addEventListener("input", e => renderCmdK(e.target.value));
   $("cmdkInput").addEventListener("keydown", e => {
-    if (e.key === "ArrowDown") {
+    if (e.key === "ArrowDown") { e.preventDefault(); cmdkSel = (cmdkSel + 1) % Math.max(1, cmdkItems.length); $("cmdkList").querySelectorAll(".cmdk-item").forEach((el, i) => el.classList.toggle("active", i === cmdkSel)); }
+    else if (e.key === "ArrowUp") { e.preventDefault(); cmdkSel = (cmdkSel - 1 + Math.max(1, cmdkItems.length)) % Math.max(1, cmdkItems.length); $("cmdkList").querySelectorAll(".cmdk-item").forEach((el, i) => el.classList.toggle("active", i === cmdkSel)); }
+    else if (e.key === "Enter" && cmdkItems[cmdkSel]) { e.preventDefault(); const fn = cmdkItems[cmdkSel].run; closeCmdK(); fn(); }
+    else if (e.key === "Escape") closeCmdK();
+  });
+
+  /* Keyboard shortcuts */
+  document.addEventListener("keydown", e => {
+    const mod = e.metaKey || e.ctrlKey;
+    const inField = ["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement?.tagName || "");
+    if (mod && e.key.toLowerCase() === "k") { e.preventDefault(); $("cmdkBackdrop").classList.contains("open") ? closeCmdK() : openCmdK(); }
+    else if (mod && e.key.toLowerCase() === "s") { e.preventDefault(); saveCurrentDoc(); }
+    else if (mod && e.shiftKey && e.key.toLowerCase() === "e") { e.preventDefault(); exportZip("/api/render/zip", "bundle"); }
+    else if (mod && e.key.toLowerCase() === "e") { e.preventDefault(); exportPdf(); }
+    else if (mod && e.key.toLowerCase() === "z" && !inField && editorMode === "visual") {
       e.preventDefault();
-      cmdkSel = (cmdkSel + 1) % Math.max(1, cmdkItems.length);
-      $("cmdkList").querySelectorAll(".cmdk-item").forEach((el, i) => el.classList.toggle("active", i === cmdkSel));
-    } else if (e.key === "ArrowUp") {
-      e.preventDefault();
-      cmdkSel = (cmdkSel - 1 + Math.max(1, cmdkItems.length)) % Math.max(1, cmdkItems.length);
-      $("cmdkList").querySelectorAll(".cmdk-item").forEach((el, i) => el.classList.toggle("active", i === cmdkSel));
-    } else if (e.key === "Enter" && cmdkItems[cmdkSel]) {
-      e.preventDefault();
-      const fn = cmdkItems[cmdkSel].run;
-      closeCmdK();
-      fn();
-    } else if (e.key === "Escape") {
-      closeCmdK();
+      if (e.shiftKey && redoStack.length) {
+        undoStack.push($("editor").value);
+        const nxt = redoStack.pop();
+        $("editor").value = nxt; parsedDoc = parseRdocToBlocks(nxt); renderVisualEditor(); scheduleRender();
+      } else if (!e.shiftKey && undoStack.length > 1) {
+        redoStack.push($("editor").value);
+        const prev = undoStack.pop();
+        $("editor").value = prev; parsedDoc = parseRdocToBlocks(prev); renderVisualEditor(); scheduleRender();
+      }
+    }
+    else if (e.key === "Escape") { closePopovers(null); $("devSheet").classList.remove("open"); $("presenter").classList.remove("open"); closeCmdK(); }
+    else if ($("presenter").classList.contains("open")) {
+      if (e.key === "ArrowRight" || e.key === " ") { e.preventDefault(); $("presNext").click(); }
+      else if (e.key === "ArrowLeft") { e.preventDefault(); $("presPrev").click(); }
+    } else if (!inField && activeTab === "canvas" && lastSlides.length > 1) {
+      if (e.key === "ArrowRight") { e.preventDefault(); selectPage((activePageIdx + 1) % lastSlides.length); }
+      else if (e.key === "ArrowLeft") { e.preventDefault(); selectPage((activePageIdx - 1 + lastSlides.length) % lastSlides.length); }
     }
   });
 
-  document.addEventListener("keydown", e => {
-    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
-      e.preventDefault();
-      $("cmdkBackdrop").classList.contains("open") ? closeCmdK() : openCmdK();
-    } else if ($("presenter").classList.contains("open")) {
-      if (e.key === "ArrowRight" || e.key === " ") { e.preventDefault(); $("presNext").click(); }
-      else if (e.key === "ArrowLeft") { e.preventDefault(); $("presPrev").click(); }
-      else if (e.key === "Escape") { $("presenter").classList.remove("open"); }
-    }
+  window.addEventListener("resize", () => {
+    syncSeg("modeShell", "modeOverlay", "mode", editorMode);
+    syncSeg("outShell", "outOverlay", "tab", activeTab);
   });
 
   async function init() {
-    requestAnimationFrame(() => updateTabClip("pdf"));
-    renderSavedList();
+    requestAnimationFrame(() => {
+      syncSeg("modeShell", "modeOverlay", "mode", "visual");
+      syncSeg("outShell", "outOverlay", "tab", "canvas");
+    });
+    renderSaved();
     try {
       const { data: st } = await apiJson("/api/status");
       hasRattleElf = !!(st.runtime && st.runtime.rattle_elf);
-      if (st.allow_quit && !isNativeMac) $("btnQuit").style.display = "inline-flex";
-      $("engineLabel").textContent = isNativeMac
-        ? "Native macOS App (No Localhost)"
-        : (hasRattleElf ? "Native O3 · Rattle ELF" : "Native O3 Engine");
+      if (hasRattleElf) $("engineSwitchBtn").style.display = "inline-block";
     } catch (_) {}
-    await loadTemplateList();
+    await loadTemplates();
     await loadTemplate("pitch-deck");
-    updateDocStats();
     try {
       const { data: b } = await apiJson("/api/benchmarks");
       $("benchBody").innerHTML = (b.results || []).map(r => {
