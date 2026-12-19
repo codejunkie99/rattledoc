@@ -81,7 +81,7 @@ All five mathematical pillars of the layout and rendering pipeline are formally 
 
 ### macOS Desktop App — 1-Click Installer (Apple Silicon & Intel)
 
-Download **`RattleDoc-macOS-Universal.dmg`** from [**GitHub Releases (`v1.0.0`)**](https://github.com/codejunkie99/rattledoc/releases/latest):
+Download **`RattleDoc-macOS-Universal.dmg`** from [**GitHub Releases (Latest)**](https://github.com/codejunkie99/rattledoc/releases/latest):
 
 1. Double-click **`RattleDoc-macOS-Universal.dmg`** and drag **RattleDoc** into **Applications**.
 2. Right-click **RattleDoc** in Applications → **Open** *(first launch only on unsigned builds)*.
