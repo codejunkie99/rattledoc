@@ -12,7 +12,7 @@ permissions:
 jobs:
   build-macos-universal:
     name: macOS Universal (.dmg + .app.zip)
-    runs-on: macos-14
+    runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
 
@@ -116,7 +116,7 @@ jobs:
           cargo build --release --manifest-path rust-engine/Cargo.toml --target x86_64-pc-windows-msvc
           mkdir -p dist
           cp rust-engine/target/x86_64-pc-windows-msvc/release/rattledoc.exe dist/rattledoc-windows-x64.exe
-          echo '{"template":"invoice"}' | ./dist/rattledoc-windows-x64.exe --rpc /api/render/pdf | grep -q "pdf_base64"
+          MSYS_NO_PATHCONV=1 ./dist/rattledoc-windows-x64.exe --rpc /api/render/pdf <<< '{"template":"invoice"}' | grep -q "pdf_base64"
           ls -lh dist/
 
       - name: Upload Windows artifact
