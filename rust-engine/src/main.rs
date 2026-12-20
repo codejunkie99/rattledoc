@@ -1,8 +1,7 @@
-//! RattleDoc — Single-Binary Verified PDF 1.4, Retina PNG, OOXML PPTX, REST API & MCP Engine
-//! Native O3 cross-platform build (macOS ARM64/Intel, Windows, Linux) mechanically
-//! transpiled from our formally verified Anthropic Rattle crates + 86 AnTT theorems.
+//! RattleDoc — Single-Binary PDF 1.4, Retina PNG, OOXML PPTX, REST API & MCP Engine
+//! Core parser & layout authored in Anthropic Rattle (.rt) · Native O3 cross-platform build (zero deps).
 
-use rattledoc::invoice::build_invoice_from_json;
+use rattledoc::invoice::{build_invoice_from_json, build_statement_from_json};
 use rattledoc::json::parse_json;
 use rattledoc::mcp::{print_mcp_config, run_mcp_stdio};
 use rattledoc::media::BrandKit;
@@ -11,19 +10,21 @@ use rattledoc::server::{self, render_pdf_native, render_pngs_compressed, run_ser
 use rattledoc::templates::{find_template, TEMPLATES};
 use rattledoc::zip::{build_zip, ZipEntry};
 use std::io::{Read, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
-fn read_input(path: &str) -> Result<String, String> {
+fn read_input(path: &str) -> Result<(String, Option<PathBuf>), String> {
     if path == "-" {
         let mut s = String::new();
         std::io::stdin().read_to_string(&mut s).map_err(|e| e.to_string())?;
-        Ok(s)
+        Ok((s, None))
     } else if let Some(tid) = path.strip_prefix("template:") {
         find_template(tid)
-            .map(|t| t.content.to_string())
+            .map(|t| (t.content.to_string(), None))
             .ok_or_else(|| format!("Unknown template '{}'", tid))
     } else {
-        std::fs::read_to_string(path).map_err(|e| format!("Failed to read '{}': {}", path, e))
+        let base_dir = Path::new(path).parent().map(|p| p.to_path_buf());
+        let content = std::fs::read_to_string(path).map_err(|e| format!("Failed to read '{}': {}", path, e))?;
+        Ok((content, base_dir))
     }
 }
 
@@ -42,42 +43,64 @@ fn write_output(path: &str, data: &[u8]) -> Result<(), String> {
     }
 }
 
+fn parse_brand_flags(extra: &[String], base_dir: Option<PathBuf>) -> BrandKit {
+    let mut kit = BrandKit { base_dir, ..Default::default() };
+    let mut i = 0usize;
+    while i < extra.len() {
+        match extra[i].as_str() {
+            "--font" if i + 1 < extra.len() => { kit.font_path = Some(extra[i + 1].clone()); i += 2; }
+            "--watermark" if i + 1 < extra.len() => { kit.watermark = Some(extra[i + 1].clone()); i += 2; }
+            "--theme" if i + 1 < extra.len() => { kit.theme = Some(extra[i + 1].clone()); i += 2; }
+            "--page" if i + 1 < extra.len() => { kit.page = Some(extra[i + 1].clone()); i += 2; }
+            "--accent" if i + 1 < extra.len() => { kit.accent = Some(extra[i + 1].clone()); i += 2; }
+            "--primary" if i + 1 < extra.len() => { kit.primary = Some(extra[i + 1].clone()); i += 2; }
+            "--bg" if i + 1 < extra.len() => { kit.bg = Some(extra[i + 1].clone()); i += 2; }
+            "--footer" if i + 1 < extra.len() => { kit.footer = Some(extra[i + 1].clone()); i += 2; }
+            _ => i += 1,
+        }
+    }
+    kit
+}
+
 fn print_help() {
     println!(
-        r#"RattleDoc 2.0.0 — Formally Verified PDF 1.4, Retina PNG, OOXML PPTX & AI Agent MCP Engine
-Core authored in Anthropic Rattle (.rt) · 86 AnTT proofs · Native O3 binary (zero dependencies)
+        r#"RattleDoc 2.1.0 — Embedded TrueType Unicode PDF 1.4, Retina PNG, OOXML PPTX, REST API & MCP Engine
+Core authored in Anthropic Rattle (.rt) · Zero external dependencies · Native O3 binary
 
 USAGE:
   rattledoc mcp
-      Start the stdio JSON-RPC 2.0 MCP server for Claude Code, Claude Desktop, Cursor & Antigravity
+      Start the stdio JSON-RPC 2.0 MCP server (Claude Code, Claude Desktop, Cursor, Antigravity)
 
   rattledoc mcp-config
       Print copy-pasteable MCP client setup commands & JSON configs
 
   rattledoc serve [--host 127.0.0.1] [--port 18420] [--open] [--allow-quit]
-      Start the multi-threaded commercial REST API (/v1/render/pdf, /v1/render/invoice,
+      Start the multi-threaded REST API (/v1/render/pdf, /v1/render/invoice, /v1/render/statement,
       /v1/render/pptx, /v1/render/png, /v1/render/zip, /v1/openapi.json, /v1/health)
 
-  rattledoc --pdf  <in.rdoc|template:ID|-> <out.pdf|->
-      Render print-ready vector PDF 1.4 (~1-3 ms)
+  rattledoc --pdf <in.rdoc|template:ID|-> <out.pdf|-> [--font F.ttf] [--watermark TEXT] [--theme T] [--page P]
+      Render TrueType Unicode PDF 1.4 (native ₹/€/£/¥, custom .ttf, inline PNG/JPEG, vector QR, watermarks)
 
-  rattledoc --invoice-json <in.json|-> <out.pdf|->
-      Deterministically calculate line totals, GST/tax & discounts from JSON and render invoice PDF
+  rattledoc --invoice-json <in.json|-> <out.pdf|-> [--font F.ttf] [--watermark TEXT]
+      Deterministically calculate GST/tax (CGST+SGST / IGST), HSN/SAC, amount in words & UPI QR invoice PDF
 
-  rattledoc --pptx <in.rdoc|template:ID|-> <out.pptx|->
+  rattledoc --statement-json <in.json|-> <out.pdf|-> [--font F.ttf] [--watermark TEXT]
+      Deterministically compute running ledger balances & render account/billing statement PDF
+
+  rattledoc --pptx <in.rdoc|template:ID|-> <out.pptx|-> [--theme T] [--page P]
       Render PowerPoint / Google Slides OOXML .pptx deck
 
-  rattledoc --png  <in.rdoc|template:ID|-> <out_dir>
+  rattledoc --png <in.rdoc|template:ID|-> <out_dir> [--theme T] [--page P]
       Render DEFLATE-compressed Retina Inter 4.1 PNG slides into <out_dir>
 
-  rattledoc --zip  <in.rdoc|template:ID|-> <out.zip>
+  rattledoc --zip <in.rdoc|template:ID|-> <out.zip>
       Render PDF + compressed PNG slides into a single .zip bundle
 
   rattledoc --both <in.rdoc|template:ID|-> <out.pdf> <out_dir>
       Render both PDF and compressed PNG slides
 
   rattledoc templates
-      List all 8 built-in commercial templates
+      List all 8 built-in executive templates
 
   rattledoc --version | --help
 
@@ -95,11 +118,9 @@ fn main() {
     }
 
     match args[1].as_str() {
-        "--help" | "-h" | "help" => {
-            print_help();
-        }
+        "--help" | "-h" | "help" => print_help(),
         "--version" | "-V" => {
-            println!("rattledoc 2.0.0 (Anthropic Rattle verified core + native O3 CLI/API/MCP engine)");
+            println!("rattledoc 2.1.0 (Rattle .rt core transpiled to native O3 + TrueType Unicode/PNG/JPEG/QR/MCP)");
         }
         "mcp" => {
             if let Err(e) = run_mcp_stdio() {
@@ -107,9 +128,7 @@ fn main() {
                 std::process::exit(1);
             }
         }
-        "mcp-config" => {
-            print_mcp_config();
-        }
+        "mcp-config" => print_mcp_config(),
         "templates" => {
             for t in TEMPLATES {
                 println!("{:<18} {:<26} [{}] {}", t.id, t.name, t.category, t.badge);
@@ -153,97 +172,81 @@ fn main() {
             let mut i = 2usize;
             while i < args.len() {
                 match args[i].as_str() {
-                    "--host" if i + 1 < args.len() => {
-                        host = args[i + 1].clone();
-                        i += 2;
-                    }
-                    "--port" if i + 1 < args.len() => {
-                        port = args[i + 1].parse().unwrap_or(port);
-                        i += 2;
-                    }
-                    "--port-file" if i + 1 < args.len() => {
-                        port_file = Some(args[i + 1].clone());
-                        i += 2;
-                    }
-                    "--open" => {
-                        open_browser = true;
-                        i += 1;
-                    }
-                    "--allow-quit" => {
-                        allow_quit = true;
-                        i += 1;
-                    }
+                    "--host" if i + 1 < args.len() => { host = args[i + 1].clone(); i += 2; }
+                    "--port" if i + 1 < args.len() => { port = args[i + 1].parse().unwrap_or(port); i += 2; }
+                    "--port-file" if i + 1 < args.len() => { port_file = Some(args[i + 1].clone()); i += 2; }
+                    "--open" => { open_browser = true; i += 1; }
+                    "--allow-quit" => { allow_quit = true; i += 1; }
                     _ => i += 1,
                 }
             }
-            if let Err(e) = run_server(ServerConfig {
-                host,
-                port,
-                allow_quit,
-                port_file,
-                open_browser,
-            }) {
+            if let Err(e) = run_server(ServerConfig { host, port, allow_quit, port_file, open_browser }) {
                 eprintln!("error: {}", e);
                 std::process::exit(1);
             }
         }
         "--pdf" if args.len() >= 4 => {
-            let kit = BrandKit::default();
             match read_input(&args[2]) {
-                Ok(rdoc) => {
+                Ok((rdoc, base_dir)) => {
+                    let kit = parse_brand_flags(&args[4..], base_dir);
                     let (bytes, _ms) = render_pdf_native(&rdoc, &kit);
                     if let Err(e) = write_output(&args[3], &bytes) {
                         eprintln!("error: {}", e);
                         std::process::exit(1);
                     }
                 }
-                Err(e) => {
-                    eprintln!("error: {}", e);
-                    std::process::exit(1);
-                }
+                Err(e) => { eprintln!("error: {}", e); std::process::exit(1); }
             }
         }
         "--invoice-json" if args.len() >= 4 => {
             match read_input(&args[2]) {
-                Ok(raw_json) => match parse_json(&raw_json).and_then(|v| build_invoice_from_json(&v)) {
+                Ok((raw_json, base_dir)) => match parse_json(&raw_json).and_then(|v| build_invoice_from_json(&v)) {
                     Ok(computed) => {
-                        let (bytes, _ms) = render_pdf_native(&computed.rdoc, &BrandKit::default());
+                        let kit = parse_brand_flags(&args[4..], base_dir);
+                        let (bytes, _ms) = render_pdf_native(&computed.rdoc, &kit);
                         if let Err(e) = write_output(&args[3], &bytes) {
                             eprintln!("error: {}", e);
                             std::process::exit(1);
                         }
                     }
-                    Err(e) => {
-                        eprintln!("error: {}", e);
-                        std::process::exit(1);
-                    }
+                    Err(e) => { eprintln!("error: {}", e); std::process::exit(1); }
                 },
-                Err(e) => {
-                    eprintln!("error: {}", e);
-                    std::process::exit(1);
-                }
+                Err(e) => { eprintln!("error: {}", e); std::process::exit(1); }
+            }
+        }
+        "--statement-json" if args.len() >= 4 => {
+            match read_input(&args[2]) {
+                Ok((raw_json, base_dir)) => match parse_json(&raw_json).and_then(|v| build_statement_from_json(&v)) {
+                    Ok(computed) => {
+                        let kit = parse_brand_flags(&args[4..], base_dir);
+                        let (bytes, _ms) = render_pdf_native(&computed.rdoc, &kit);
+                        if let Err(e) = write_output(&args[3], &bytes) {
+                            eprintln!("error: {}", e);
+                            std::process::exit(1);
+                        }
+                    }
+                    Err(e) => { eprintln!("error: {}", e); std::process::exit(1); }
+                },
+                Err(e) => { eprintln!("error: {}", e); std::process::exit(1); }
             }
         }
         "--pptx" if args.len() >= 4 => {
-            let kit = BrandKit::default();
             match read_input(&args[2]) {
-                Ok(rdoc) => {
+                Ok((rdoc, base_dir)) => {
+                    let kit = parse_brand_flags(&args[4..], base_dir);
                     let (bytes, _slides, _ms) = render_pptx_native(&rdoc, &kit);
                     if let Err(e) = write_output(&args[3], &bytes) {
                         eprintln!("error: {}", e);
                         std::process::exit(1);
                     }
                 }
-                Err(e) => {
-                    eprintln!("error: {}", e);
-                    std::process::exit(1);
-                }
+                Err(e) => { eprintln!("error: {}", e); std::process::exit(1); }
             }
         }
         "--png" if args.len() >= 4 => {
-            let kit = BrandKit::default();
             match read_input(&args[2]) {
-                Ok(rdoc) => {
+                Ok((rdoc, base_dir)) => {
+                    let kit = parse_brand_flags(&args[4..], base_dir);
                     if let Err(e) = std::fs::create_dir_all(&args[3]) {
                         eprintln!("error creating dir '{}': {}", args[3], e);
                         std::process::exit(1);
@@ -257,16 +260,13 @@ fn main() {
                         }
                     }
                 }
-                Err(e) => {
-                    eprintln!("error: {}", e);
-                    std::process::exit(1);
-                }
+                Err(e) => { eprintln!("error: {}", e); std::process::exit(1); }
             }
         }
         "--zip" if args.len() >= 4 => {
-            let kit = BrandKit::default();
             match read_input(&args[2]) {
-                Ok(rdoc) => {
+                Ok((rdoc, base_dir)) => {
+                    let kit = parse_brand_flags(&args[4..], base_dir);
                     let (pdf_bytes, _) = render_pdf_native(&rdoc, &kit);
                     let (slides, _) = render_pngs_compressed(&rdoc, &kit);
                     let mut entries: Vec<ZipEntry<'_>> = Vec::with_capacity(slides.len() + 1);
@@ -280,16 +280,13 @@ fn main() {
                         std::process::exit(1);
                     }
                 }
-                Err(e) => {
-                    eprintln!("error: {}", e);
-                    std::process::exit(1);
-                }
+                Err(e) => { eprintln!("error: {}", e); std::process::exit(1); }
             }
         }
         "--both" if args.len() >= 5 => {
-            let kit = BrandKit::default();
             match read_input(&args[2]) {
-                Ok(rdoc) => {
+                Ok((rdoc, base_dir)) => {
+                    let kit = parse_brand_flags(&args[5..], base_dir);
                     let (pdf_bytes, _) = render_pdf_native(&rdoc, &kit);
                     if let Err(e) = write_output(&args[3], &pdf_bytes) {
                         eprintln!("error: {}", e);
@@ -308,10 +305,7 @@ fn main() {
                         }
                     }
                 }
-                Err(e) => {
-                    eprintln!("error: {}", e);
-                    std::process::exit(1);
-                }
+                Err(e) => { eprintln!("error: {}", e); std::process::exit(1); }
             }
         }
         _ => {

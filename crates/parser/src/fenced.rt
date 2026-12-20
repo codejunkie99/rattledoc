@@ -1,7 +1,7 @@
 use alloc::vec::Vec;
 use model::{
-    Align, Block, CalloutKind, ChartBar, ChartKind, Document, FontId, KpiItem, KpiTone, Rgb,
-    SpanRange, TextSlice, TotalRow,
+    Align, Block, CalloutKind, ChartBar, ChartKind, Document, FontId, KpiItem, KpiTone,
+    ProgressItem, Rgb, SignatureParty, SpanRange, TextSlice, TimelineItem, TotalRow,
 };
 use crate::inline::parse_inline_spans;
 use crate::util::{
@@ -638,5 +638,284 @@ pub fn parse_totals(doc: &mut Document, input: &[u8], start: usize, to_col: bool
             },
         );
     }
+    cur
+}
+
+pub fn parse_progress(doc: &mut Document, input: &[u8], start: usize, to_col: bool) -> usize {
+    let items_start = doc.progress_items.len() as u32;
+    let mut title = TextSlice::EMPTY;
+    let mut count: u32 = 0;
+    let mut cur = start;
+
+    while cur < input.len() {
+        let ls = next_line(input, cur);
+        let t = trim_slice(&input[ls.start..ls.end]);
+        if eq_bytes(t, b":::") {
+            cur = ls.next;
+            break;
+        }
+        if is_fence_line(t) {
+            break;
+        }
+        if t.len() > 0 {
+            let p = split_pipes_4(t);
+            if p.count >= 2 && count < 10 {
+                let r0 = p.parts[0];
+                let r1 = p.parts[1];
+                let label = doc.text.push_ascii_sanitized(&t[r0.start..r0.end]);
+                let vp = parse_u32_strict(&t[r1.start..r1.end], 1000000);
+                let value = if vp.valid && !vp.is_neg { vp.val } else { 0 };
+                let mut max_val: u32 = 100;
+                if p.count >= 3 {
+                    let r2 = p.parts[2];
+                    let mp = parse_u32_strict(&t[r2.start..r2.end], 1000000);
+                    if mp.valid && !mp.is_neg && mp.val > 0 {
+                        max_val = mp.val;
+                    }
+                }
+                let mut right_label = TextSlice::EMPTY;
+                let mut has_color = false;
+                let mut color = Rgb::BLACK;
+                if p.count >= 4 {
+                    let r3 = p.parts[3];
+                    let s3 = &t[r3.start..r3.end];
+                    let hex = parse_hex_rgb(s3);
+                    if hex.valid {
+                        has_color = true;
+                        color = hex.color;
+                    } else {
+                        right_label = doc.text.push_ascii_sanitized(s3);
+                    }
+                }
+                doc.progress_items.push(ProgressItem {
+                    label,
+                    value,
+                    max_val,
+                    right_label,
+                    has_color,
+                    color,
+                });
+                count += 1;
+            } else {
+                let kv = split_key_val(t);
+                if kv.found {
+                    let k = &t[kv.k_start..kv.k_end];
+                    let v = &t[kv.v_start..kv.v_end];
+                    if eq_ci(k, b"title") {
+                        title = doc.text.push_ascii_sanitized(v);
+                    }
+                }
+            }
+        }
+        cur = ls.next;
+    }
+
+    let items_len = (doc.progress_items.len() as u32) - items_start;
+    if items_len > 0 {
+        emit_block(
+            doc,
+            to_col,
+            Block::Progress {
+                title,
+                items_start,
+                items_len,
+            },
+        );
+    }
+    cur
+}
+
+pub fn parse_timeline(doc: &mut Document, input: &[u8], start: usize, to_col: bool) -> usize {
+    let items_start = doc.timeline_items.len() as u32;
+    let mut title = TextSlice::EMPTY;
+    let mut count: u32 = 0;
+    let mut cur = start;
+
+    while cur < input.len() {
+        let ls = next_line(input, cur);
+        let t = trim_slice(&input[ls.start..ls.end]);
+        if eq_bytes(t, b":::") {
+            cur = ls.next;
+            break;
+        }
+        if is_fence_line(t) {
+            break;
+        }
+        if t.len() > 0 {
+            let p = split_pipes_4(t);
+            if p.count >= 2 && count < 12 {
+                let r0 = p.parts[0];
+                let r1 = p.parts[1];
+                let date = doc.text.push_ascii_sanitized(&t[r0.start..r0.end]);
+                let item_title = doc.text.push_ascii_sanitized(&t[r1.start..r1.end]);
+                let detail = if p.count >= 3 {
+                    let r2 = p.parts[2];
+                    doc.text.push_ascii_sanitized(&t[r2.start..r2.end])
+                } else {
+                    TextSlice::EMPTY
+                };
+                doc.timeline_items.push(TimelineItem {
+                    date,
+                    title: item_title,
+                    detail,
+                });
+                count += 1;
+            } else {
+                let kv = split_key_val(t);
+                if kv.found {
+                    let k = &t[kv.k_start..kv.k_end];
+                    let v = &t[kv.v_start..kv.v_end];
+                    if eq_ci(k, b"title") {
+                        title = doc.text.push_ascii_sanitized(v);
+                    }
+                }
+            }
+        }
+        cur = ls.next;
+    }
+
+    let items_len = (doc.timeline_items.len() as u32) - items_start;
+    if items_len > 0 {
+        emit_block(
+            doc,
+            to_col,
+            Block::Timeline {
+                title,
+                items_start,
+                items_len,
+            },
+        );
+    }
+    cur
+}
+
+pub fn parse_signature(doc: &mut Document, input: &[u8], start: usize, to_col: bool) -> usize {
+    let empty_party = SignatureParty {
+        name: TextSlice::EMPTY,
+        role: TextSlice::EMPTY,
+        date: TextSlice::EMPTY,
+    };
+    let mut left = empty_party;
+    let mut right = empty_party;
+    let mut has_left = false;
+    let mut has_right = false;
+    let mut cur = start;
+
+    while cur < input.len() {
+        let ls = next_line(input, cur);
+        let t = trim_slice(&input[ls.start..ls.end]);
+        if eq_bytes(t, b":::") {
+            cur = ls.next;
+            break;
+        }
+        if is_fence_line(t) {
+            break;
+        }
+        if t.len() > 0 {
+            let p = split_pipes_4(t);
+            let r0 = p.parts[0];
+            let party = SignatureParty {
+                name: doc.text.push_ascii_sanitized(&t[r0.start..r0.end]),
+                role: if p.count >= 2 {
+                    let r1 = p.parts[1];
+                    doc.text.push_ascii_sanitized(&t[r1.start..r1.end])
+                } else {
+                    TextSlice::EMPTY
+                },
+                date: if p.count >= 3 {
+                    let r2 = p.parts[2];
+                    doc.text.push_ascii_sanitized(&t[r2.start..r2.end])
+                } else {
+                    TextSlice::EMPTY
+                },
+            };
+            if !has_left {
+                left = party;
+                has_left = true;
+            } else if !has_right {
+                right = party;
+                has_right = true;
+            }
+        }
+        cur = ls.next;
+    }
+
+    if has_left {
+        emit_block(
+            doc,
+            to_col,
+            Block::Signature {
+                left,
+                right,
+                has_right,
+            },
+        );
+    }
+    cur
+}
+
+pub fn parse_media_slot(doc: &mut Document, input: &[u8], start: usize, to_col: bool) -> usize {
+    let mut slot_id: u32 = 0;
+    let mut width_cpt: u32 = 24000;
+    let mut height_cpt: u32 = 14000;
+    let mut align = Align::Center;
+    let mut caption = TextSlice::EMPTY;
+    let mut cur = start;
+
+    while cur < input.len() {
+        let ls = next_line(input, cur);
+        let t = trim_slice(&input[ls.start..ls.end]);
+        if eq_bytes(t, b":::") {
+            cur = ls.next;
+            break;
+        }
+        if is_fence_line(t) {
+            break;
+        }
+        let kv = split_key_val(t);
+        if kv.found {
+            let k = &t[kv.k_start..kv.k_end];
+            let v = &t[kv.v_start..kv.v_end];
+            if eq_ci(k, b"id") {
+                let p = parse_u32_strict(v, 100000);
+                if p.valid && !p.is_neg {
+                    slot_id = p.val;
+                }
+            } else if eq_ci(k, b"width") {
+                let p = parse_u32_strict(v, 2000);
+                if p.valid && !p.is_neg && p.val >= 20 {
+                    width_cpt = p.val * 100;
+                }
+            } else if eq_ci(k, b"height") {
+                let p = parse_u32_strict(v, 2000);
+                if p.valid && !p.is_neg && p.val >= 20 {
+                    height_cpt = p.val * 100;
+                }
+            } else if eq_ci(k, b"align") {
+                if eq_ci(v, b"left") {
+                    align = Align::Left;
+                } else if eq_ci(v, b"right") {
+                    align = Align::Right;
+                } else {
+                    align = Align::Center;
+                }
+            } else if eq_ci(k, b"caption") {
+                caption = doc.text.push_ascii_sanitized(v);
+            }
+        }
+        cur = ls.next;
+    }
+
+    emit_block(
+        doc,
+        to_col,
+        Block::MediaSlot {
+            slot_id,
+            width_cpt,
+            height_cpt,
+            align,
+            caption,
+        },
+    );
     cur
 }

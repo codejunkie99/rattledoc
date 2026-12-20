@@ -4,16 +4,15 @@
 //! - Full embedded Emil Kowalski Liquid Glass Studio UI + Blue App Icon (zero external files needed)
 
 use crate::deflate::encode_png_compressed;
-use crate::hd_render::render_scene_hd;
-use crate::invoice::build_invoice_from_json;
-use crate::json::{escape_json, parse_flat_object, parse_json};
-use crate::media::{
-    apply_brand_kit, base64_decode, base64_encode, inject_jpeg_logo_into_pdf, parse_jpeg,
-    preprocess_markdown_links, BrandKit,
-};
+use crate::hd_render::render_scene_hd_rich;
+use crate::img_embed::extract_rich_content;
+use crate::invoice::{build_invoice_from_json, build_statement_from_json};
+use crate::json::{escape_json, parse_flat_object, parse_json, JsonValue};
+use crate::media::{apply_brand_kit, base64_encode, preprocess_markdown_links, BrandKit};
 use crate::pptx::render_pptx_native;
-use crate::rt_core::{layout, model::Rgb, parser, pdf, png};
+use crate::rt_core::{layout, model::Rgb, parser, png};
 use crate::templates::{find_template, TEMPLATES};
+use crate::ttf_pdf::emit_rich_pdf;
 use crate::zip::{build_zip, ZipEntry};
 
 use std::collections::HashMap;
@@ -98,14 +97,7 @@ pub fn handle_local_rpc(path: &str, body: &[u8]) -> (&'static str, Vec<u8>) {
                     } else {
                         String::new()
                     };
-                    let kit = BrandKit {
-                        theme: map.get("theme").cloned().filter(|s| !s.is_empty()),
-                        page: map.get("page").cloned().filter(|s| !s.is_empty()),
-                        primary: map.get("primary").cloned().filter(|s| !s.is_empty()),
-                        accent: map.get("accent").cloned().filter(|s| !s.is_empty()),
-                        footer: map.get("footer").cloned().filter(|s| !s.is_empty()),
-                        logo_base64: map.get("logo_base64").cloned().filter(|s| !s.is_empty()),
-                    };
+                    let kit = brand_kit_from_map(&map);
                     let eng = map.get("engine").cloned().unwrap_or_else(|| "native".to_string());
                     (rdoc, kit, eng)
                 }
@@ -256,30 +248,66 @@ fn find_rattle_elf() -> Option<PathBuf> {
     None
 }
 
+fn brand_kit_from_map(map: &HashMap<String, String>) -> BrandKit {
+    let get_s = |k: &str| map.get(k).cloned().filter(|s| !s.is_empty());
+    BrandKit {
+        theme: get_s("theme"),
+        page: get_s("page"),
+        primary: get_s("primary"),
+        accent: get_s("accent"),
+        bg: get_s("bg"),
+        surface: get_s("surface"),
+        text: get_s("text"),
+        muted: get_s("muted"),
+        border: get_s("border"),
+        footer: get_s("footer"),
+        watermark: get_s("watermark"),
+        font_path: get_s("font_path").or_else(|| get_s("font")),
+        logo_base64: get_s("logo_base64"),
+        base_dir: None,
+    }
+}
+
+fn brand_kit_from_json(v: &JsonValue) -> BrandKit {
+    let get_s = |k: &str| v.get(k).and_then(|x| x.as_str()).filter(|s| !s.is_empty()).map(String::from);
+    BrandKit {
+        theme: get_s("theme"),
+        page: get_s("page"),
+        primary: get_s("primary"),
+        accent: get_s("accent"),
+        bg: get_s("bg"),
+        surface: get_s("surface"),
+        text: get_s("text"),
+        muted: get_s("muted"),
+        border: get_s("border"),
+        footer: get_s("footer"),
+        watermark: get_s("watermark"),
+        font_path: get_s("font_path").or_else(|| get_s("font")),
+        logo_base64: get_s("logo_base64"),
+        base_dir: None,
+    }
+}
+
 pub fn render_pdf_native(rdoc: &str, kit: &BrandKit) -> (Vec<u8>, f64) {
     let t0 = Instant::now();
     let branded = apply_brand_kit(rdoc, kit);
-    let (clean_rdoc, _links) = preprocess_markdown_links(&branded);
-    let doc = parser::parse_document(clean_rdoc.as_bytes());
+    let (link_clean, links) = preprocess_markdown_links(&branded);
+    let (rich_rdoc, mut assets) = extract_rich_content(
+        &link_clean,
+        kit.base_dir.as_deref(),
+        kit.font_path.as_deref(),
+        kit.watermark.as_deref(),
+        kit.logo_base64.as_deref(),
+    );
+    assets.links = links;
+    let doc = parser::parse_document(rich_rdoc.as_bytes());
+    let doc_wm = if !doc.meta.watermark.is_empty() {
+        Some(String::from_utf8_lossy(doc.text.slice(doc.meta.watermark)).into_owned())
+    } else {
+        None
+    };
     let dl = layout::layout_document(&doc);
-    let mut pdf_bytes = pdf::emit_pdf(&dl);
-
-    // Optional company JPEG logo embedding on Page 1
-    if let Some(ref b64) = kit.logo_base64 {
-        if !b64.is_empty() {
-            if let Some(raw) = base64_decode(b64) {
-                if let Some(logo) = parse_jpeg(&raw) {
-                    let (pw, ph) = if let Some(p0) = dl.pages.first() {
-                        (p0.width as f32 / 100.0, p0.height as f32 / 100.0)
-                    } else {
-                        (595.28, 841.89)
-                    };
-                    pdf_bytes = inject_jpeg_logo_into_pdf(pdf_bytes, &logo, pw, ph);
-                }
-            }
-        }
-    }
-
+    let pdf_bytes = emit_rich_pdf(&dl, &assets, doc_wm.as_deref());
     let ms = t0.elapsed().as_secs_f64() * 1000.0;
     (pdf_bytes, ms)
 }
@@ -309,8 +337,15 @@ pub fn render_pdf_via_rattle_elf(elf: &PathBuf, rdoc: &str, kit: &BrandKit) -> R
 pub fn render_pngs_compressed(rdoc: &str, kit: &BrandKit) -> (Vec<(String, Vec<u8>)>, f64) {
     let t0 = Instant::now();
     let branded = apply_brand_kit(rdoc, kit);
-    let (clean_rdoc, _links) = preprocess_markdown_links(&branded);
-    let doc = parser::parse_document(clean_rdoc.as_bytes());
+    let (link_clean, _links) = preprocess_markdown_links(&branded);
+    let (rich_rdoc, assets) = extract_rich_content(
+        &link_clean,
+        kit.base_dir.as_deref(),
+        kit.font_path.as_deref(),
+        kit.watermark.as_deref(),
+        kit.logo_base64.as_deref(),
+    );
+    let doc = parser::parse_document(rich_rdoc.as_bytes());
     let dl = layout::layout_document(&doc);
 
     let mut slides = Vec::with_capacity(dl.pages.len().max(1));
@@ -322,7 +357,7 @@ pub fn render_pngs_compressed(rdoc: &str, kit: &BrandKit) -> (Vec<(String, Vec<u
         for (idx, page) in dl.pages.iter().enumerate() {
             let (w, h) = png::default_pixel_dims(page);
             let mut canvas = png::canvas::Canvas::new(w, h, page.bg);
-            render_scene_hd(&mut canvas, page, &dl.text);
+            render_scene_hd_rich(&mut canvas, page, &dl.text, &assets);
             let bytes = encode_png_compressed(canvas.w, canvas.h, &canvas.pixels);
             slides.push((format!("slide_{:02}.png", idx + 1), bytes));
         }
@@ -343,8 +378,15 @@ pub struct RenderedPage {
 pub fn render_pages_rgba(rdoc: &str, kit: &BrandKit) -> (Vec<RenderedPage>, f64) {
     let t0 = Instant::now();
     let branded = apply_brand_kit(rdoc, kit);
-    let (clean_rdoc, _links) = preprocess_markdown_links(&branded);
-    let doc = parser::parse_document(clean_rdoc.as_bytes());
+    let (link_clean, _links) = preprocess_markdown_links(&branded);
+    let (rich_rdoc, assets) = extract_rich_content(
+        &link_clean,
+        kit.base_dir.as_deref(),
+        kit.font_path.as_deref(),
+        kit.watermark.as_deref(),
+        kit.logo_base64.as_deref(),
+    );
+    let doc = parser::parse_document(rich_rdoc.as_bytes());
     let dl = layout::layout_document(&doc);
 
     let mut pages = Vec::with_capacity(dl.pages.len().max(1));
@@ -359,7 +401,7 @@ pub fn render_pages_rgba(rdoc: &str, kit: &BrandKit) -> (Vec<RenderedPage>, f64)
         for page in &dl.pages {
             let (w, h) = png::default_pixel_dims(page);
             let mut canvas = png::canvas::Canvas::new(w, h, page.bg);
-            render_scene_hd(&mut canvas, page, &dl.text);
+            render_scene_hd_rich(&mut canvas, page, &dl.text, &assets);
             let mut rgba = Vec::with_capacity((canvas.w as usize) * (canvas.h as usize) * 4);
             for rgb in canvas.pixels.chunks_exact(3) {
                 rgba.extend_from_slice(&[rgb[0], rgb[1], rgb[2], 255]);
@@ -522,7 +564,7 @@ fn handle_conn(mut stream: TcpStream, ip: &str, state: &AppState) {
                 let up = state.started_at.elapsed().as_secs();
                 let elf_avail = state.rattle_elf.is_some();
                 let j = format!(
-                    r#"{{"ok":true,"version":"2.0.0","uptime_secs":{},"engines":{{"native":true,"rattle_elf":{},"mcp":true,"pptx":true,"invoice_json":true}},"auth_required":{}}}"#,
+                    r#"{{"ok":true,"version":"2.1.0","uptime_secs":{},"engines":{{"native":true,"rattle_elf":{},"mcp":true,"pptx":true,"invoice_json":true,"statement_json":true,"truetype_unicode":true,"images":true,"qr":true}},"auth_required":{}}}"#,
                     up, elf_avail, !state.api_keys.is_empty()
                 );
                 send_json(&mut stream, 200, &j);
@@ -638,14 +680,7 @@ fn handle_conn(mut stream: TcpStream, ip: &str, state: &AppState) {
                     return;
                 }
             };
-            let kit = BrandKit {
-                theme: parsed.get("theme").and_then(|v| v.as_str()).filter(|s| !s.is_empty()).map(String::from),
-                page: parsed.get("page").and_then(|v| v.as_str()).filter(|s| !s.is_empty()).map(String::from),
-                primary: parsed.get("primary").and_then(|v| v.as_str()).filter(|s| !s.is_empty()).map(String::from),
-                accent: parsed.get("accent").and_then(|v| v.as_str()).filter(|s| !s.is_empty()).map(String::from),
-                footer: parsed.get("footer").and_then(|v| v.as_str()).filter(|s| !s.is_empty()).map(String::from),
-                logo_base64: parsed.get("logo_base64").and_then(|v| v.as_str()).filter(|s| !s.is_empty()).map(String::from),
-            };
+            let kit = brand_kit_from_json(&parsed);
             let (pdf_bytes, ms) = render_pdf_native(&computed.rdoc, &kit);
             let ms_str = format!("{:.2}", ms);
             let total_str = format!("{:.2}", computed.total);
@@ -674,6 +709,52 @@ fn handle_conn(mut stream: TcpStream, ip: &str, state: &AppState) {
             return;
         }
 
+        // Structured JSON -> deterministic Account / Billing Statement PDF endpoint
+        if path == "/api/render/statement" || path == "/v1/render/statement" {
+            let parsed = match parse_json(&body_str) {
+                Ok(v) => v,
+                Err(e) => {
+                    send_json(&mut stream, 400, &format!(r#"{{"error":"Invalid JSON: {}"}}"#, escape_json(e)));
+                    return;
+                }
+            };
+            let computed = match build_statement_from_json(&parsed) {
+                Ok(c) => c,
+                Err(e) => {
+                    send_json(&mut stream, 400, &format!(r#"{{"error":"{}"}}"#, escape_json(e)));
+                    return;
+                }
+            };
+            let kit = brand_kit_from_json(&parsed);
+            let (pdf_bytes, ms) = render_pdf_native(&computed.rdoc, &kit);
+            let ms_str = format!("{:.2}", ms);
+            let close_str = format!("{:.2}", computed.closing_balance);
+            if query.contains("json=1") {
+                let j = format!(
+                    r#"{{"ok":true,"elapsed_ms":{:.2},"size_bytes":{},"currency":"{}","transactions":{},"opening_balance":{:.2},"total_debits":{:.2},"total_credits":{:.2},"closing_balance":{:.2},"pdf_base64":"{}"}}"#,
+                    ms,
+                    pdf_bytes.len(),
+                    computed.currency_code,
+                    computed.tx_count,
+                    computed.opening_balance,
+                    computed.total_debits,
+                    computed.total_credits,
+                    computed.closing_balance,
+                    base64_encode(&pdf_bytes)
+                );
+                send_json(&mut stream, 200, &j);
+            } else {
+                let extra = [
+                    ("X-Render-Time-Ms", ms_str.as_str()),
+                    ("X-Closing-Balance", close_str.as_str()),
+                    ("X-Statement-Currency", computed.currency_code.as_str()),
+                    ("Content-Disposition", "inline; filename=\"statement.pdf\""),
+                ];
+                send_response(&mut stream, 200, "OK", "application/pdf", &pdf_bytes, &extra);
+            }
+            return;
+        }
+
         let ctype = headers.get("content-type").map(|s| s.as_str()).unwrap_or("");
         let (rdoc, kit, engine_pref) = if ctype.contains("application/json") || body_str.trim_start().starts_with('{') {
             match parse_flat_object(&body_str) {
@@ -685,14 +766,7 @@ fn handle_conn(mut stream: TcpStream, ip: &str, state: &AppState) {
                     } else {
                         String::new()
                     };
-                    let kit = BrandKit {
-                        theme: map.get("theme").cloned().filter(|s| !s.is_empty()),
-                        page: map.get("page").cloned().filter(|s| !s.is_empty()),
-                        primary: map.get("primary").cloned().filter(|s| !s.is_empty()),
-                        accent: map.get("accent").cloned().filter(|s| !s.is_empty()),
-                        footer: map.get("footer").cloned().filter(|s| !s.is_empty()),
-                        logo_base64: map.get("logo_base64").cloned().filter(|s| !s.is_empty()),
-                    };
+                    let kit = brand_kit_from_map(&map);
                     let eng = map.get("engine").cloned().unwrap_or_else(|| "native".to_string());
                     (rdoc, kit, eng)
                 }
@@ -826,7 +900,7 @@ fn handle_conn(mut stream: TcpStream, ip: &str, state: &AppState) {
     send_json(&mut stream, 404, r#"{"error":"Endpoint not found"}"#);
 }
 
-const OPENAPI_SPEC_JSON: &str = r#"{"openapi":"3.1.0","info":{"title":"RattleDoc Document & Slide Engine API","version":"2.0.0","description":"Zero-Chrome, formally verified PDF 1.4, Retina PNG, OOXML PPTX, and structured invoice engine for AI agents and SaaS backends."},"paths":{"/v1/health":{"get":{"summary":"Health & capabilities check"}},"/v1/templates":{"get":{"summary":"List all 8 built-in executive templates"}},"/v1/render/pdf":{"post":{"summary":"Render .rdoc or template to vector PDF 1.4 (~1-3 ms)"}},"/v1/render/invoice":{"post":{"summary":"Deterministically calculate totals/GST/discounts from structured JSON and render invoice PDF"}},"/v1/render/pptx":{"post":{"summary":"Render .rdoc slide deck to PowerPoint/Google Slides .pptx"}},"/v1/render/png":{"post":{"summary":"Render Retina Inter 4.1 PNG slides (JSON data URLs or ?format=zip)"}},"/v1/render/zip":{"post":{"summary":"Render PDF + PNG slide deck bundle (.zip)"}}}}"#;
+const OPENAPI_SPEC_JSON: &str = r#"{"openapi":"3.1.0","info":{"title":"RattleDoc Document & Slide Engine API","version":"2.1.0","description":"Zero-Chrome TrueType Unicode PDF 1.4, Retina PNG, OOXML PPTX, GST Invoice, and Account Statement engine. Core layout authored in Anthropic Rattle (.rt), compiled to native O3 binary."},"paths":{"/v1/health":{"get":{"summary":"Health & capabilities check"}},"/v1/templates":{"get":{"summary":"List all 8 built-in executive templates"}},"/v1/render/pdf":{"post":{"summary":"Render .rdoc or template to TrueType Unicode PDF 1.4 (custom .ttf, PNG/JPEG, QR, watermarks)"}},"/v1/render/invoice":{"post":{"summary":"Deterministically calculate GST (CGST+SGST/IGST), HSN/SAC, amount in words & UPI QR invoice PDF"}},"/v1/render/statement":{"post":{"summary":"Deterministically calculate running ledger balances & render account/billing statement PDF"}},"/v1/render/pptx":{"post":{"summary":"Render .rdoc slide deck to PowerPoint/Google Slides .pptx"}},"/v1/render/png":{"post":{"summary":"Render Retina Inter 4.1 PNG slides (JSON data URLs or ?format=zip)"}},"/v1/render/zip":{"post":{"summary":"Render PDF + PNG slide deck bundle (.zip)"}}}}"#;
 
 fn send_json(stream: &mut TcpStream, status: u16, json: &str) {
     let reason = match status {

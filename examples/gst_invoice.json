@@ -1,0 +1,33 @@
+{
+  "invoice_number": "INV-IND-2026-108",
+  "currency": "INR",
+  "issued": "2026-12-20",
+  "due": "2027-01-05",
+  "terms": "Net 15 · UPI / NEFT",
+  "from": "Arnav Studio Pvt. Ltd.; Bengaluru, KA 560038; billing@arnav.dev",
+  "to": "KiteWorks FinTech Pvt. Ltd.; Bengaluru, KA 560001; ap@kiteworks.in",
+  "gstin": "29AABCA1234F1Z5",
+  "buyer_gstin": "29BBBCK9876E1Z2",
+  "place_of_supply": "Karnataka (29)",
+  "gst_mode": "intra",
+  "upi_id": "arnavstudio@icici",
+  "signatory": "Arnav Das",
+  "watermark": "PAID",
+  "discount_pct": 5,
+  "tax_pct": 18,
+  "items": [
+    {
+      "description": "AI Agent PDF Engine Enterprise License",
+      "hsn": "998314",
+      "qty": 1,
+      "unit_price": 95000
+    },
+    {
+      "description": "Custom MCP Server & Webhook Integration",
+      "hsn": "998313",
+      "qty": 2,
+      "unit_price": 20000
+    }
+  ],
+  "notes": "Thank you for your business!"
+}

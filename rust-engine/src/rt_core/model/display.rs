@@ -115,6 +115,13 @@ pub enum DisplayOp {
         color: Rgb,
         text: TextSlice,
     },
+    MediaBox {
+        x: u32,
+        y: u32,
+        w: u32,
+        h: u32,
+        slot_id: u32,
+    },
 }
 
 

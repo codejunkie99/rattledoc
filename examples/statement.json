@@ -1,0 +1,36 @@
+{
+  "title": "Monthly Treasury Statement",
+  "issuer": "KiteWorks Treasury",
+  "account_name": "Arnav Studio Pvt. Ltd.",
+  "account_number": "KW-9940-8821",
+  "period": "2026-12-01 – 2026-12-31",
+  "currency": "INR",
+  "opening_balance": 250000.0,
+  "watermark": "VERIFIED",
+  "transactions": [
+    {
+      "date": "2026-12-03",
+      "description": "Client Retainer — Acme Corp",
+      "reference": "NEFT-8812",
+      "credit": 180000.0
+    },
+    {
+      "date": "2026-12-10",
+      "description": "Cloud GPU & Bare Metal",
+      "reference": "ACH-4401",
+      "debit": 42500.0
+    },
+    {
+      "date": "2026-12-18",
+      "description": "GST Settlement Q3",
+      "reference": "CHLN-901",
+      "debit": 31200.0
+    },
+    {
+      "date": "2026-12-20",
+      "description": "Enterprise License — KiteWorks",
+      "reference": "UPI-108",
+      "credit": 151335.0
+    }
+  ]
+}

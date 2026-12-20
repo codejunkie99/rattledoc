@@ -1,7 +1,7 @@
 //! Zero-dependency Model Context Protocol (MCP) JSON-RPC 2.0 stdio server (`rattledoc mcp`).
 //! Compatible with Claude Desktop, Claude Code (`claude mcp add`), Cursor, Windsurf, and Antigravity.
 
-use crate::invoice::build_invoice_from_json;
+use crate::invoice::{build_invoice_from_json, build_statement_from_json};
 use crate::json::{escape_json, parse_json, JsonValue};
 use crate::media::{base64_encode, BrandKit};
 use crate::pptx::render_pptx_native;
@@ -15,13 +15,13 @@ use std::path::Path;
 use std::process::Command;
 
 const SERVER_NAME: &str = "rattledoc";
-const SERVER_VERSION: &str = "2.0.0";
+const SERVER_VERSION: &str = "2.1.0";
 const PROTOCOL_VERSION: &str = "2024-11-05";
 
 const TOOLS_SCHEMA_JSON: &str = r#"[
   {
     "name": "list_templates",
-    "description": "List all 8 built-in executive RattleDoc templates (pitch decks, invoices, board reports, SOW proposals, investor updates, one-pagers, RFCs, resumes) and quick .rdoc syntax guide.",
+    "description": "List all 8 built-in executive RattleDoc templates and .rdoc syntax (including :::image, :::qr, :::progress, :::timeline, :::signature, custom TTF fonts, and watermarks).",
     "inputSchema": {
       "type": "object",
       "properties": {},
@@ -44,7 +44,7 @@ const TOOLS_SCHEMA_JSON: &str = r#"[
   },
   {
     "name": "render_pdf",
-    "description": "Render a .rdoc document (or built-in template) into a crisp vector PDF 1.4 in ~1-3 ms with zero headless Chrome. Writes to output_path if given, or returns base64.",
+    "description": "Render .rdoc markup into a crisp TrueType Unicode PDF 1.4 (with native ₹/€/£/¥, custom .ttf web/non-Latin fonts, inline PNG/JPEG images, vector QR codes, and watermarks) in milliseconds with zero Chrome.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -52,10 +52,17 @@ const TOOLS_SCHEMA_JSON: &str = r#"[
         "template": { "type": "string", "description": "Optional built-in template ID if rdoc is omitted" },
         "output_path": { "type": "string", "description": "File path to write the generated .pdf (recommended)" },
         "theme": { "type": "string", "description": "Optional theme override: slate, ocean, forest, warm, dark" },
-        "page": { "type": "string", "description": "Optional page size override: 16x9, a4, letter" },
-        "accent": { "type": "string", "description": "Optional hex accent color override e.g. #2563EB" },
+        "page": { "type": "string", "description": "Optional page preset: a4, a4-landscape, letter, letter-landscape, 16x9, square" },
+        "primary": { "type": "string", "description": "Optional hex primary color e.g. #0F172A" },
+        "accent": { "type": "string", "description": "Optional hex accent color e.g. #2563EB" },
+        "bg": { "type": "string", "description": "Optional hex background color e.g. #FFFFFF" },
+        "surface": { "type": "string", "description": "Optional hex card surface color e.g. #F4F6F9" },
+        "text": { "type": "string", "description": "Optional hex body text color e.g. #1E293B" },
+        "font_path": { "type": "string", "description": "Optional path to a custom .ttf font (Google Fonts, Noto Sans Devanagari/Hindi, CJK, FreeSans)" },
+        "watermark": { "type": "string", "description": "Optional diagonal page watermark e.g. PAID, DRAFT, CONFIDENTIAL" },
+        "logo_base64": { "type": "string", "description": "Optional base64 PNG/JPEG logo for Page 1" },
         "footer": { "type": "string", "description": "Optional page footer template" },
-        "open_app": { "type": "boolean", "description": "If true on macOS, also open the generated PDF/rdoc" }
+        "open_app": { "type": "boolean", "description": "If true on macOS, also open the generated PDF" }
       }
     }
   },
@@ -67,40 +74,49 @@ const TOOLS_SCHEMA_JSON: &str = r#"[
       "properties": {
         "rdoc": { "type": "string", "description": "Full .rdoc markup source" },
         "template": { "type": "string", "description": "Optional built-in template ID if rdoc is omitted" },
-        "format": { "type": "string", "enum": ["pptx", "png", "zip"], "description": "Output format: pptx (PowerPoint/Google Slides), png (directory of PNGs), or zip (PDF+PNG bundle)" },
+        "format": { "type": "string", "enum": ["pptx", "png", "zip"], "description": "Output format: pptx, png (directory), or zip (PDF+PNG bundle)" },
         "output_path": { "type": "string", "description": "Target file path (.pptx or .zip) or directory path (for png)" },
         "theme": { "type": "string" },
         "page": { "type": "string" },
-        "accent": { "type": "string" }
+        "accent": { "type": "string" },
+        "watermark": { "type": "string" }
       },
       "required": ["format", "output_path"]
     }
   },
   {
     "name": "render_invoice",
-    "description": "Generate a print-ready client invoice PDF directly from structured JSON. Deterministically computes every line total, subtotal, discount, GST/tax, and grand total in Rust so arithmetic is 100% exact.",
+    "description": "Generate a GST/international compliant invoice PDF from structured JSON. Deterministically computes line totals, CGST+SGST or IGST, HSN/SAC, native ₹/€/£/¥, amount in words, and automatic scannable UPI payment QR code.",
     "inputSchema": {
       "type": "object",
       "properties": {
-        "invoice_number": { "type": "string", "description": "Invoice number e.g. INV-2026-104" },
-        "currency": { "type": "string", "description": "USD, INR, EUR, GBP, or JPY" },
+        "invoice_number": { "type": "string", "description": "Invoice number e.g. INV-IND-2026-108" },
+        "currency": { "type": "string", "description": "INR, USD, EUR, GBP, or JPY" },
         "issued": { "type": "string", "description": "Issue date e.g. 2026-12-20" },
         "due": { "type": "string", "description": "Due date e.g. 2027-01-19" },
         "terms": { "type": "string", "description": "Payment terms e.g. Net 30" },
         "from": { "type": "string", "description": "Sender details separated by semicolons" },
         "to": { "type": "string", "description": "Client billing details separated by semicolons" },
-        "gstin": { "type": "string", "description": "Optional Indian GSTIN or Tax ID" },
-        "upi_id": { "type": "string", "description": "Optional UPI ID for instant payment instructions" },
+        "gstin": { "type": "string", "description": "Optional supplier Indian GSTIN or Tax ID" },
+        "buyer_gstin": { "type": "string", "description": "Optional buyer Indian GSTIN" },
+        "place_of_supply": { "type": "string", "description": "Optional place of supply e.g. Karnataka (29)" },
+        "gst_mode": { "type": "string", "description": "Optional: intra (splits CGST+SGST) or inter (IGST)" },
+        "upi_id": { "type": "string", "description": "Optional UPI ID — automatically embeds a scannable vector UPI payment QR code" },
+        "bank_details": { "type": "string", "description": "Optional bank/IFSC details" },
+        "signatory": { "type": "string", "description": "Optional authorized signatory name" },
+        "watermark": { "type": "string", "description": "Optional diagonal watermark e.g. PAID or DRAFT" },
+        "font_path": { "type": "string", "description": "Optional custom .ttf font path" },
         "tax_pct": { "type": "number", "description": "Tax/GST percentage e.g. 18 for 18% GST" },
         "tax_label": { "type": "string", "description": "Custom tax label e.g. GST, VAT, Sales Tax" },
         "discount_pct": { "type": "number", "description": "Optional discount percentage" },
-        "notes": { "type": "string", "description": "Optional payment notes or bank details" },
+        "notes": { "type": "string", "description": "Optional payment notes" },
         "items": {
           "type": "array",
           "items": {
             "type": "object",
             "properties": {
               "description": { "type": "string" },
+              "hsn": { "type": "string" },
               "qty": { "type": "number" },
               "unit_price": { "type": "number" }
             },
@@ -111,6 +127,38 @@ const TOOLS_SCHEMA_JSON: &str = r#"[
         "save_rdoc_path": { "type": "string", "description": "Optional file path to also save editable .rdoc source" }
       },
       "required": ["items"]
+    }
+  },
+  {
+    "name": "render_statement",
+    "description": "Generate a deterministic Account / Billing Statement PDF from structured JSON with exact opening balance, running ledger balances, total debits/credits, and closing balance.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "title": { "type": "string" },
+        "issuer": { "type": "string" },
+        "account_name": { "type": "string" },
+        "account_number": { "type": "string" },
+        "period": { "type": "string" },
+        "currency": { "type": "string" },
+        "opening_balance": { "type": "number" },
+        "watermark": { "type": "string" },
+        "transactions": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "date": { "type": "string" },
+              "description": { "type": "string" },
+              "reference": { "type": "string" },
+              "debit": { "type": "number" },
+              "credit": { "type": "number" }
+            }
+          }
+        },
+        "output_path": { "type": "string" }
+      },
+      "required": ["transactions"]
     }
   },
   {
@@ -128,13 +176,22 @@ const TOOLS_SCHEMA_JSON: &str = r#"[
 ]"#;
 
 fn extract_brand_kit(args: &JsonValue) -> BrandKit {
+    let get_s = |k: &str| args.get(k).and_then(|v| v.as_str()).filter(|s| !s.is_empty()).map(String::from);
     BrandKit {
-        theme: args.get("theme").and_then(|v| v.as_str()).filter(|s| !s.is_empty()).map(String::from),
-        page: args.get("page").and_then(|v| v.as_str()).filter(|s| !s.is_empty()).map(String::from),
-        primary: args.get("primary").and_then(|v| v.as_str()).filter(|s| !s.is_empty()).map(String::from),
-        accent: args.get("accent").and_then(|v| v.as_str()).filter(|s| !s.is_empty()).map(String::from),
-        footer: args.get("footer").and_then(|v| v.as_str()).filter(|s| !s.is_empty()).map(String::from),
-        logo_base64: args.get("logo_base64").and_then(|v| v.as_str()).filter(|s| !s.is_empty()).map(String::from),
+        theme: get_s("theme"),
+        page: get_s("page"),
+        primary: get_s("primary"),
+        accent: get_s("accent"),
+        bg: get_s("bg"),
+        surface: get_s("surface"),
+        text: get_s("text"),
+        muted: get_s("muted"),
+        border: get_s("border"),
+        footer: get_s("footer"),
+        watermark: get_s("watermark"),
+        font_path: get_s("font_path").or_else(|| get_s("font")),
+        logo_base64: get_s("logo_base64"),
+        base_dir: None,
     }
 }
 
@@ -337,6 +394,40 @@ fn call_tool(name: &str, args: &JsonValue) -> String {
                     computed.discount_amount,
                     computed.tax_amount,
                     computed.total,
+                    base64_encode(&pdf_bytes)
+                ))
+            }
+        }
+        "render_statement" => {
+            let computed = match build_statement_from_json(args) {
+                Ok(c) => c,
+                Err(e) => return tool_err(e),
+            };
+            let kit = extract_brand_kit(args);
+            let (pdf_bytes, ms) = render_pdf_native(&computed.rdoc, &kit);
+            if let Some(path) = args.get("output_path").and_then(|v| v.as_str()).filter(|s| !s.is_empty()) {
+                if let Err(e) = write_file_creating_dirs(path, &pdf_bytes) {
+                    return tool_err(&e);
+                }
+                tool_ok(&format!(
+                    r#"{{"ok":true,"output_path":"{}","size_bytes":{},"elapsed_ms":{:.2},"currency":"{}","transactions":{},"opening_balance":{:.2},"total_debits":{:.2},"total_credits":{:.2},"closing_balance":{:.2}}}"#,
+                    escape_json(path),
+                    pdf_bytes.len(),
+                    ms,
+                    computed.currency_code,
+                    computed.tx_count,
+                    computed.opening_balance,
+                    computed.total_debits,
+                    computed.total_credits,
+                    computed.closing_balance
+                ))
+            } else {
+                tool_ok(&format!(
+                    r#"{{"ok":true,"size_bytes":{},"elapsed_ms":{:.2},"currency":"{}","closing_balance":{:.2},"pdf_base64":"{}"}}"#,
+                    pdf_bytes.len(),
+                    ms,
+                    computed.currency_code,
+                    computed.closing_balance,
                     base64_encode(&pdf_bytes)
                 ))
             }

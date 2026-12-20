@@ -160,6 +160,46 @@ fn blit_hd_glyph(
     }
 }
 
+fn utf8_to_atlas_ascii(bytes: &[u8]) -> Vec<u8> {
+    if bytes.is_ascii() {
+        return bytes.to_vec();
+    }
+    let s = String::from_utf8_lossy(bytes);
+    let mut out = Vec::with_capacity(bytes.len() + 8);
+    for ch in s.chars() {
+        match ch {
+            ' '..='~' => out.push(ch as u8),
+            '₹' => out.extend_from_slice(b"Rs."),
+            '€' => out.extend_from_slice(b"EUR "),
+            '£' => out.extend_from_slice(b"GBP "),
+            '¥' => out.extend_from_slice(b"JPY "),
+            '—' => out.extend_from_slice(b"--"),
+            '–' => out.push(b'-'),
+            '•' | '·' => out.push(b'*'),
+            '“' | '”' => out.push(b'"'),
+            '‘' | '’' => out.push(b'\''),
+            '…' => out.extend_from_slice(b"..."),
+            '→' => out.extend_from_slice(b"->"),
+            '×' => out.push(b'x'),
+            '©' => out.extend_from_slice(b"(c)"),
+            '®' => out.extend_from_slice(b"(R)"),
+            'é' | 'è' | 'ê' | 'ë' => out.push(b'e'),
+            'á' | 'à' | 'â' | 'ä' | 'ã' => out.push(b'a'),
+            'í' | 'ì' | 'î' | 'ï' => out.push(b'i'),
+            'ó' | 'ò' | 'ô' | 'ö' | 'õ' => out.push(b'o'),
+            'ú' | 'ù' | 'û' | 'ü' => out.push(b'u'),
+            'ñ' => out.push(b'n'),
+            'ç' => out.push(b'c'),
+            'É' => out.push(b'E'),
+            'Á' | 'À' => out.push(b'A'),
+            'Ö' => out.push(b'O'),
+            'Ü' => out.push(b'U'),
+            _ => out.push(b' '),
+        }
+    }
+    out
+}
+
 fn draw_text_run_hd(
     c: &mut Canvas,
     s: Scale,
@@ -173,6 +213,7 @@ fn draw_text_run_hd(
     if bytes.is_empty() || font_size_cpt == 0 {
         return;
     }
+    let clean = utf8_to_atlas_ascii(bytes);
     let px_per_cpt = (s.out_w as f32) / (s.page_w as f32);
     let size_px = ((font_size_cpt as f32) * px_per_cpt).clamp(6.0, 220.0);
     let scale = size_px / ATLAS_EM;
@@ -190,13 +231,13 @@ fn draw_text_run_hd(
     // Measure natural Inter width vs AFM layout budget so text NEVER clips out of cells/badges
     let mut inter_w = 0.0f32;
     let mut afm_sum = 0u64;
-    for &ch in bytes {
+    for &ch in &clean {
         inter_w += glyph_meta(font_id, ch).adv * scale + track_px;
         afm_sum += afm_width(font, ch) as u64;
     }
     let afm_px = ((afm_sum as f32) * (font_size_cpt as f32) / 1000.0) * px_per_cpt;
     let adv_scale = if inter_w > 1.0 && afm_px > 1.0 && inter_w > afm_px * 1.02 {
-        (afm_px / inter_w).max(0.90)
+        (afm_px / inter_w).max(0.86)
     } else {
         1.0
     };
@@ -204,7 +245,7 @@ fn draw_text_run_hd(
     let mut pen_x = (x_cpt as f32) * px_per_cpt;
     let base_y = (baseline_y_cpt as f32) * ((s.out_h as f32) / (s.page_h as f32));
 
-    for &ch in bytes {
+    for &ch in &clean {
         let gm = glyph_meta(font_id, ch);
         blit_hd_glyph(c, gm, pen_x, base_y, scale, color);
         pen_x += (gm.adv * scale + track_px) * adv_scale;
@@ -354,7 +395,81 @@ fn draw_fill_circle_px(c: &mut Canvas, cx: u32, cy: u32, r: u32, color: Rgb) {
     }
 }
 
-pub fn render_scene_hd(c: &mut Canvas, page: &PageScene, text: &TextArena) {
+fn blit_rgba_image_px(
+    c: &mut Canvas,
+    x0: u32,
+    y0: u32,
+    w: u32,
+    h: u32,
+    img_w: u32,
+    img_h: u32,
+    rgba: &[u8],
+) {
+    if w == 0 || h == 0 || img_w == 0 || img_h == 0 || rgba.len() < (img_w * img_h * 4) as usize {
+        return;
+    }
+    let stride = (c.w as usize) * 3;
+    let buf = c.pixels.as_mut_slice();
+    for dy in 0..h {
+        let py = y0 + dy;
+        if py >= c.h { break; }
+        let sy = ((dy as u64 * img_h as u64) / h as u64).min((img_h - 1) as u64) as usize;
+        let row_off = (py as usize) * stride;
+        for dx in 0..w {
+            let px = x0 + dx;
+            if px >= c.w { break; }
+            let sx = ((dx as u64 * img_w as u64) / w as u64).min((img_w - 1) as u64) as usize;
+            let si = (sy * img_w as usize + sx) * 4;
+            let sr = rgba[si];
+            let sg = rgba[si + 1];
+            let sb = rgba[si + 2];
+            let sa = rgba[si + 3];
+            if sa == 0 { continue; }
+            let di = row_off + (px as usize) * 3;
+            if sa == 255 {
+                buf[di] = sr;
+                buf[di + 1] = sg;
+                buf[di + 2] = sb;
+            } else {
+                let a = sa as u32;
+                let inv = 255 - a;
+                buf[di] = ((sr as u32 * a + buf[di] as u32 * inv + 127) / 255) as u8;
+                buf[di + 1] = ((sg as u32 * a + buf[di + 1] as u32 * inv + 127) / 255) as u8;
+                buf[di + 2] = ((sb as u32 * a + buf[di + 2] as u32 * inv + 127) / 255) as u8;
+            }
+        }
+    }
+}
+
+fn draw_qr_px(c: &mut Canvas, x0: u32, y0: u32, w: u32, h: u32, qr: &crate::qr::QrMatrix) {
+    let side = w.min(h);
+    if side < 16 { return; }
+    let ox = x0 + (w - side) / 2;
+    let oy = y0 + (h - side) / 2;
+    c.fill_rect_px(ox, oy, side, side, Rgb::WHITE, 255);
+    draw_stroke_rect_px(c, ox, oy, side, side, 1, Rgb::new(0xCB, 0xD5, 0xE1));
+    let quiet = 2usize;
+    let total = qr.size + quiet * 2;
+    let ink = Rgb::new(0x0F, 0x17, 0x2A);
+    for row in 0..qr.size {
+        for col in 0..qr.size {
+            if qr.get(col, row) {
+                let rx0 = ox + (((col + quiet) as u64 * side as u64) / total as u64) as u32;
+                let ry0 = oy + (((row + quiet) as u64 * side as u64) / total as u64) as u32;
+                let rx1 = ox + (((col + quiet + 1) as u64 * side as u64) / total as u64) as u32;
+                let ry1 = oy + (((row + quiet + 1) as u64 * side as u64) / total as u64) as u32;
+                c.fill_rect_px(rx0, ry0, rx1.saturating_sub(rx0).max(1), ry1.saturating_sub(ry0).max(1), ink, 255);
+            }
+        }
+    }
+}
+
+pub fn render_scene_hd_rich(
+    c: &mut Canvas,
+    page: &PageScene,
+    text: &TextArena,
+    assets: &crate::img_embed::RichDocAssets,
+) {
     let s = Scale::new(page.width, page.height, c.w, c.h);
     for &op in &page.ops {
         match op {
@@ -384,6 +499,33 @@ pub fn render_scene_hd(c: &mut Canvas, page: &PageScene, text: &TextArena) {
                 let bytes = text.slice(slice);
                 draw_text_run_hd(c, s, x, baseline_y, font, font_size_cpt, color, bytes);
             }
+            DisplayOp::MediaBox { x, y, w, h, slot_id } => {
+                let (x0, y0, x1, y1) = (s.x(x), s.y(y), s.x(x + w), s.y(y + h));
+                let pw = x1.saturating_sub(x0);
+                let ph = y1.saturating_sub(y0);
+                if let Some(asset) = assets.slots.get(slot_id as usize) {
+                    match asset {
+                        crate::img_embed::MediaSlotAsset::Image(img) => match img {
+                            crate::img_embed::DecodedImage::Png { width, height, rgba_pixels, .. } => {
+                                blit_rgba_image_px(c, x0, y0, pw, ph, *width, *height, rgba_pixels);
+                            }
+                            crate::img_embed::DecodedImage::Jpeg { .. } => {
+                                c.fill_rect_px(x0, y0, pw, ph, Rgb::new(0xF1, 0xF5, 0xF9), 255);
+                                draw_stroke_rect_px(c, x0, y0, pw, ph, 1, Rgb::new(0xCB, 0xD5, 0xE1));
+                            }
+                        },
+                        crate::img_embed::MediaSlotAsset::Qr(qr) => {
+                            draw_qr_px(c, x0, y0, pw, ph, qr);
+                        }
+                    }
+                } else {
+                    draw_stroke_rect_px(c, x0, y0, pw, ph, 1, Rgb::new(0xCB, 0xD5, 0xE1));
+                }
+            }
         }
     }
+}
+
+pub fn render_scene_hd(c: &mut Canvas, page: &PageScene, text: &TextArena) {
+    render_scene_hd_rich(c, page, text, &crate::img_embed::RichDocAssets::default());
 }

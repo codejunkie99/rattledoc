@@ -77,8 +77,12 @@ def transpile_rt(code: str, crate_name: str, is_root: bool) -> str:
     code = code.replace("core::cmp::", "std::cmp::")
     code = code.replace("use core::", "use std::")
     if crate_name == "png" and is_root:
-        code = code.replace("mod canvas;", "pub mod canvas;")
-        code = code.replace("mod draw;", "pub mod draw;")
+        code = re.sub(r'(?m)^mod canvas;', 'pub mod canvas;', code)
+        code = re.sub(r'(?m)^mod draw;', 'pub mod draw;', code)
+    if crate_name == "pdf" and is_root:
+        code = re.sub(r'(?m)^mod format;', 'pub mod format;', code)
+        code = re.sub(r'(?m)^mod ops;', 'pub mod ops;', code)
+        code = re.sub(r'(?m)^mod writer;', 'pub mod writer;', code)
     # 8. Add header banner
     header = (
         f"// AUTO-GENERATED from crates/{crate_name} (.rt) by tools/rattle_to_rust.py\n"

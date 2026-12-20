@@ -4,7 +4,8 @@ use std::vec::Vec;
 use crate::rt_core::model::{Block, ChartKind, ColSpec, Document, FontId};
 use crate::rt_core::parser::fenced::{
     emit_block, parse_callout, parse_callout_kind, parse_chart, parse_code_block, parse_cover,
-    parse_invoice, parse_kpi, parse_table, parse_totals,
+    parse_invoice, parse_kpi, parse_media_slot, parse_progress, parse_signature, parse_table,
+    parse_timeline, parse_totals,
 };
 use crate::rt_core::parser::inline::parse_inline_spans;
 use crate::rt_core::parser::util::{
@@ -176,6 +177,18 @@ fn parse_fenced_directive(
     }
     if eq_ci(t, b":::totals") || starts_with_ci(t, b":::totals ") {
         return parse_totals(doc, input, ls.next, to_col);
+    }
+    if eq_ci(t, b":::progress") || starts_with_ci(t, b":::progress ") {
+        return parse_progress(doc, input, ls.next, to_col);
+    }
+    if eq_ci(t, b":::timeline") || starts_with_ci(t, b":::timeline ") {
+        return parse_timeline(doc, input, ls.next, to_col);
+    }
+    if eq_ci(t, b":::signature") || starts_with_ci(t, b":::signature ") {
+        return parse_signature(doc, input, ls.next, to_col);
+    }
+    if eq_ci(t, b":::media") || starts_with_ci(t, b":::media ") {
+        return parse_media_slot(doc, input, ls.next, to_col);
     }
     parse_paragraph(doc, input, ls, to_col)
 }

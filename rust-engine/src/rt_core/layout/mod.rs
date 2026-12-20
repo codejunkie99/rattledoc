@@ -8,6 +8,7 @@ mod chart;
 mod chrome;
 mod cursor;
 mod invoice;
+mod rich;
 mod table;
 mod text;
 

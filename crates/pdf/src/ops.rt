@@ -356,6 +356,9 @@ fn emit_op(out: &mut Vec<u8>, page_h: u32, bg: Rgb, arena: &TextArena, op: Displ
         DisplayOp::DrawText { x, baseline_y, font, font_size_cpt, color, text } => {
             emit_draw_text(out, page_h, arena, x, baseline_y, font, font_size_cpt, color, text);
         }
+        DisplayOp::MediaBox { x, y, w, h, slot_id: _ } => {
+            emit_stroke_rect(out, page_h, x, y, w, h, 75, Rgb::new(0xCB, 0xD5, 0xE1));
+        }
     }
 }
 

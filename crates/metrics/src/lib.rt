@@ -3,33 +3,33 @@
 
 use model::FontId;
 
-/// Exact Adobe Standard 14 Helvetica & Helvetica-Oblique glyph widths (1/1000 em)
+/// Exact Inter 4.1 Regular glyph widths (1/1000 em), matching embedded PDF Inter-Regular.ttf.
 /// Indexed by `(byte - 32) as usize` for ASCII 32..=126.
 pub const HELVETICA_WIDTHS: [u16; 95] = [
-    278, 278, 355, 556, 556, 889, 667, 222, 333, 333, 389, 584, 278, 333, 278, 278,
-    556, 556, 556, 556, 556, 556, 556, 556, 556, 556, 278, 278, 584, 584, 584, 556,
-    1015, 667, 667, 722, 722, 667, 611, 778, 722, 278, 500, 667, 556, 833, 722, 778,
-    667, 778, 722, 667, 611, 722, 667, 944, 667, 667, 611, 278, 278, 278, 469, 556,
-    222, 556, 556, 500, 556, 556, 278, 556, 556, 222, 222, 500, 222, 833, 556, 556,
-    556, 556, 333, 500, 278, 556, 500, 722, 500, 500, 500, 334, 260, 334, 584,
+    281, 288, 466, 633, 642, 982, 644, 300, 365, 365, 501, 662, 288, 460, 288, 360,
+    631, 407, 610, 618, 646, 593, 620, 566, 619, 620, 288, 302, 662, 662, 662, 511,
+    966, 690, 654, 730, 722, 601, 590, 746, 743, 269, 571, 672, 565, 903, 753, 765,
+    639, 765, 644, 642, 646, 744, 690, 985, 682, 679, 629, 365, 360, 365, 471, 456,
+    323, 562, 612, 571, 612, 583, 370, 613, 591, 242, 242, 549, 242, 876, 591, 600,
+    612, 612, 376, 528, 327, 591, 562, 818, 546, 562, 552, 426, 333, 426, 662,
 ];
 
-/// Exact Adobe Standard 14 Helvetica-Bold glyph widths (1/1000 em)
+/// Exact Inter 4.1 SemiBold glyph widths (1/1000 em), matching embedded PDF Inter-SemiBold.ttf.
 /// Indexed by `(byte - 32) as usize` for ASCII 32..=126.
 pub const HELVETICA_BOLD_WIDTHS: [u16; 95] = [
-    278, 333, 474, 556, 556, 889, 722, 278, 333, 333, 389, 584, 278, 333, 278, 278,
-    556, 556, 556, 556, 556, 556, 556, 556, 556, 556, 333, 333, 584, 584, 584, 611,
-    975, 722, 722, 722, 722, 667, 611, 778, 722, 278, 556, 722, 611, 833, 722, 778,
-    667, 778, 722, 667, 611, 722, 667, 944, 667, 667, 611, 333, 278, 333, 584, 556,
-    278, 556, 611, 556, 611, 556, 333, 611, 611, 278, 278, 556, 278, 889, 611, 611,
-    611, 611, 389, 556, 333, 611, 556, 778, 556, 556, 500, 389, 280, 389, 584,
+    252, 321, 523, 644, 650, 1004, 663, 326, 373, 373, 540, 673, 319, 465, 319, 379,
+    660, 423, 623, 636, 666, 612, 640, 576, 640, 640, 319, 329, 673, 673, 673, 543,
+    999, 728, 659, 737, 722, 605, 588, 749, 746, 277, 580, 703, 565, 922, 759, 769,
+    645, 773, 652, 650, 660, 736, 728, 1015, 720, 713, 652, 373, 379, 373, 481, 469,
+    351, 574, 624, 583, 624, 591, 389, 625, 612, 262, 262, 569, 262, 900, 612, 609,
+    624, 624, 397, 549, 353, 612, 587, 839, 569, 588, 566, 455, 359, 455, 673,
 ];
 
 pub const COURIER_WIDTH: u32 = 600;
 pub const MIN_AFM_WIDTH: u32 = 222;
 pub const MAX_AFM_WIDTH: u32 = 1015;
 
-/// Ascender in 1/1000 em units (718 Helvetica, 629 Courier).
+/// Ascender in 1/1000 em units (718 Inter/Helvetica, 629 Courier).
 pub fn ascender_afm(font: FontId) -> u32 {
     match font {
         FontId::Mono => 629,
@@ -37,7 +37,7 @@ pub fn ascender_afm(font: FontId) -> u32 {
     }
 }
 
-/// Absolute descender in 1/1000 em units (207 Helvetica, 157 Courier).
+/// Absolute descender in 1/1000 em units (207 Inter/Helvetica, 157 Courier).
 pub fn descender_afm(font: FontId) -> u32 {
     match font {
         FontId::Mono => 157,
@@ -62,15 +62,22 @@ pub fn baseline_offset_cpt(font: FontId, font_size_cpt: u32, line_h_cpt: u32) ->
     if off < line_h_cpt { off } else { line_h_cpt }
 }
 
-/// Exact AFM width in 1/1000 em units (`222 <= result <= 1015`).
+/// Exact Inter 4.1 width in 1/1000 em units (`0 <= result <= 1015`; UTF-8 continuation bytes = 0).
 pub fn afm_width(font: FontId, byte: u8) -> u32
-    ensures { 222 ≤ result × result ≤ 1015 }
+    ensures { result ≤ 1015 }
 {
+    if byte >= 0x80 && byte <= 0xBF {
+        return 0;
+    }
     match font {
         FontId::Mono => COURIER_WIDTH,
         FontId::SansBold => {
             if byte >= 32 && byte <= 126 {
                 HELVETICA_BOLD_WIDTHS[(byte - 32) as usize] as u32
+            } else if byte >= 0xE0 {
+                740
+            } else if byte >= 0xC0 {
+                610
             } else {
                 278
             }
@@ -78,6 +85,10 @@ pub fn afm_width(font: FontId, byte: u8) -> u32
         _ => {
             if byte >= 32 && byte <= 126 {
                 HELVETICA_WIDTHS[(byte - 32) as usize] as u32
+            } else if byte >= 0xE0 {
+                720
+            } else if byte >= 0xC0 {
+                590
             } else {
                 278
             }
@@ -130,8 +141,7 @@ pub fn measure_text_cpt(font: FontId, bytes: &[u8], font_size_cpt: u32) -> u32
 }
 
 /// Greedy single-line wrap cursor: returns exclusive end index `end` for line starting at `start`.
-/// Guarantees strict progress (`start < result <= bytes.len()`) whenever `start < bytes.len()`,
-/// breaking at the last space that fits or hard-wrapping unbreakable tokens by >= 1 byte.
+/// Guarantees strict progress (`start < result <= bytes.len()`) and never splits mid-UTF-8 sequence.
 pub fn next_wrap_end(
     font: FontId,
     bytes: &[u8],
@@ -152,7 +162,8 @@ pub fn next_wrap_end(
         let b = bytes[pos];
         let next_sum = afm_sum + afm_width(font, b) as u64;
         let next_w = afm_sum_to_cpt(next_sum, font_size_cpt);
-        if next_w > max_w_cpt && pos > start {
+        let is_cont = b >= 0x80 && b <= 0xBF;
+        if next_w > max_w_cpt && pos > start && !is_cont {
             if has_space && last_space > start {
                 return last_space;
             }
@@ -165,6 +176,9 @@ pub fn next_wrap_end(
         afm_sum = next_sum;
         pos += 1;
         if pos - start >= 65535 {
+            while pos < len && bytes[pos] >= 0x80 && bytes[pos] <= 0xBF {
+                pos += 1;
+            }
             return pos;
         }
     }

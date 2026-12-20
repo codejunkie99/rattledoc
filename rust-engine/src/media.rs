@@ -65,46 +65,47 @@ pub struct BrandKit {
     pub page: Option<String>,
     pub primary: Option<String>,
     pub accent: Option<String>,
+    pub bg: Option<String>,
+    pub surface: Option<String>,
+    pub text: Option<String>,
+    pub muted: Option<String>,
+    pub border: Option<String>,
     pub footer: Option<String>,
+    pub watermark: Option<String>,
+    pub font_path: Option<String>,
     pub logo_base64: Option<String>,
+    pub base_dir: Option<std::path::PathBuf>,
 }
 
 /// Applies optional Brand Kit overrides onto `.rdoc` frontmatter cleanly without disturbing document body.
 pub fn apply_brand_kit(rdoc: &str, kit: &BrandKit) -> String {
-    let has_override = kit.theme.is_some()
-        || kit.page.is_some()
-        || kit.primary.is_some()
-        || kit.accent.is_some()
-        || kit.footer.is_some();
-    if !has_override {
-        return rdoc.to_string();
-    }
-
     let mut overrides: Vec<(&str, &str)> = Vec::new();
     if let Some(ref v) = kit.theme {
-        if !v.is_empty() {
-            overrides.push(("theme", v.as_str()));
-        }
+        if !v.is_empty() { overrides.push(("theme", v.as_str())); }
     }
     if let Some(ref v) = kit.page {
-        if !v.is_empty() {
-            overrides.push(("page", v.as_str()));
-        }
+        if !v.is_empty() { overrides.push(("page", v.as_str())); }
     }
-    if let Some(ref v) = kit.primary {
-        if v.starts_with('#') && v.len() == 7 {
-            overrides.push(("primary", v.as_str()));
-        }
-    }
-    if let Some(ref v) = kit.accent {
-        if v.starts_with('#') && v.len() == 7 {
-            overrides.push(("accent", v.as_str()));
+    for (k, opt) in [
+        ("primary", &kit.primary),
+        ("accent", &kit.accent),
+        ("bg", &kit.bg),
+        ("surface", &kit.surface),
+        ("text", &kit.text),
+        ("muted", &kit.muted),
+        ("border", &kit.border),
+    ] {
+        if let Some(ref v) = opt {
+            if v.starts_with('#') && v.len() == 7 {
+                overrides.push((k, v.as_str()));
+            }
         }
     }
     if let Some(ref v) = kit.footer {
-        if !v.is_empty() {
-            overrides.push(("footer", v.as_str()));
-        }
+        if !v.is_empty() { overrides.push(("footer", v.as_str())); }
+    }
+    if let Some(ref v) = kit.watermark {
+        if !v.is_empty() { overrides.push(("watermark", v.as_str())); }
     }
     if overrides.is_empty() {
         return rdoc.to_string();
@@ -115,7 +116,7 @@ pub fn apply_brand_kit(rdoc: &str, kit: &BrandKit) -> String {
         if let Some(end_idx) = rest.find("\n---") {
             let fm = &rest[..end_idx];
             let body = &rest[end_idx..];
-            let mut out = String::with_capacity(rdoc.len() + 128);
+            let mut out = String::with_capacity(rdoc.len() + 192);
             out.push_str("---\n");
             for line in fm.lines() {
                 let key = line.split(':').next().unwrap_or("").trim().to_ascii_lowercase();
@@ -136,7 +137,7 @@ pub fn apply_brand_kit(rdoc: &str, kit: &BrandKit) -> String {
         }
     }
 
-    let mut out = String::with_capacity(rdoc.len() + 128);
+    let mut out = String::with_capacity(rdoc.len() + 192);
     out.push_str("---\n");
     for (k, v) in &overrides {
         out.push_str(k);

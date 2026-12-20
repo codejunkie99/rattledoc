@@ -54,14 +54,20 @@ fn draw_meta_kv_row(
     val_bold: bool,
 ) {
     let lfs: u32 = 800;
-    let vfs: u32 = 900;
+    let mut vfs: u32 = 900;
     let lbase = y + crate::rt_core::metrics::baseline_offset_cpt(FontId::SansBold, lfs, row_h);
     ctx.emit_text(x, lbase, FontId::SansBold, lfs, ctx.theme.muted, label);
+    let lw = crate::rt_core::metrics::measure_text_cpt(FontId::SansBold, label, lfs);
     let vbytes = doc.text.slice(val);
     if !vbytes.is_empty() {
         let font = if val_bold { FontId::SansBold } else { FontId::Sans };
-        let vw = crate::rt_core::metrics::measure_text_cpt(font, vbytes, vfs);
-        let vx = x + sub_sat_u32(w, vw);
+        let avail_vw = sub_sat_u32(w, lw + 500);
+        let mut vw = crate::rt_core::metrics::measure_text_cpt(font, vbytes, vfs);
+        while vw > avail_vw && vfs > 650 {
+            vfs -= 50;
+            vw = crate::rt_core::metrics::measure_text_cpt(font, vbytes, vfs);
+        }
+        let vx = x + max_u32(sub_sat_u32(w, vw), lw + 400);
         let vbase = y + crate::rt_core::metrics::baseline_offset_cpt(font, vfs, row_h);
         let vcol = if val_bold { ctx.theme.primary } else { ctx.theme.text };
         ctx.emit_text(vx, vbase, font, vfs, vcol, vbytes);
@@ -186,18 +192,25 @@ pub fn layout_invoice_header(
     let right_w = max_u32(sub_sat_u32(ctx.region_w, left_w + gap), 4000);
     let right_x = ctx.region_x + left_w + gap;
 
-    // Left top: bold invoice title + accent bar + FROM block
-    let title_fs = clamp_u32(pct_of(ctx.base_fs, 270), 2000, 3400);
-    let title_lh = pct_of(title_fs, 115);
-    let default_title: &[u8] = b"INVOICE";
-    let title_bytes: &[u8] = if !doc.meta.title.is_empty() {
-        doc.text.slice(doc.meta.title)
+    // Left top: bold invoice title (auto-fitted & wrapped strictly within left_w — never clips into meta card)
+    let mut title_fs = clamp_u32(pct_of(ctx.base_fs, 270), 2000, 3200);
+    let after_title_y = if !doc.meta.title.is_empty() {
+        let tb = doc.text.slice(doc.meta.title);
+        let mut tw = crate::rt_core::metrics::measure_text_cpt(FontId::SansBold, tb, title_fs);
+        while tw > left_w && title_fs > 1700 {
+            title_fs -= 100;
+            tw = crate::rt_core::metrics::measure_text_cpt(FontId::SansBold, tb, title_fs);
+        }
+        let title_lh = pct_of(title_fs, 118);
+        let wt_title = wrap_plain_slice(doc, doc.meta.title, FontId::SansBold, left_w, title_fs);
+        draw_wrapped_text(ctx, doc, &wt_title, ctx.region_x, left_w, start_y, title_lh, title_fs, ctx.theme.primary, Align::Left)
     } else {
-        default_title
+        let title_lh = pct_of(title_fs, 115);
+        let tbase = start_y + crate::rt_core::metrics::baseline_offset_cpt(FontId::SansBold, title_fs, title_lh);
+        ctx.emit_text(ctx.region_x, tbase, FontId::SansBold, title_fs, ctx.theme.primary, b"INVOICE");
+        start_y + title_lh
     };
-    let tbase = start_y + crate::rt_core::metrics::baseline_offset_cpt(FontId::SansBold, title_fs, title_lh);
-    ctx.emit_text(ctx.region_x, tbase, FontId::SansBold, title_fs, ctx.theme.primary, title_bytes);
-    let bar_y = start_y + title_lh + 250;
+    let bar_y = after_title_y + 260;
     ctx.emit_fill_rounded(ctx.region_x, bar_y, min_u32(4200, left_w), 260, 130, ctx.theme.accent, 255);
 
     let from_lines = collect_addr_slices(doc, from_start, from_len);
@@ -207,7 +220,6 @@ pub fn layout_invoice_header(
     let left_title_end = bar_y + 1000;
     let addr_y = max_u32(left_title_end, card_end_y + 700);
 
-    // If FROM fits neatly beside the card (or place FROM & BILL TO side-by-side cleanly below header band)
     let from_end = draw_addr_column(ctx, doc, b"FROM", from_lines.as_slice(), ctx.region_x, addr_y, left_w);
     let to_end = draw_addr_column(ctx, doc, b"BILL TO", to_lines.as_slice(), right_x, addr_y, right_w);
 

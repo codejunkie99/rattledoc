@@ -1,0 +1,48 @@
+---
+mode: report
+page: a4
+theme: slate
+primary: #0F172A
+accent: #2563EB
+title: Q4 Delivery & Compliance Report
+header: RattleDoc v2.1 · Native Rattle Core + TrueType Unicode
+footer: Confidential · Page {page} of {pages}
+watermark: CONFIDENTIAL
+---
+
+# Executive Delivery — Q4 2026 – Q1 2027
+
+Real typographic dashes (– and —), global currencies (**₹1,51,335.00**, **€99.00**, **£45.00**, **¥1,500**), and clickable [RattleDoc GitHub](https://github.com/codejunkie99/rattledoc) render cleanly with zero Chromium.
+
+:::progress
+title: Q4 Launch Readiness
+TrueType Unicode & Custom TTF | 100 | 100 | Shipped
+Inline PNG/JPEG & Vector QR | 100 | 100 | #16A34A
+GST Compliance & Statements | 95 | 100 | 95%
+:::
+
+:::columns 2
+:::callout info
+title: Zero-Chrome Pipeline
+All core layout geometry, pagination, and metrics are authored in Anthropic's Rattle (.rt) and transpiled 1:1 to a single 2.5 MiB native binary.
+:::
+:::col
+:::qr
+data: https://github.com/codejunkie99/rattledoc
+size: 100
+align: center
+caption: Scan for GitHub Repo
+:::
+:::
+
+:::timeline
+title: Release Roadmap
+2026-10 | Rattle Core & 86 AnTT Proofs | Formal bounds on layout geometry and memory safety.
+2026-11 | Native GPU Rune Studio (v2.0) | Pure native desktop studio with zero WebView.
+2026-12 | TrueType Unicode, Images, QR & GST (v2.1) | Eliminated headless Chrome for invoices, decks, and multilingual PDFs.
+:::
+
+:::signature
+Arnav Das | Founder, RattleDoc | 2026-12-20
+Priya Sharma | VP Finance, KiteWorks | 2026-12-20
+:::

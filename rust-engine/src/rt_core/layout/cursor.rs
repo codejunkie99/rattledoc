@@ -461,4 +461,22 @@ impl LayoutCtx {
         let bytes = doc.text.slice(ts);
         self.emit_text(x, baseline_y, font, font_size_cpt, color, bytes);
     }
+
+    pub fn emit_media_box(&mut self, x: u32, y: u32, w: u32, h: u32, slot_id: u32) {
+        let r = clamp_rect(self.page_w, self.page_h, Rect::new(x, y, w, h));
+        if r.w == 0 || r.h == 0 {
+            return;
+        }
+        let p = self.cur_page;
+        self.emit_op_on(
+            p,
+            DisplayOp::MediaBox {
+                x: r.x,
+                y: r.y,
+                w: r.w,
+                h: r.h,
+                slot_id,
+            },
+        );
+    }
 }

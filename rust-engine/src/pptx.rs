@@ -2,7 +2,8 @@
 //! Packs Retina Inter 4.1 PNG slides into a standards-compliant ECMA-376 OpenXML presentation archive.
 
 use crate::deflate::encode_png_compressed;
-use crate::hd_render::render_scene_hd;
+use crate::hd_render::render_scene_hd_rich;
+use crate::img_embed::extract_rich_content;
 use crate::media::{apply_brand_kit, preprocess_markdown_links, BrandKit};
 use crate::rt_core::{layout, model::Rgb, parser, png};
 use crate::zip::{build_zip, ZipEntry};
@@ -12,8 +13,15 @@ use std::time::Instant;
 pub fn render_pptx_native(rdoc: &str, kit: &BrandKit) -> (Vec<u8>, usize, f64) {
     let t0 = Instant::now();
     let branded = apply_brand_kit(rdoc, kit);
-    let (clean_rdoc, _links) = preprocess_markdown_links(&branded);
-    let doc = parser::parse_document(clean_rdoc.as_bytes());
+    let (link_clean, _links) = preprocess_markdown_links(&branded);
+    let (rich_rdoc, assets) = extract_rich_content(
+        &link_clean,
+        kit.base_dir.as_deref(),
+        kit.font_path.as_deref(),
+        kit.watermark.as_deref(),
+        kit.logo_base64.as_deref(),
+    );
+    let doc = parser::parse_document(rich_rdoc.as_bytes());
     let dl = layout::layout_document(&doc);
 
     // Determine slide EMU dimensions from page 0 (1 pt = 12700 EMU; centipoints / 100 * 12700 = cpt * 127)
@@ -33,7 +41,7 @@ pub fn render_pptx_native(rdoc: &str, kit: &BrandKit) -> (Vec<u8>, usize, f64) {
         for page in &dl.pages {
             let (w, h) = png::default_pixel_dims(page);
             let mut canvas = png::canvas::Canvas::new(w, h, page.bg);
-            render_scene_hd(&mut canvas, page, &dl.text);
+            render_scene_hd_rich(&mut canvas, page, &dl.text, &assets);
             slide_pngs.push(encode_png_compressed(canvas.w, canvas.h, &canvas.pixels));
         }
     }

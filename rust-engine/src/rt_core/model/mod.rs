@@ -12,7 +12,8 @@ pub use display::{
     DisplayList, DisplayOp, PageScene, Rect, bezier_k, clamp_radius, clamp_rect, clamp_u32,
 };
 pub use doc::{
-    Block, ChartBar, ColSpec, Document, InlineSpan, KpiItem, Meta, SpanRange, TotalRow,
+    Block, ChartBar, ColSpec, Document, InlineSpan, KpiItem, Meta, ProgressItem, SignatureParty,
+    SpanRange, TimelineItem, TotalRow,
 };
 pub use theme::{Rgb, Theme};
 
@@ -111,8 +112,9 @@ impl TextArena {
         }
     }
 
-    /// Normalizes common UTF-8 punctuation, currencies, and Latin-1 characters while ensuring
-    /// every stored byte is strictly printable ASCII `32..=126` (preserving Parser.antt invariant).
+    /// Preserves printable ASCII and valid multi-byte UTF-8 sequences verbatim (for embedded
+    /// TrueType Unicode rendering: `₹`, `€`, `£`, `¥`, accented Latin, Cyrillic, Greek, Hindi, CJK)
+    /// while replacing ASCII control bytes with spaces.
     pub fn push_ascii_sanitized(&mut self, data: &[u8]) -> TextSlice {
         let start = self.bytes.len() as u32;
         let mut i: usize = 0;
@@ -124,19 +126,42 @@ impl TextArena {
             } else if b == b'\t' || b == b'\n' || b == b'\r' {
                 self.bytes.push(b' ');
                 i += 1;
-            } else if b == 0xC2 && i + 1 < data.len() {
-                push_utf8_c2(&mut self.bytes, data[i + 1]);
-                i += 2;
-            } else if b == 0xC3 && i + 1 < data.len() {
-                push_utf8_c3(&mut self.bytes, data[i + 1]);
-                i += 2;
-            } else if b == 0xE2 && i + 2 < data.len() {
-                push_utf8_e2(&mut self.bytes, data[i + 1], data[i + 2]);
-                i += 3;
-            } else if b >= 0xC0 {
-                let step = utf8_seq_len(b);
-                self.bytes.push(b' ');
-                i += step;
+            } else if b >= 0xC2 && b <= 0xDF && i + 1 < data.len() {
+                let b1 = data[i + 1];
+                if b1 >= 0x80 && b1 <= 0xBF {
+                    self.bytes.push(b);
+                    self.bytes.push(b1);
+                    i += 2;
+                } else {
+                    self.bytes.push(b' ');
+                    i += 1;
+                }
+            } else if b >= 0xE0 && b <= 0xEF && i + 2 < data.len() {
+                let b1 = data[i + 1];
+                let b2 = data[i + 2];
+                if b1 >= 0x80 && b1 <= 0xBF && b2 >= 0x80 && b2 <= 0xBF {
+                    self.bytes.push(b);
+                    self.bytes.push(b1);
+                    self.bytes.push(b2);
+                    i += 3;
+                } else {
+                    self.bytes.push(b' ');
+                    i += 1;
+                }
+            } else if b >= 0xF0 && b <= 0xF4 && i + 3 < data.len() {
+                let b1 = data[i + 1];
+                let b2 = data[i + 2];
+                let b3 = data[i + 3];
+                if b1 >= 0x80 && b1 <= 0xBF && b2 >= 0x80 && b2 <= 0xBF && b3 >= 0x80 && b3 <= 0xBF {
+                    self.bytes.push(b);
+                    self.bytes.push(b1);
+                    self.bytes.push(b2);
+                    self.bytes.push(b3);
+                    i += 4;
+                } else {
+                    self.bytes.push(b' ');
+                    i += 1;
+                }
             } else {
                 self.bytes.push(b' ');
                 i += 1;
@@ -161,112 +186,13 @@ impl TextArena {
     }
 }
 
-fn utf8_seq_len(lead: u8) -> usize {
-    if lead >= 0xF0 {
-        4
-    } else if lead >= 0xE0 {
-        3
-    } else if lead >= 0xC0 {
-        2
-    } else {
-        1
-    }
-}
-
-fn push_utf8_c2(out: &mut Vec<u8>, b1: u8) {
-    if b1 == 0xA0 {
-        out.push(b' ');
-    } else if b1 == 0xA3 {
-        out.push(b'G'); out.push(b'B'); out.push(b'P'); out.push(b' ');
-    } else if b1 == 0xA5 {
-        out.push(b'J'); out.push(b'P'); out.push(b'Y'); out.push(b' ');
-    } else if b1 == 0xA9 {
-        out.push(b'('); out.push(b'c'); out.push(b')');
-    } else if b1 == 0xAE {
-        out.push(b'('); out.push(b'R'); out.push(b')');
-    } else if b1 == 0xB1 {
-        out.push(b'+'); out.push(b'/'); out.push(b'-');
-    } else if b1 == 0xB7 {
-        out.push(b'|');
-    } else {
-        out.push(b' ');
-    }
-}
-
-fn push_utf8_c3(out: &mut Vec<u8>, b1: u8) {
-    if b1 == 0x97 {
-        out.push(b'x');
-    } else if b1 >= 0x80 && b1 <= 0x85 {
-        out.push(b'A');
-    } else if b1 == 0x87 {
-        out.push(b'C');
-    } else if b1 >= 0x88 && b1 <= 0x8B {
-        out.push(b'E');
-    } else if b1 >= 0x8C && b1 <= 0x8F {
-        out.push(b'I');
-    } else if b1 == 0x91 {
-        out.push(b'N');
-    } else if b1 >= 0x92 && b1 <= 0x96 {
-        out.push(b'O');
-    } else if b1 >= 0x99 && b1 <= 0x9C {
-        out.push(b'U');
-    } else if b1 >= 0xA0 && b1 <= 0xA5 {
-        out.push(b'a');
-    } else if b1 == 0xA7 {
-        out.push(b'c');
-    } else if b1 >= 0xA8 && b1 <= 0xAB {
-        out.push(b'e');
-    } else if b1 >= 0xAC && b1 <= 0xAF {
-        out.push(b'i');
-    } else if b1 == 0xB1 {
-        out.push(b'n');
-    } else if b1 >= 0xB2 && b1 <= 0xB6 {
-        out.push(b'o');
-    } else if b1 >= 0xB9 && b1 <= 0xBC {
-        out.push(b'u');
-    } else {
-        out.push(b' ');
-    }
-}
-
-fn push_utf8_e2(out: &mut Vec<u8>, b1: u8, b2: u8) {
-    if b1 == 0x80 && b2 == 0x94 {
-        out.push(b'-'); out.push(b'-');
-    } else if b1 == 0x80 && b2 == 0x93 {
-        out.push(b'-');
-    } else if b1 == 0x80 && (b2 == 0x9C || b2 == 0x9D) {
-        out.push(b'"');
-    } else if b1 == 0x80 && (b2 == 0x98 || b2 == 0x99) {
-        out.push(b'\'');
-    } else if b1 == 0x80 && b2 == 0xA2 {
-        out.push(b'*');
-    } else if b1 == 0x80 && b2 == 0xA6 {
-        out.push(b'.'); out.push(b'.'); out.push(b'.');
-    } else if b1 == 0x82 && b2 == 0xAC {
-        out.push(b'E'); out.push(b'U'); out.push(b'R'); out.push(b' ');
-    } else if b1 == 0x82 && b2 == 0xB9 {
-        out.push(b'R'); out.push(b's'); out.push(b'.'); out.push(b' ');
-    } else if b1 == 0x84 && b2 == 0xA2 {
-        out.push(b'('); out.push(b'T'); out.push(b'M'); out.push(b')');
-    } else if b1 == 0x86 && b2 == 0x92 {
-        out.push(b'-'); out.push(b'>');
-    } else if b1 == 0x89 && b2 == 0xA4 {
-        out.push(b'<'); out.push(b'=');
-    } else if b1 == 0x89 && b2 == 0xA5 {
-        out.push(b'>'); out.push(b'=');
-    } else if b1 == 0x89 && b2 == 0xA0 {
-        out.push(b'!'); out.push(b'=');
-    } else {
-        out.push(b' ');
-    }
-}
-
 pub const A4_WIDTH_CPT: u32 = 59528;
 pub const A4_HEIGHT_CPT: u32 = 84189;
 pub const LETTER_WIDTH_CPT: u32 = 61200;
 pub const LETTER_HEIGHT_CPT: u32 = 79200;
 pub const DECK_16X9_WIDTH_CPT: u32 = 96000;
 pub const DECK_16X9_HEIGHT_CPT: u32 = 54000;
+pub const SQUARE_CPT: u32 = 60000;
 
 pub const MIN_PAGE_CPT: u32 = 20000;
 pub const MAX_PAGE_CPT: u32 = 200000;

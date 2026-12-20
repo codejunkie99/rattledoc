@@ -15,6 +15,7 @@ pub struct Meta {
     pub date: TextSlice,
     pub header: TextSlice,
     pub footer: TextSlice,
+    pub watermark: TextSlice,
 }
 
 impl Meta {
@@ -29,6 +30,7 @@ impl Meta {
             date: TextSlice::EMPTY,
             header: TextSlice::EMPTY,
             footer: TextSlice::EMPTY,
+            watermark: TextSlice::EMPTY,
         }
     }
 }
@@ -71,6 +73,30 @@ pub struct TotalRow {
     pub label: TextSlice,
     pub amount: TextSlice,
     pub is_grand: bool,
+}
+
+#[derive(Clone, Copy)]
+pub struct ProgressItem {
+    pub label: TextSlice,
+    pub value: u32,
+    pub max_val: u32,
+    pub right_label: TextSlice,
+    pub has_color: bool,
+    pub color: Rgb,
+}
+
+#[derive(Clone, Copy)]
+pub struct TimelineItem {
+    pub date: TextSlice,
+    pub title: TextSlice,
+    pub detail: TextSlice,
+}
+
+#[derive(Clone, Copy)]
+pub struct SignatureParty {
+    pub name: TextSlice,
+    pub role: TextSlice,
+    pub date: TextSlice,
 }
 
 #[derive(Clone, Copy)]
@@ -156,6 +182,28 @@ pub enum Block {
         rows_start: u32,
         rows_len: u32,
     },
+    Progress {
+        title: TextSlice,
+        items_start: u32,
+        items_len: u32,
+    },
+    Timeline {
+        title: TextSlice,
+        items_start: u32,
+        items_len: u32,
+    },
+    Signature {
+        left: SignatureParty,
+        right: SignatureParty,
+        has_right: bool,
+    },
+    MediaSlot {
+        slot_id: u32,
+        width_cpt: u32,
+        height_cpt: u32,
+        align: Align,
+        caption: TextSlice,
+    },
 }
 
 
@@ -174,6 +222,8 @@ pub struct Document {
     pub chart_bars: Vec<ChartBar>,
     pub addr_lines: Vec<TextSlice>,
     pub total_rows: Vec<TotalRow>,
+    pub progress_items: Vec<ProgressItem>,
+    pub timeline_items: Vec<TimelineItem>,
 }
 
 impl Document {
@@ -193,6 +243,8 @@ impl Document {
             chart_bars: Vec::new(),
             addr_lines: Vec::new(),
             total_rows: Vec::new(),
+            progress_items: Vec::new(),
+            timeline_items: Vec::new(),
         }
     }
 }

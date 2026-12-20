@@ -491,6 +491,13 @@ fn draw_op(c: &mut Canvas, s: Scale, op: DisplayOp, text: &TextArena) {
             let bytes = text.slice(slice);
             draw_text_run(c, s, x, baseline_y, font, font_size_cpt, color, bytes);
         }
+        DisplayOp::MediaBox { x, y, w, h, slot_id: _ } => {
+            let x0 = s.x(x);
+            let y0 = s.y(y);
+            let x1 = s.x(x + w);
+            let y1 = s.y(y + h);
+            draw_stroke_rect_px(c, x0, y0, x1 - x0, y1 - y0, 1, Rgb::new(0xCB, 0xD5, 0xE1));
+        }
     }
 }
 

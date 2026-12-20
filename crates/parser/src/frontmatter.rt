@@ -1,6 +1,6 @@
 use model::{
     A4_HEIGHT_CPT, A4_WIDTH_CPT, DECK_16X9_HEIGHT_CPT, DECK_16X9_WIDTH_CPT, DocMode, Document,
-    LETTER_HEIGHT_CPT, LETTER_WIDTH_CPT, Meta, PageDims, Rgb, Theme,
+    LETTER_HEIGHT_CPT, LETTER_WIDTH_CPT, Meta, PageDims, Rgb, SQUARE_CPT, Theme,
 };
 use crate::util::{
     eq_bytes, eq_ci, is_fence_line, next_line, parse_hex_rgb, parse_u32_strict, split_key_val,
@@ -22,6 +22,16 @@ struct FmState {
     primary: Rgb,
     has_accent: bool,
     accent: Rgb,
+    has_bg: bool,
+    bg: Rgb,
+    has_surface: bool,
+    surface: Rgb,
+    has_text: bool,
+    text: Rgb,
+    has_muted: bool,
+    muted: Rgb,
+    has_border: bool,
+    border: Rgb,
 }
 
 impl FmState {
@@ -40,6 +50,16 @@ impl FmState {
             primary: Rgb::BLACK,
             has_accent: false,
             accent: Rgb::BLACK,
+            has_bg: false,
+            bg: Rgb::WHITE,
+            has_surface: false,
+            surface: Rgb::WHITE,
+            has_text: false,
+            text: Rgb::BLACK,
+            has_muted: false,
+            muted: Rgb::BLACK,
+            has_border: false,
+            border: Rgb::BLACK,
         }
     }
 }
@@ -74,14 +94,38 @@ fn apply_style_kv(st: &mut FmState, key: &[u8], val: &[u8]) {
             st.has_page = true;
             st.page_w = A4_WIDTH_CPT;
             st.page_h = A4_HEIGHT_CPT;
+        } else if eq_ci(val, b"a4-landscape") {
+            st.has_page = true;
+            st.page_w = A4_HEIGHT_CPT;
+            st.page_h = A4_WIDTH_CPT;
         } else if eq_ci(val, b"letter") {
             st.has_page = true;
             st.page_w = LETTER_WIDTH_CPT;
             st.page_h = LETTER_HEIGHT_CPT;
+        } else if eq_ci(val, b"letter-landscape") {
+            st.has_page = true;
+            st.page_w = LETTER_HEIGHT_CPT;
+            st.page_h = LETTER_WIDTH_CPT;
         } else if eq_ci(val, b"16x9") {
             st.has_page = true;
             st.page_w = DECK_16X9_WIDTH_CPT;
             st.page_h = DECK_16X9_HEIGHT_CPT;
+        } else if eq_ci(val, b"square") {
+            st.has_page = true;
+            st.page_w = SQUARE_CPT;
+            st.page_h = SQUARE_CPT;
+        }
+    } else if eq_ci(key, b"width") {
+        let p = parse_u32_strict(val, 2000);
+        if p.valid && !p.is_neg && p.val >= 200 {
+            st.has_page = true;
+            st.page_w = p.val * 100;
+        }
+    } else if eq_ci(key, b"height") {
+        let p = parse_u32_strict(val, 2000);
+        if p.valid && !p.is_neg && p.val >= 200 {
+            st.has_page = true;
+            st.page_h = p.val * 100;
         }
     } else if eq_ci(key, b"theme") {
         if eq_ci(val, b"slate") {
@@ -119,6 +163,36 @@ fn apply_style_kv(st: &mut FmState, key: &[u8], val: &[u8]) {
             st.has_accent = true;
             st.accent = rgb.color;
         }
+    } else if eq_ci(key, b"bg") || eq_ci(key, b"background") {
+        let rgb = parse_hex_rgb(val);
+        if rgb.valid {
+            st.has_bg = true;
+            st.bg = rgb.color;
+        }
+    } else if eq_ci(key, b"surface") {
+        let rgb = parse_hex_rgb(val);
+        if rgb.valid {
+            st.has_surface = true;
+            st.surface = rgb.color;
+        }
+    } else if eq_ci(key, b"text") {
+        let rgb = parse_hex_rgb(val);
+        if rgb.valid {
+            st.has_text = true;
+            st.text = rgb.color;
+        }
+    } else if eq_ci(key, b"muted") {
+        let rgb = parse_hex_rgb(val);
+        if rgb.valid {
+            st.has_muted = true;
+            st.muted = rgb.color;
+        }
+    } else if eq_ci(key, b"border") {
+        let rgb = parse_hex_rgb(val);
+        if rgb.valid {
+            st.has_border = true;
+            st.border = rgb.color;
+        }
     }
 }
 
@@ -135,6 +209,8 @@ fn apply_text_kv(doc: &mut Document, key: &[u8], val: &[u8]) {
         doc.meta.header = doc.text.push_ascii_sanitized(val);
     } else if eq_ci(key, b"footer") {
         doc.meta.footer = doc.text.push_ascii_sanitized(val);
+    } else if eq_ci(key, b"watermark") {
+        doc.meta.watermark = doc.text.push_ascii_sanitized(val);
     }
 }
 
@@ -179,6 +255,21 @@ fn finalize_meta(meta: &mut Meta, st: FmState) {
     }
     if st.has_accent {
         theme.accent = st.accent;
+    }
+    if st.has_bg {
+        theme.bg = st.bg;
+    }
+    if st.has_surface {
+        theme.surface = st.surface;
+    }
+    if st.has_text {
+        theme.text = st.text;
+    }
+    if st.has_muted {
+        theme.muted = st.muted;
+    }
+    if st.has_border {
+        theme.border = st.border;
     }
     meta.theme = theme;
 }

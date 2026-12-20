@@ -9,6 +9,7 @@ use crate::rt_core::layout::cursor::{
     sub_sat_u32,
 };
 use crate::rt_core::layout::invoice::{layout_invoice_header, layout_totals_box};
+use crate::rt_core::layout::rich::{layout_media_slot, layout_progress, layout_signature, layout_timeline};
 use crate::rt_core::layout::table::layout_table;
 use crate::rt_core::layout::text::{draw_wrapped_line, draw_wrapped_text, wrap_spans};
 
@@ -322,6 +323,28 @@ fn layout_leaf_block(ctx: &mut LayoutCtx, doc: &Document, blk: Block, suppress_t
             rows_start,
             rows_len,
         } => layout_totals_box(ctx, doc, rows_start, rows_len),
+        Block::Progress {
+            title,
+            items_start,
+            items_len,
+        } => layout_progress(ctx, doc, title, items_start, items_len),
+        Block::Timeline {
+            title,
+            items_start,
+            items_len,
+        } => layout_timeline(ctx, doc, title, items_start, items_len),
+        Block::Signature {
+            left,
+            right,
+            has_right,
+        } => layout_signature(ctx, doc, left, right, has_right),
+        Block::MediaSlot {
+            slot_id,
+            width_cpt,
+            height_cpt,
+            align,
+            caption,
+        } => layout_media_slot(ctx, doc, slot_id, width_cpt, height_cpt, align, caption),
     }
 }
 

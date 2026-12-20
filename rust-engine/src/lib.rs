@@ -4,12 +4,15 @@
 
 pub mod deflate;
 pub mod hd_render;
+pub mod img_embed;
 pub mod invoice;
 pub mod json;
 pub mod mcp;
 pub mod media;
 pub mod pptx;
+pub mod qr;
 pub mod rt_core;
 pub mod server;
 pub mod templates;
+pub mod ttf_pdf;
 pub mod zip;
