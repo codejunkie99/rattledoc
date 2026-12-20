@@ -22,10 +22,14 @@ trap 'rm -rf "$STAGE"' EXIT
 cp -R "$APP_PATH" "$STAGE/RattleDoc.app"
 ln -s /Applications "$STAGE/Applications"
 
+APP_MB="$(du -sm "$STAGE" | awk '{print $1}')"
+DMG_MB=$((APP_MB + 64))
+
 rm -f "$OUT_DMG"
 hdiutil create \
   -volname "RattleDoc" \
   -srcfolder "$STAGE" \
+  -size "${DMG_MB}m" \
   -ov \
   -format UDZO \
   "$OUT_DMG"

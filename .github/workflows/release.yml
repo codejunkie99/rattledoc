@@ -62,6 +62,8 @@ jobs:
 
       - name: Package Universal RattleDoc.app (Rune GPU) & drag-to-Applications .dmg
         run: |
+          rm -rf rune-app/target rust-engine/target
+          df -h
           bash macos/install-macos.sh \
             --no-desktop \
             --no-open \
