@@ -5,11 +5,13 @@
 
 use crate::deflate::encode_png_compressed;
 use crate::hd_render::render_scene_hd;
-use crate::json::{escape_json, parse_flat_object};
+use crate::invoice::build_invoice_from_json;
+use crate::json::{escape_json, parse_flat_object, parse_json};
 use crate::media::{
     apply_brand_kit, base64_decode, base64_encode, inject_jpeg_logo_into_pdf, parse_jpeg,
     preprocess_markdown_links, BrandKit,
 };
+use crate::pptx::render_pptx_native;
 use crate::rt_core::{layout, model::Rgb, parser, pdf, png};
 use crate::templates::{find_template, TEMPLATES};
 use crate::zip::{build_zip, ZipEntry};
@@ -520,10 +522,14 @@ fn handle_conn(mut stream: TcpStream, ip: &str, state: &AppState) {
                 let up = state.started_at.elapsed().as_secs();
                 let elf_avail = state.rattle_elf.is_some();
                 let j = format!(
-                    r#"{{"ok":true,"version":"1.0.0","uptime_secs":{},"engines":{{"native":true,"rattle_elf":{}}},"auth_required":{}}}"#,
+                    r#"{{"ok":true,"version":"2.0.0","uptime_secs":{},"engines":{{"native":true,"rattle_elf":{},"mcp":true,"pptx":true,"invoice_json":true}},"auth_required":{}}}"#,
                     up, elf_avail, !state.api_keys.is_empty()
                 );
                 send_json(&mut stream, 200, &j);
+                return;
+            }
+            "/v1/openapi.json" => {
+                send_json(&mut stream, 200, OPENAPI_SPEC_JSON);
                 return;
             }
             "/api/status" => {
@@ -615,6 +621,59 @@ fn handle_conn(mut stream: TcpStream, ip: &str, state: &AppState) {
         }
 
         let body_str = String::from_utf8_lossy(&body);
+
+        // Structured JSON -> deterministic invoice PDF endpoint (zero LLM arithmetic errors)
+        if path == "/api/render/invoice" || path == "/v1/render/invoice" {
+            let parsed = match parse_json(&body_str) {
+                Ok(v) => v,
+                Err(e) => {
+                    send_json(&mut stream, 400, &format!(r#"{{"error":"Invalid JSON: {}"}}"#, escape_json(e)));
+                    return;
+                }
+            };
+            let computed = match build_invoice_from_json(&parsed) {
+                Ok(c) => c,
+                Err(e) => {
+                    send_json(&mut stream, 400, &format!(r#"{{"error":"{}"}}"#, escape_json(e)));
+                    return;
+                }
+            };
+            let kit = BrandKit {
+                theme: parsed.get("theme").and_then(|v| v.as_str()).filter(|s| !s.is_empty()).map(String::from),
+                page: parsed.get("page").and_then(|v| v.as_str()).filter(|s| !s.is_empty()).map(String::from),
+                primary: parsed.get("primary").and_then(|v| v.as_str()).filter(|s| !s.is_empty()).map(String::from),
+                accent: parsed.get("accent").and_then(|v| v.as_str()).filter(|s| !s.is_empty()).map(String::from),
+                footer: parsed.get("footer").and_then(|v| v.as_str()).filter(|s| !s.is_empty()).map(String::from),
+                logo_base64: parsed.get("logo_base64").and_then(|v| v.as_str()).filter(|s| !s.is_empty()).map(String::from),
+            };
+            let (pdf_bytes, ms) = render_pdf_native(&computed.rdoc, &kit);
+            let ms_str = format!("{:.2}", ms);
+            let total_str = format!("{:.2}", computed.total);
+            if query.contains("json=1") {
+                let j = format!(
+                    r#"{{"ok":true,"elapsed_ms":{:.2},"size_bytes":{},"currency":"{}","subtotal":{:.2},"discount":{:.2},"tax":{:.2},"total":{:.2},"pdf_base64":"{}"}}"#,
+                    ms,
+                    pdf_bytes.len(),
+                    computed.currency_code,
+                    computed.subtotal,
+                    computed.discount_amount,
+                    computed.tax_amount,
+                    computed.total,
+                    base64_encode(&pdf_bytes)
+                );
+                send_json(&mut stream, 200, &j);
+            } else {
+                let extra = [
+                    ("X-Render-Time-Ms", ms_str.as_str()),
+                    ("X-Invoice-Total", total_str.as_str()),
+                    ("X-Invoice-Currency", computed.currency_code.as_str()),
+                    ("Content-Disposition", "inline; filename=\"invoice.pdf\""),
+                ];
+                send_response(&mut stream, 200, "OK", "application/pdf", &pdf_bytes, &extra);
+            }
+            return;
+        }
+
         let ctype = headers.get("content-type").map(|s| s.as_str()).unwrap_or("");
         let (rdoc, kit, engine_pref) = if ctype.contains("application/json") || body_str.trim_start().starts_with('{') {
             match parse_flat_object(&body_str) {
@@ -688,6 +747,26 @@ fn handle_conn(mut stream: TcpStream, ip: &str, state: &AppState) {
             return;
         }
 
+        if path == "/api/render/pptx" || path == "/v1/render/pptx" {
+            let (pptx_bytes, slides, ms) = render_pptx_native(&rdoc, &kit);
+            let ms_str = format!("{:.2}", ms);
+            let slides_str = slides.to_string();
+            let extra = [
+                ("X-Render-Time-Ms", ms_str.as_str()),
+                ("X-Slide-Count", slides_str.as_str()),
+                ("Content-Disposition", "attachment; filename=\"deck.pptx\""),
+            ];
+            send_response(
+                &mut stream,
+                200,
+                "OK",
+                "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+                &pptx_bytes,
+                &extra,
+            );
+            return;
+        }
+
         if path == "/api/render/png" || path == "/v1/render/png" {
             let (slides, ms) = render_pngs_compressed(&rdoc, &kit);
             if query.contains("format=zip") {
@@ -746,6 +825,8 @@ fn handle_conn(mut stream: TcpStream, ip: &str, state: &AppState) {
 
     send_json(&mut stream, 404, r#"{"error":"Endpoint not found"}"#);
 }
+
+const OPENAPI_SPEC_JSON: &str = r#"{"openapi":"3.1.0","info":{"title":"RattleDoc Document & Slide Engine API","version":"2.0.0","description":"Zero-Chrome, formally verified PDF 1.4, Retina PNG, OOXML PPTX, and structured invoice engine for AI agents and SaaS backends."},"paths":{"/v1/health":{"get":{"summary":"Health & capabilities check"}},"/v1/templates":{"get":{"summary":"List all 8 built-in executive templates"}},"/v1/render/pdf":{"post":{"summary":"Render .rdoc or template to vector PDF 1.4 (~1-3 ms)"}},"/v1/render/invoice":{"post":{"summary":"Deterministically calculate totals/GST/discounts from structured JSON and render invoice PDF"}},"/v1/render/pptx":{"post":{"summary":"Render .rdoc slide deck to PowerPoint/Google Slides .pptx"}},"/v1/render/png":{"post":{"summary":"Render Retina Inter 4.1 PNG slides (JSON data URLs or ?format=zip)"}},"/v1/render/zip":{"post":{"summary":"Render PDF + PNG slide deck bundle (.zip)"}}}}"#;
 
 fn send_json(stream: &mut TcpStream, status: u16, json: &str) {
     let reason = match status {

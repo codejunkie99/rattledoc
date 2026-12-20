@@ -1,8 +1,12 @@
-//! RattleDoc — Single-Binary Verified PDF 1.4, PNG Slide Deck & Report Layout Engine
+//! RattleDoc — Single-Binary Verified PDF 1.4, Retina PNG, OOXML PPTX, REST API & MCP Engine
 //! Native O3 cross-platform build (macOS ARM64/Intel, Windows, Linux) mechanically
 //! transpiled from our formally verified Anthropic Rattle crates + 86 AnTT theorems.
 
+use rattledoc::invoice::build_invoice_from_json;
+use rattledoc::json::parse_json;
+use rattledoc::mcp::{print_mcp_config, run_mcp_stdio};
 use rattledoc::media::BrandKit;
+use rattledoc::pptx::render_pptx_native;
 use rattledoc::server::{self, render_pdf_native, render_pngs_compressed, run_server, ServerConfig};
 use rattledoc::templates::{find_template, TEMPLATES};
 use rattledoc::zip::{build_zip, ZipEntry};
@@ -40,18 +44,31 @@ fn write_output(path: &str, data: &[u8]) -> Result<(), String> {
 
 fn print_help() {
     println!(
-        r#"RattleDoc 1.0.0 — Formally Verified PDF 1.4, PNG Slide Deck & Report Engine
-Core authored in Anthropic Rattle (.rt) · 86 AnTT proofs · Native O3 binary (zero deps)
+        r#"RattleDoc 2.0.0 — Formally Verified PDF 1.4, Retina PNG, OOXML PPTX & AI Agent MCP Engine
+Core authored in Anthropic Rattle (.rt) · 86 AnTT proofs · Native O3 binary (zero dependencies)
 
 USAGE:
+  rattledoc mcp
+      Start the stdio JSON-RPC 2.0 MCP server for Claude Code, Claude Desktop, Cursor & Antigravity
+
+  rattledoc mcp-config
+      Print copy-pasteable MCP client setup commands & JSON configs
+
   rattledoc serve [--host 127.0.0.1] [--port 18420] [--open] [--allow-quit]
-      Launch the Liquid Glass Studio UI + commercial REST API (/v1/render/pdf, /v1/render/png, /v1/render/zip)
+      Start the multi-threaded commercial REST API (/v1/render/pdf, /v1/render/invoice,
+      /v1/render/pptx, /v1/render/png, /v1/render/zip, /v1/openapi.json, /v1/health)
 
   rattledoc --pdf  <in.rdoc|template:ID|-> <out.pdf|->
-      Render vector PDF 1.4
+      Render print-ready vector PDF 1.4 (~1-3 ms)
+
+  rattledoc --invoice-json <in.json|-> <out.pdf|->
+      Deterministically calculate line totals, GST/tax & discounts from JSON and render invoice PDF
+
+  rattledoc --pptx <in.rdoc|template:ID|-> <out.pptx|->
+      Render PowerPoint / Google Slides OOXML .pptx deck
 
   rattledoc --png  <in.rdoc|template:ID|-> <out_dir>
-      Render DEFLATE-compressed 1280x720 / A4 RGB PNG slides into <out_dir> (auto-created)
+      Render DEFLATE-compressed Retina Inter 4.1 PNG slides into <out_dir>
 
   rattledoc --zip  <in.rdoc|template:ID|-> <out.zip>
       Render PDF + compressed PNG slides into a single .zip bundle
@@ -73,18 +90,7 @@ ENV VARS (for `serve` production API):
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     if args.len() < 2 {
-        // Double-clicked or bare invocation -> launch Liquid Glass Studio desktop app!
-        let cfg = ServerConfig {
-            host: "127.0.0.1".to_string(),
-            port: 18420,
-            allow_quit: true,
-            port_file: None,
-            open_browser: true,
-        };
-        if let Err(e) = run_server(cfg) {
-            eprintln!("error: {}", e);
-            std::process::exit(1);
-        }
+        print_help();
         return;
     }
 
@@ -93,7 +99,16 @@ fn main() {
             print_help();
         }
         "--version" | "-V" => {
-            println!("rattledoc 1.0.0 (Anthropic Rattle verified core + native O3 engine)");
+            println!("rattledoc 2.0.0 (Anthropic Rattle verified core + native O3 CLI/API/MCP engine)");
+        }
+        "mcp" => {
+            if let Err(e) = run_mcp_stdio() {
+                eprintln!("mcp error: {e}");
+                std::process::exit(1);
+            }
+        }
+        "mcp-config" => {
+            print_mcp_config();
         }
         "templates" => {
             for t in TEMPLATES {
@@ -177,6 +192,43 @@ fn main() {
             match read_input(&args[2]) {
                 Ok(rdoc) => {
                     let (bytes, _ms) = render_pdf_native(&rdoc, &kit);
+                    if let Err(e) = write_output(&args[3], &bytes) {
+                        eprintln!("error: {}", e);
+                        std::process::exit(1);
+                    }
+                }
+                Err(e) => {
+                    eprintln!("error: {}", e);
+                    std::process::exit(1);
+                }
+            }
+        }
+        "--invoice-json" if args.len() >= 4 => {
+            match read_input(&args[2]) {
+                Ok(raw_json) => match parse_json(&raw_json).and_then(|v| build_invoice_from_json(&v)) {
+                    Ok(computed) => {
+                        let (bytes, _ms) = render_pdf_native(&computed.rdoc, &BrandKit::default());
+                        if let Err(e) = write_output(&args[3], &bytes) {
+                            eprintln!("error: {}", e);
+                            std::process::exit(1);
+                        }
+                    }
+                    Err(e) => {
+                        eprintln!("error: {}", e);
+                        std::process::exit(1);
+                    }
+                },
+                Err(e) => {
+                    eprintln!("error: {}", e);
+                    std::process::exit(1);
+                }
+            }
+        }
+        "--pptx" if args.len() >= 4 => {
+            let kit = BrandKit::default();
+            match read_input(&args[2]) {
+                Ok(rdoc) => {
+                    let (bytes, _slides, _ms) = render_pptx_native(&rdoc, &kit);
                     if let Err(e) = write_output(&args[3], &bytes) {
                         eprintln!("error: {}", e);
                         std::process::exit(1);

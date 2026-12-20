@@ -1,0 +1,456 @@
+//! Zero-dependency Model Context Protocol (MCP) JSON-RPC 2.0 stdio server (`rattledoc mcp`).
+//! Compatible with Claude Desktop, Claude Code (`claude mcp add`), Cursor, Windsurf, and Antigravity.
+
+use crate::invoice::build_invoice_from_json;
+use crate::json::{escape_json, parse_json, JsonValue};
+use crate::media::{base64_encode, BrandKit};
+use crate::pptx::render_pptx_native;
+use crate::server::{render_pdf_native, render_pngs_compressed};
+use crate::templates::{find_template, TEMPLATES};
+use crate::zip::{build_zip, ZipEntry};
+
+use std::io::{self, BufRead, Write};
+use std::path::Path;
+#[cfg(target_os = "macos")]
+use std::process::Command;
+
+const SERVER_NAME: &str = "rattledoc";
+const SERVER_VERSION: &str = "2.0.0";
+const PROTOCOL_VERSION: &str = "2024-11-05";
+
+const TOOLS_SCHEMA_JSON: &str = r#"[
+  {
+    "name": "list_templates",
+    "description": "List all 8 built-in executive RattleDoc templates (pitch decks, invoices, board reports, SOW proposals, investor updates, one-pagers, RFCs, resumes) and quick .rdoc syntax guide.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "get_template",
+    "description": "Fetch the full .rdoc source of a built-in template by ID so you can customize it and render to PDF, PNG slides, or PPTX.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "template_id": {
+          "type": "string",
+          "description": "Template ID: pitch-deck, invoice, board-report, proposal, investor-update, one-pager, rfc, or resume"
+        }
+      },
+      "required": ["template_id"]
+    }
+  },
+  {
+    "name": "render_pdf",
+    "description": "Render a .rdoc document (or built-in template) into a crisp vector PDF 1.4 in ~1-3 ms with zero headless Chrome. Writes to output_path if given, or returns base64.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "rdoc": { "type": "string", "description": "Full .rdoc markup source" },
+        "template": { "type": "string", "description": "Optional built-in template ID if rdoc is omitted" },
+        "output_path": { "type": "string", "description": "File path to write the generated .pdf (recommended)" },
+        "theme": { "type": "string", "description": "Optional theme override: slate, ocean, forest, warm, dark" },
+        "page": { "type": "string", "description": "Optional page size override: 16x9, a4, letter" },
+        "accent": { "type": "string", "description": "Optional hex accent color override e.g. #2563EB" },
+        "footer": { "type": "string", "description": "Optional page footer template" },
+        "open_app": { "type": "boolean", "description": "If true on macOS, also open the generated PDF/rdoc" }
+      }
+    }
+  },
+  {
+    "name": "render_slides",
+    "description": "Render a .rdoc slide deck into Retina Inter 4.1 PNG images, a .zip bundle, or a native PowerPoint/Google Slides .pptx file.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "rdoc": { "type": "string", "description": "Full .rdoc markup source" },
+        "template": { "type": "string", "description": "Optional built-in template ID if rdoc is omitted" },
+        "format": { "type": "string", "enum": ["pptx", "png", "zip"], "description": "Output format: pptx (PowerPoint/Google Slides), png (directory of PNGs), or zip (PDF+PNG bundle)" },
+        "output_path": { "type": "string", "description": "Target file path (.pptx or .zip) or directory path (for png)" },
+        "theme": { "type": "string" },
+        "page": { "type": "string" },
+        "accent": { "type": "string" }
+      },
+      "required": ["format", "output_path"]
+    }
+  },
+  {
+    "name": "render_invoice",
+    "description": "Generate a print-ready client invoice PDF directly from structured JSON. Deterministically computes every line total, subtotal, discount, GST/tax, and grand total in Rust so arithmetic is 100% exact.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "invoice_number": { "type": "string", "description": "Invoice number e.g. INV-2026-104" },
+        "currency": { "type": "string", "description": "USD, INR, EUR, GBP, or JPY" },
+        "issued": { "type": "string", "description": "Issue date e.g. 2026-12-20" },
+        "due": { "type": "string", "description": "Due date e.g. 2027-01-19" },
+        "terms": { "type": "string", "description": "Payment terms e.g. Net 30" },
+        "from": { "type": "string", "description": "Sender details separated by semicolons" },
+        "to": { "type": "string", "description": "Client billing details separated by semicolons" },
+        "gstin": { "type": "string", "description": "Optional Indian GSTIN or Tax ID" },
+        "upi_id": { "type": "string", "description": "Optional UPI ID for instant payment instructions" },
+        "tax_pct": { "type": "number", "description": "Tax/GST percentage e.g. 18 for 18% GST" },
+        "tax_label": { "type": "string", "description": "Custom tax label e.g. GST, VAT, Sales Tax" },
+        "discount_pct": { "type": "number", "description": "Optional discount percentage" },
+        "notes": { "type": "string", "description": "Optional payment notes or bank details" },
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "description": { "type": "string" },
+              "qty": { "type": "number" },
+              "unit_price": { "type": "number" }
+            },
+            "required": ["description", "qty", "unit_price"]
+          }
+        },
+        "output_path": { "type": "string", "description": "File path to write the generated invoice .pdf" },
+        "save_rdoc_path": { "type": "string", "description": "Optional file path to also save editable .rdoc source" }
+      },
+      "required": ["items"]
+    }
+  },
+  {
+    "name": "open_in_studio",
+    "description": "Save a .rdoc document to disk and open it in the native RattleDoc desktop studio app for human visual polish.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "rdoc": { "type": "string", "description": "Full .rdoc markup source" },
+        "file_path": { "type": "string", "description": "Path to save the .rdoc file" }
+      },
+      "required": ["rdoc", "file_path"]
+    }
+  }
+]"#;
+
+fn extract_brand_kit(args: &JsonValue) -> BrandKit {
+    BrandKit {
+        theme: args.get("theme").and_then(|v| v.as_str()).filter(|s| !s.is_empty()).map(String::from),
+        page: args.get("page").and_then(|v| v.as_str()).filter(|s| !s.is_empty()).map(String::from),
+        primary: args.get("primary").and_then(|v| v.as_str()).filter(|s| !s.is_empty()).map(String::from),
+        accent: args.get("accent").and_then(|v| v.as_str()).filter(|s| !s.is_empty()).map(String::from),
+        footer: args.get("footer").and_then(|v| v.as_str()).filter(|s| !s.is_empty()).map(String::from),
+        logo_base64: args.get("logo_base64").and_then(|v| v.as_str()).filter(|s| !s.is_empty()).map(String::from),
+    }
+}
+
+fn resolve_rdoc(args: &JsonValue) -> Result<String, String> {
+    if let Some(r) = args.get("rdoc").and_then(|v| v.as_str()).filter(|s| !s.trim().is_empty()) {
+        return Ok(r.to_string());
+    }
+    if let Some(tid) = args.get("template").and_then(|v| v.as_str()).filter(|s| !s.trim().is_empty()) {
+        return find_template(tid)
+            .map(|t| t.content.to_string())
+            .ok_or_else(|| format!("Unknown template '{tid}'"));
+    }
+    Err("Provide either 'rdoc' markup or 'template' ID".to_string())
+}
+
+fn write_file_creating_dirs(path: &str, bytes: &[u8]) -> Result<(), String> {
+    if let Some(parent) = Path::new(path).parent() {
+        if !parent.as_os_str().is_empty() {
+            std::fs::create_dir_all(parent)
+                .map_err(|e| format!("Failed to create directory '{}': {e}", parent.display()))?;
+        }
+    }
+    std::fs::write(path, bytes).map_err(|e| format!("Failed to write '{path}': {e}"))
+}
+
+fn try_open_path(path: &str) {
+    #[cfg(target_os = "macos")]
+    {
+        let _ = Command::new("open").args(["-a", "RattleDoc", path]).spawn().or_else(|_| {
+            Command::new("open").arg(path).spawn()
+        });
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = path;
+    }
+}
+
+fn tool_ok(text: &str) -> String {
+    format!(
+        r#"{{"content":[{{"type":"text","text":"{}"}}],"isError":false}}"#,
+        escape_json(text)
+    )
+}
+
+fn tool_err(msg: &str) -> String {
+    format!(
+        r#"{{"content":[{{"type":"text","text":"{}"}}],"isError":true}}"#,
+        escape_json(msg)
+    )
+}
+
+fn call_tool(name: &str, args: &JsonValue) -> String {
+    match name {
+        "list_templates" => {
+            let mut out = String::from("Available RattleDoc Templates:\n");
+            for t in TEMPLATES {
+                out.push_str(&format!("- {} — {} [{}] ({})\n", t.id, t.name, t.category, t.badge));
+            }
+            out.push_str("\nQuick .rdoc blocks: --- frontmatter ---, === slide break, :::cover, :::kpi, :::table, :::chart bar, :::callout info|success|warn|danger, :::invoice, :::totals, :::columns 2 / :::col, ```code```.");
+            tool_ok(&out)
+        }
+        "get_template" => {
+            let tid = args.get("template_id").and_then(|v| v.as_str()).unwrap_or("");
+            match find_template(tid) {
+                Some(t) => tool_ok(t.content),
+                None => tool_err(&format!("Template '{tid}' not found")),
+            }
+        }
+        "render_pdf" => {
+            let rdoc = match resolve_rdoc(args) {
+                Ok(r) => r,
+                Err(e) => return tool_err(&e),
+            };
+            let kit = extract_brand_kit(args);
+            let (pdf_bytes, ms) = render_pdf_native(&rdoc, &kit);
+            if let Some(path) = args.get("output_path").and_then(|v| v.as_str()).filter(|s| !s.is_empty()) {
+                if let Err(e) = write_file_creating_dirs(path, &pdf_bytes) {
+                    return tool_err(&e);
+                }
+                if args.get("open_app").and_then(|v| v.as_bool()).unwrap_or(false) {
+                    try_open_path(path);
+                }
+                tool_ok(&format!(
+                    r#"{{"ok":true,"output_path":"{}","size_bytes":{},"elapsed_ms":{:.2},"engine":"rattledoc-native-o3"}}"#,
+                    escape_json(path),
+                    pdf_bytes.len(),
+                    ms
+                ))
+            } else {
+                tool_ok(&format!(
+                    r#"{{"ok":true,"size_bytes":{},"elapsed_ms":{:.2},"pdf_base64":"{}"}}"#,
+                    pdf_bytes.len(),
+                    ms,
+                    base64_encode(&pdf_bytes)
+                ))
+            }
+        }
+        "render_slides" => {
+            let rdoc = match resolve_rdoc(args) {
+                Ok(r) => r,
+                Err(e) => return tool_err(&e),
+            };
+            let kit = extract_brand_kit(args);
+            let fmt = args.get("format").and_then(|v| v.as_str()).unwrap_or("pptx");
+            let out_path = args.get("output_path").and_then(|v| v.as_str()).unwrap_or("");
+            if out_path.is_empty() {
+                return tool_err("output_path is required");
+            }
+            match fmt {
+                "pptx" => {
+                    let (bytes, slides, ms) = render_pptx_native(&rdoc, &kit);
+                    if let Err(e) = write_file_creating_dirs(out_path, &bytes) {
+                        return tool_err(&e);
+                    }
+                    tool_ok(&format!(
+                        r#"{{"ok":true,"format":"pptx","output_path":"{}","slides":{},"size_bytes":{},"elapsed_ms":{:.2}}}"#,
+                        escape_json(out_path),
+                        slides,
+                        bytes.len(),
+                        ms
+                    ))
+                }
+                "zip" => {
+                    let (pdf_bytes, _) = render_pdf_native(&rdoc, &kit);
+                    let (slides, ms) = render_pngs_compressed(&rdoc, &kit);
+                    let mut entries: Vec<ZipEntry<'_>> = Vec::with_capacity(slides.len() + 1);
+                    entries.push(ZipEntry { name: "document.pdf", data: &pdf_bytes });
+                    for (n, d) in &slides {
+                        entries.push(ZipEntry { name: n.as_str(), data: d.as_slice() });
+                    }
+                    let zip_bytes = build_zip(&entries);
+                    if let Err(e) = write_file_creating_dirs(out_path, &zip_bytes) {
+                        return tool_err(&e);
+                    }
+                    tool_ok(&format!(
+                        r#"{{"ok":true,"format":"zip","output_path":"{}","slides":{},"size_bytes":{},"elapsed_ms":{:.2}}}"#,
+                        escape_json(out_path),
+                        slides.len(),
+                        zip_bytes.len(),
+                        ms
+                    ))
+                }
+                _ => {
+                    if let Err(e) = std::fs::create_dir_all(out_path) {
+                        return tool_err(&format!("Failed to create dir '{out_path}': {e}"));
+                    }
+                    let (slides, ms) = render_pngs_compressed(&rdoc, &kit);
+                    let mut total_bytes = 0usize;
+                    for (name, bytes) in &slides {
+                        total_bytes += bytes.len();
+                        let p = Path::new(out_path).join(name);
+                        if let Err(e) = std::fs::write(&p, bytes) {
+                            return tool_err(&format!("Failed to write '{}': {e}", p.display()));
+                        }
+                    }
+                    tool_ok(&format!(
+                        r#"{{"ok":true,"format":"png","output_dir":"{}","slides":{},"total_bytes":{},"elapsed_ms":{:.2}}}"#,
+                        escape_json(out_path),
+                        slides.len(),
+                        total_bytes,
+                        ms
+                    ))
+                }
+            }
+        }
+        "render_invoice" => {
+            let computed = match build_invoice_from_json(args) {
+                Ok(c) => c,
+                Err(e) => return tool_err(e),
+            };
+            let kit = extract_brand_kit(args);
+            let (pdf_bytes, ms) = render_pdf_native(&computed.rdoc, &kit);
+            if let Some(rdoc_path) = args.get("save_rdoc_path").and_then(|v| v.as_str()).filter(|s| !s.is_empty()) {
+                let _ = write_file_creating_dirs(rdoc_path, computed.rdoc.as_bytes());
+            }
+            if let Some(path) = args.get("output_path").and_then(|v| v.as_str()).filter(|s| !s.is_empty()) {
+                if let Err(e) = write_file_creating_dirs(path, &pdf_bytes) {
+                    return tool_err(&e);
+                }
+                tool_ok(&format!(
+                    r#"{{"ok":true,"output_path":"{}","size_bytes":{},"elapsed_ms":{:.2},"currency":"{}","line_items":{},"subtotal":{:.2},"discount":{:.2},"tax":{:.2},"total":{:.2}}}"#,
+                    escape_json(path),
+                    pdf_bytes.len(),
+                    ms,
+                    computed.currency_code,
+                    computed.line_count,
+                    computed.subtotal,
+                    computed.discount_amount,
+                    computed.tax_amount,
+                    computed.total
+                ))
+            } else {
+                tool_ok(&format!(
+                    r#"{{"ok":true,"size_bytes":{},"elapsed_ms":{:.2},"currency":"{}","subtotal":{:.2},"discount":{:.2},"tax":{:.2},"total":{:.2},"pdf_base64":"{}"}}"#,
+                    pdf_bytes.len(),
+                    ms,
+                    computed.currency_code,
+                    computed.subtotal,
+                    computed.discount_amount,
+                    computed.tax_amount,
+                    computed.total,
+                    base64_encode(&pdf_bytes)
+                ))
+            }
+        }
+        "open_in_studio" => {
+            let rdoc = args.get("rdoc").and_then(|v| v.as_str()).unwrap_or("");
+            let path = args.get("file_path").and_then(|v| v.as_str()).unwrap_or("");
+            if rdoc.is_empty() || path.is_empty() {
+                return tool_err("Both 'rdoc' and 'file_path' are required");
+            }
+            if let Err(e) = write_file_creating_dirs(path, rdoc.as_bytes()) {
+                return tool_err(&e);
+            }
+            try_open_path(path);
+            tool_ok(&format!(
+                r#"{{"ok":true,"file_path":"{}","opened":true}}"#,
+                escape_json(path)
+            ))
+        }
+        other => tool_err(&format!("Unknown MCP tool '{other}'")),
+    }
+}
+
+/// Handle a single JSON-RPC 2.0 MCP message line. Returns `Some(json_response)` or `None` for notifications.
+pub fn handle_mcp_message(line: &str) -> Option<String> {
+    let req = match parse_json(line) {
+        Ok(v) => v,
+        Err(e) => {
+            return Some(format!(
+                r#"{{"jsonrpc":"2.0","id":null,"error":{{"code":-32700,"message":"Parse error: {}"}}}}"#,
+                escape_json(e)
+            ));
+        }
+    };
+
+    let method = req.get("method").and_then(|v| v.as_str()).unwrap_or("");
+    let id = req.get("id");
+
+    // Notifications (no id) require no response
+    let id_json = match id {
+        Some(v) => v.to_json_string(),
+        None => return None,
+    };
+
+    match method {
+        "initialize" => Some(format!(
+            r#"{{"jsonrpc":"2.0","id":{id_json},"result":{{"protocolVersion":"{PROTOCOL_VERSION}","capabilities":{{"tools":{{"listChanged":false}}}},"serverInfo":{{"name":"{SERVER_NAME}","version":"{SERVER_VERSION}"}}}}}}"#
+        )),
+        "ping" => Some(format!(r#"{{"jsonrpc":"2.0","id":{id_json},"result":{{}}}}"#)),
+        "tools/list" => {
+            let compact_tools = parse_json(TOOLS_SCHEMA_JSON)
+                .map(|v| v.to_json_string())
+                .unwrap_or_else(|_| "[]".to_string());
+            Some(format!(
+                r#"{{"jsonrpc":"2.0","id":{id_json},"result":{{"tools":{compact_tools}}}}}"#
+            ))
+        }
+        "tools/call" => {
+            let params = req.get("params");
+            let tool_name = params
+                .and_then(|p| p.get("name"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            let empty_obj = JsonValue::Object(Vec::new());
+            let args = params.and_then(|p| p.get("arguments")).unwrap_or(&empty_obj);
+            let res = call_tool(tool_name, args);
+            Some(format!(r#"{{"jsonrpc":"2.0","id":{id_json},"result":{res}}}"#))
+        }
+        _ => Some(format!(
+            r#"{{"jsonrpc":"2.0","id":{id_json},"error":{{"code":-32601,"message":"Method not found: {}"}}}}"#,
+            escape_json(method)
+        )),
+    }
+}
+
+/// Run the stdio newline-delimited JSON-RPC 2.0 MCP server loop until EOF.
+pub fn run_mcp_stdio() -> Result<(), String> {
+    let stdin = io::stdin();
+    let stdout = io::stdout();
+    let mut out = stdout.lock();
+
+    for line_res in stdin.lock().lines() {
+        let line = line_res.map_err(|e| format!("stdin read error: {e}"))?;
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if let Some(resp) = handle_mcp_message(trimmed) {
+            writeln!(out, "{resp}").map_err(|e| format!("stdout write error: {e}"))?;
+            out.flush().map_err(|e| format!("stdout flush error: {e}"))?;
+        }
+    }
+    Ok(())
+}
+
+/// Print copy-pasteable MCP client configurations for Claude Desktop, Claude Code, and Cursor.
+pub fn print_mcp_config() {
+    let exe = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.to_str().map(String::from))
+        .unwrap_or_else(|| "rattledoc".to_string());
+
+    println!(
+        r#"# 1) Claude Code (1-line CLI install):
+claude mcp add rattledoc -- "{exe}" mcp
+
+# 2) Claude Desktop (~/.claude.json or claude_desktop_config.json) / Cursor (.cursor/mcp.json):
+{{
+  "mcpServers": {{
+    "rattledoc": {{
+      "command": "{exe}",
+      "args": ["mcp"]
+    }}
+  }}
+}}"#
+    );
+}
