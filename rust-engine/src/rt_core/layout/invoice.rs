@@ -116,8 +116,27 @@ fn draw_invoice_meta_card(
 
     let ix = card_x + pad_x;
     let mut cy = card_y + pad_top;
+    let title_bytes = doc.text.slice(doc.meta.title);
+    let mut is_credit = false;
+    if title_bytes.len() >= 6 {
+        let mut ti: usize = 0;
+        while ti + 6 <= title_bytes.len() {
+            if title_bytes[ti] == b'C'
+                && title_bytes[ti + 1] == b'R'
+                && title_bytes[ti + 2] == b'E'
+                && title_bytes[ti + 3] == b'D'
+                && title_bytes[ti + 4] == b'I'
+                && title_bytes[ti + 5] == b'T'
+            {
+                is_credit = true;
+                break;
+            }
+            ti += 1;
+        }
+    }
     if !number.is_empty() {
-        draw_meta_kv_row(ctx, doc, ix, inner_w, cy, row_h, b"INVOICE #", number, true);
+        let num_lbl: &[u8] = if is_credit { b"CREDIT NOTE #" } else { b"INVOICE #" };
+        draw_meta_kv_row(ctx, doc, ix, inner_w, cy, row_h, num_lbl, number, true);
         cy += row_h;
     }
     if !issued.is_empty() {

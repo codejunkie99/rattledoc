@@ -107,6 +107,14 @@ pub enum DisplayOp {
         r: u32,
         color: Rgb,
     },
+    FillSector {
+        cx: u32,
+        cy: u32,
+        r: u32,
+        start_mdeg: u32,
+        sweep_mdeg: u32,
+        color: Rgb,
+    },
     DrawText {
         x: u32,
         baseline_y: u32,

@@ -354,6 +354,9 @@ fn emit_op(out: &mut Vec<u8>, page_h: u32, bg: Rgb, arena: &TextArena, op: Displ
         DisplayOp::FillCircle { cx, cy, r, color } => {
             emit_fill_circle(out, page_h, cx, cy, r, color);
         }
+        DisplayOp::FillSector { cx, cy, r, start_mdeg: _, sweep_mdeg: _, color } => {
+            emit_fill_circle(out, page_h, cx, cy, r, color);
+        }
         DisplayOp::DrawText { x, baseline_y, font, font_size_cpt, color, text } => {
             emit_draw_text(out, page_h, arena, x, baseline_y, font, font_size_cpt, color, text);
         }

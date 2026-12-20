@@ -489,6 +489,9 @@ fn draw_op(c: &mut Canvas, s: Scale, op: DisplayOp, text: &TextArena) {
         DisplayOp::FillCircle { cx, cy, r, color } => {
             draw_fill_circle_px(c, s.x(cx), s.y(cy), s.len(r), color);
         }
+        DisplayOp::FillSector { cx, cy, r, start_mdeg: _, sweep_mdeg: _, color } => {
+            draw_fill_circle_px(c, s.x(cx), s.y(cy), s.len(r), color);
+        }
         DisplayOp::DrawText { x, baseline_y, font, font_size_cpt, color, text: slice } => {
             let bytes = text.slice(slice);
             draw_text_run(c, s, x, baseline_y, font, font_size_cpt, color, bytes);

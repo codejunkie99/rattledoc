@@ -169,10 +169,10 @@ def main() -> None:
                 "29AABCA1234F1Z5",
                 "998314",
                 "₹1,35,000.00",
-                "CGST (9.0%)",
-                "SGST (9.0%)",
+                "CGST (9%)",
+                "SGST (9%)",
                 "₹1,51,335.00",
-                "One Lakh Fifty One Thousand Three Hundred Thirty Five Only",
+                "Indian Rupees One Lakh Fifty One Thousand Three Hundred Thirty Five Only",
                 "arnavstudio@icici",
                 "Arnav Das",
             ],
@@ -181,7 +181,7 @@ def main() -> None:
         inv_kb = os.path.getsize(f"{work}/invoice_gst.pdf") / 1024.0
         assert inv_kb < 45.0, f"TTF subsetting regression: invoice PDF was {inv_kb:.1f} KB (expected < 45 KB)"
 
-        # Negative Credit Note (exact i128 math, no clamping to $0.00, skips UPI QR)
+        # Negative Credit Note (exact i128 math, no clamping to $0.00, skips UPI QR, exact 8.875% & $0.3333)
         cn_payload = {
             "invoice_number": "CN-2026-042",
             "currency": "USD",
@@ -198,7 +198,7 @@ def main() -> None:
         with open(cn_path, "w") as f:
             json.dump(cn_payload, f)
         subprocess.run([BIN, "--invoice-json", cn_path, f"{work}/credit_note.pdf"], check=True)
-        check_pdf(f"{work}/credit_note.pdf", ["CREDIT NOTE", "-$48.70", "-$4.32", "-$53.02"])
+        check_pdf(f"{work}/credit_note.pdf", ["CREDIT NOTE", "$0.3333", "Tax (8.875%)", "-$48.70", "-$4.32", "-$53.02"])
 
         # Deterministic Account Statement
         stmt_payload = {
@@ -444,7 +444,7 @@ footer: Custom TTF Embedding · Page {page} of {pages}
         assert inv_res["result"]["content"][1]["mimeType"] == "image/png"
         inv_meta = json.loads(inv_res["result"]["content"][0]["text"])
         assert abs(inv_meta["total"] - 151335.0) < 0.01
-        check_pdf(f"{work}/mcp_invoice.pdf", ["₹1,51,335.00", "CGST (9.0%)", "arnavstudio@icici"])
+        check_pdf(f"{work}/mcp_invoice.pdf", ["₹1,51,335.00", "CGST (9%)", "arnavstudio@icici"])
 
         mcp_stmt_args = dict(stmt_payload)
         mcp_stmt_args["output_path"] = f"{work}/mcp_stmt.pdf"

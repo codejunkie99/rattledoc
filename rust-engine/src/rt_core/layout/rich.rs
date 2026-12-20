@@ -174,22 +174,22 @@ fn draw_sig_party(
     y: u32,
     w: u32,
 ) {
-    let line_y = y + 2600;
+    let line_y = y + 1850;
     ctx.emit_line(x, line_y, x + w, line_y, 75, ctx.theme.border);
 
     let nfs: u32 = 950;
     let rfs: u32 = 820;
-    let nbase = line_y + 300 + crate::rt_core::metrics::baseline_offset_cpt(FontId::SansBold, nfs, 1250);
+    let nbase = line_y + 260 + crate::rt_core::metrics::baseline_offset_cpt(FontId::SansBold, nfs, 1200);
     ctx.emit_doc_slice(doc, x, nbase, FontId::SansBold, nfs, ctx.theme.primary, party.name);
 
-    let mut next_y = line_y + 1550;
+    let mut next_y = line_y + 1460;
     if !party.role.is_empty() {
-        let rbase = next_y + crate::rt_core::metrics::baseline_offset_cpt(FontId::Sans, rfs, 1150);
+        let rbase = next_y + crate::rt_core::metrics::baseline_offset_cpt(FontId::Sans, rfs, 1100);
         ctx.emit_doc_slice(doc, x, rbase, FontId::Sans, rfs, ctx.theme.muted, party.role);
-        next_y += 1150;
+        next_y += 1100;
     }
     if !party.date.is_empty() {
-        let dbase = next_y + crate::rt_core::metrics::baseline_offset_cpt(FontId::Sans, rfs, 1150);
+        let dbase = next_y + crate::rt_core::metrics::baseline_offset_cpt(FontId::Sans, rfs, 1100);
         ctx.emit_doc_slice(doc, x, dbase, FontId::Sans, rfs, ctx.theme.muted, party.date);
     }
 }
@@ -202,17 +202,17 @@ pub fn layout_signature(
     right: SignatureParty,
     has_right: bool,
 ) {
-    let block_h: u32 = 7600;
-    ctx.ensure_space(block_h + 600);
-    let y = ctx.cursor_y + if ctx.cursor_y > ctx.content_top { 600 } else { 0 };
-    let pad: u32 = 1000;
+    let block_h: u32 = 6200;
+    ctx.ensure_space(block_h + 450);
+    let y = ctx.cursor_y + if ctx.cursor_y > ctx.content_top { 450 } else { 0 };
+    let pad: u32 = 900;
 
     ctx.emit_fill_rounded(ctx.region_x, y, ctx.region_w, block_h, 400, ctx.theme.surface, 160);
     ctx.emit_stroke_rounded(ctx.region_x, y, ctx.region_w, block_h, 400, 60, ctx.theme.border);
 
     let inner_x = ctx.region_x + pad;
     let inner_w = max_u32(sub_sat_u32(ctx.region_w, pad * 2), 4000);
-    let inner_y = y + 600;
+    let inner_y = y + 450;
 
     if has_right {
         let gap: u32 = 2400;
@@ -224,7 +224,7 @@ pub fn layout_signature(
         draw_sig_party(ctx, doc, left, inner_x, inner_y, col_w);
     }
 
-    ctx.cursor_y = min_u32(y + block_h + 700, ctx.content_bottom);
+    ctx.cursor_y = min_u32(y + block_h + 550, ctx.content_bottom);
 }
 
 /// Renders `:::media` — reserves exact verified space in pagination/columns and emits `DisplayOp::MediaBox`.

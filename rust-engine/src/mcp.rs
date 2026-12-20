@@ -15,7 +15,7 @@ use std::path::Path;
 use std::process::Command;
 
 const SERVER_NAME: &str = "rattledoc";
-const SERVER_VERSION: &str = "2.2.0";
+const SERVER_VERSION: &str = "2.2.1";
 const PROTOCOL_VERSION: &str = "2024-11-05";
 
 const TOOLS_SCHEMA_JSON: &str = r#"[
@@ -360,7 +360,7 @@ fn tool_err(msg: &str) -> String {
 fn call_tool(name: &str, args: &JsonValue) -> String {
     match name {
         "list_templates" => {
-            let mut out = String::from("Available RattleDoc v2.1 Templates:\n");
+            let mut out = String::from("Available RattleDoc v2.2 Templates:\n");
             for t in TEMPLATES {
                 out.push_str(&format!("- {} — {} [{}] ({})\n", t.id, t.name, t.category, t.badge));
             }
@@ -391,7 +391,7 @@ fn call_tool(name: &str, args: &JsonValue) -> String {
                     try_open_path(path);
                 }
                 let meta = format!(
-                    r#"{{"ok":true,"output_path":"{}","size_bytes":{},"elapsed_ms":{:.2},"engine":"rattledoc-2.1"}}"#,
+                    r#"{{"ok":true,"output_path":"{}","size_bytes":{},"elapsed_ms":{:.2},"engine":"rattledoc-2.2"}}"#,
                     escape_json(path),
                     pdf_bytes.len(),
                     ms

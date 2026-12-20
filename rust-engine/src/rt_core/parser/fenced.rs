@@ -602,14 +602,11 @@ pub fn parse_chart(
 
     let bars_len = (doc.chart_bars.len() as u32) - bars_start;
     if bars_len > 0 {
-        let mut max_val = if explicit_max > observed_max {
+        let max_val = if explicit_max > 0 && explicit_max >= observed_max {
             explicit_max
         } else {
-            observed_max
+            0
         };
-        if max_val == 0 {
-            max_val = 1;
-        }
         emit_block(
             doc,
             to_col,

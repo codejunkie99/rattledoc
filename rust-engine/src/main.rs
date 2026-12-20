@@ -68,7 +68,7 @@ fn parse_brand_flags(extra: &[String], base_dir: Option<PathBuf>) -> BrandKit {
 
 fn print_help() {
     println!(
-        r#"RattleDoc 2.2.0 — Subsetting TrueType Unicode PDF 1.4, Retina PNG, OOXML PPTX, REST API & MCP Engine
+        r#"RattleDoc 2.2.1 — Subsetting TrueType Unicode PDF 1.4, Retina PNG, OOXML PPTX, REST API & MCP Engine
 Core authored in Anthropic Rattle (.rt) · Zero external dependencies · Native O3 binary
 
 USAGE:
@@ -131,7 +131,7 @@ fn main() {
     match args[1].as_str() {
         "--help" | "-h" | "help" => print_help(),
         "--version" | "-V" => {
-            println!("rattledoc 2.2.0 (Rattle .rt core + TTF subsetting + RTL/CJK + i128 billing + batch + MCP)");
+            println!("rattledoc 2.2.1 (Rattle .rt core + TTF/.ttc subsetting + RTL/CJK + i128 billing + keep-alive REST + batch + MCP)");
         }
         "mcp" => {
             if let Err(e) = run_mcp_stdio() {

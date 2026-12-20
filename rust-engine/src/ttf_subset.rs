@@ -150,19 +150,46 @@ fn rewrite_composite_gids(glyph: &mut [u8], remap: &HashMap<u16, u16>) {
     }
 }
 
-/// Subsets a TrueType (`glyf`/`loca`) font to only `used_gids` (+ `.notdef` GID 0 and all
-/// transitive composite glyph components). Returns `None` if the input is not a TrueType font.
-pub fn subset_truetype(raw: &[u8], used_gids: impl IntoIterator<Item = u16>) -> Option<SubsetResult> {
+fn sfnt_dir_offset(raw: &[u8]) -> Option<usize> {
     if raw.len() < 12 {
         return None;
     }
-    let num_tables = be_u16(raw, 4) as usize;
-    if 12 + num_tables * 16 > raw.len() {
+    if &raw[0..4] == b"ttcf" {
+        if raw.len() < 16 {
+            return None;
+        }
+        let num_fonts = be_u32(raw, 8) as usize;
+        if num_fonts == 0 || 12 + num_fonts * 4 > raw.len() {
+            return None;
+        }
+        for idx in 0..num_fonts {
+            let off = be_u32(raw, 12 + idx * 4) as usize;
+            if off + 12 <= raw.len() {
+                let sfnt = &raw[off..off + 4];
+                if sfnt == [0, 1, 0, 0] || sfnt == b"true" {
+                    return Some(off);
+                }
+            }
+        }
+        return None;
+    }
+    Some(0)
+}
+
+/// Subsets a TrueType (`.ttf` or `.ttc` with `glyf`/`loca`) font to only `used_gids` (+ `.notdef`
+/// GID 0 and all transitive composite glyph components). Returns `None` if not TrueType.
+pub fn subset_truetype(raw: &[u8], used_gids: impl IntoIterator<Item = u16>) -> Option<SubsetResult> {
+    let dir_off = sfnt_dir_offset(raw)?;
+    if dir_off + 12 > raw.len() {
+        return None;
+    }
+    let num_tables = be_u16(raw, dir_off + 4) as usize;
+    if dir_off + 12 + num_tables * 16 > raw.len() {
         return None;
     }
     let mut tables: HashMap<[u8; 4], &[u8]> = HashMap::new();
     for i in 0..num_tables {
-        let rec = 12 + i * 16;
+        let rec = dir_off + 12 + i * 16;
         let tag = [raw[rec], raw[rec + 1], raw[rec + 2], raw[rec + 3]];
         let off = be_u32(raw, rec + 8) as usize;
         let len = be_u32(raw, rec + 12) as usize;

@@ -414,6 +414,38 @@ impl LayoutCtx {
         );
     }
 
+    pub fn emit_sector(
+        &mut self,
+        cx: u32,
+        cy: u32,
+        r: u32,
+        start_mdeg: u32,
+        sweep_mdeg: u32,
+        color: Rgb,
+    ) {
+        let ccx = min_u32(cx, self.page_w);
+        let ccy = min_u32(cy, self.page_h);
+        let max_rx = min_u32(ccx, self.page_w - ccx);
+        let max_ry = min_u32(ccy, self.page_h - ccy);
+        let cr = min_u32(r, min_u32(max_rx, max_ry));
+        if cr == 0 || sweep_mdeg == 0 {
+            return;
+        }
+        let clamped_sweep = min_u32(sweep_mdeg, 360000);
+        let p = self.cur_page;
+        self.emit_op_on(
+            p,
+            DisplayOp::FillSector {
+                cx: ccx,
+                cy: ccy,
+                r: cr,
+                start_mdeg: start_mdeg % 360000,
+                sweep_mdeg: clamped_sweep,
+                color,
+            },
+        );
+    }
+
     pub fn emit_text_on(
         &mut self,
         page_idx: usize,

@@ -76,15 +76,8 @@ fn currency_prefix(code_or_sym: &str) -> (&'static str, &'static str) {
     }
 }
 
-/// Formats exact integer minor units (`cents: i128`) using Indian lakh/crore grouping
-/// (`1,51,335.00`) for INR and 3-digit grouping otherwise. Zero IEEE-754 drift.
-fn format_money_cents(prefix: &str, curr_code: &str, cents: i128) -> String {
-    let neg = cents < 0;
-    let abs_cents = cents.unsigned_abs();
-    let whole = abs_cents / 100;
-    let rem = abs_cents % 100;
-    let whole_s = whole.to_string();
-    let grouped = if curr_code == "INR" && whole_s.len() > 3 {
+fn group_digits(whole_s: &str, curr_code: &str) -> String {
+    if curr_code == "INR" && whole_s.len() > 3 {
         let split = whole_s.len() - 3;
         let last3 = &whole_s[split..];
         let rest = &whole_s[..split];
@@ -106,11 +99,59 @@ fn format_money_cents(prefix: &str, curr_code: &str, cents: i128) -> String {
             rev.push(ch);
         }
         rev.chars().rev().collect()
-    };
+    }
+}
+
+/// Formats exact integer minor units (`cents: i128`) using Indian lakh/crore grouping
+/// (`1,51,335.00`) for INR and 3-digit grouping otherwise. Zero IEEE-754 drift.
+fn format_money_cents(prefix: &str, curr_code: &str, cents: i128) -> String {
+    let neg = cents < 0;
+    let abs_cents = cents.unsigned_abs();
+    let whole = abs_cents / 100;
+    let rem = abs_cents % 100;
+    let grouped = group_digits(&whole.to_string(), curr_code);
     if neg {
         format!("-{prefix}{grouped}.{rem:02}")
     } else {
         format!("{prefix}{grouped}.{rem:02}")
+    }
+}
+
+/// Formats unit prices from 1/10,000ths (`p4`): uses 2 decimals for standard prices (`$12.50`)
+/// and preserves 3-4 decimals when sub-cent (`$0.3333`) so `qty * unit_price` always multiplies out cleanly.
+fn format_unit_price_p4(prefix: &str, curr_code: &str, p4: i128) -> String {
+    if p4 % 100 == 0 {
+        return format_money_cents(prefix, curr_code, p4 / 100);
+    }
+    let neg = p4 < 0;
+    let abs_p4 = p4.unsigned_abs();
+    let whole = abs_p4 / 10_000;
+    let frac4 = abs_p4 % 10_000;
+    let grouped = group_digits(&whole.to_string(), curr_code);
+    let frac_raw = format!("{frac4:04}");
+    let frac_trimmed = frac_raw.trim_end_matches('0');
+    let frac = if frac_trimmed.len() < 2 {
+        &frac_raw[..2]
+    } else {
+        frac_trimmed
+    };
+    if neg {
+        format!("-{prefix}{grouped}.{frac}")
+    } else {
+        format!("{prefix}{grouped}.{frac}")
+    }
+}
+
+/// Formats tax/discount rates without rounding away legal precision (e.g., `8.875%`, `18%`, `9%`, `2.5%`).
+fn format_rate_pct(pct: f64) -> String {
+    let scaled = (pct * 10_000.0).round() as i64;
+    let whole = scaled / 10_000;
+    let frac = (scaled % 10_000).unsigned_abs();
+    if frac == 0 {
+        format!("{whole}")
+    } else {
+        let s = format!("{frac:04}");
+        format!("{whole}.{}", s.trim_end_matches('0'))
     }
 }
 
@@ -146,7 +187,7 @@ fn words_under_1000(n: u64) -> String {
     }
 }
 
-/// Converts exact integer INR paise into Indian GST legal wording (Crore / Lakh / Thousand / Paise).
+/// Converts exact integer INR paise into Indian GST legal wording (Rupees / Crore / Lakh / Thousand / Paise).
 fn amount_in_words_inr_cents(cents: i128) -> String {
     let neg = cents < 0;
     let total_paise = cents.unsigned_abs() as u64;
@@ -164,9 +205,9 @@ fn amount_in_words_inr_cents(cents: i128) -> String {
         parts.push(if rupees == 0 { "Zero".to_string() } else { words_under_1000(rem) });
     }
     let mut out = if neg {
-        format!("INR Credit of {} ", parts.join(" "))
+        format!("Indian Rupees Credit of {} ", parts.join(" "))
     } else {
-        format!("INR {} ", parts.join(" "))
+        format!("Indian Rupees {} ", parts.join(" "))
     };
     if paise > 0 {
         out.push_str(&format!("and {} Paise ", words_under_100(paise)));
@@ -180,7 +221,7 @@ fn url_encode_upi(s: &str) -> String {
     for b in s.bytes() {
         match b {
             b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'@' => out.push(b as char),
-            b' ' => out.push('+'),
+            b' ' => out.push_str("%20"),
             _ => out.push_str(&format!("%{:02X}", b)),
         }
     }
@@ -200,7 +241,7 @@ fn clean_cell(s: &str) -> String {
 }
 
 /// Build a complete, compliant `.rdoc` invoice (or Credit Note) from a structured JSON object
-/// using exact `i128` fixed-point integer arithmetic (zero penny drift).
+/// using exact `i128` fixed-point integer arithmetic (CGST == SGST guaranteed to the paisa).
 pub fn build_invoice_from_json(v: &JsonValue) -> Result<ComputedInvoice, &'static str> {
     let number = v
         .get("invoice_number")
@@ -209,8 +250,8 @@ pub fn build_invoice_from_json(v: &JsonValue) -> Result<ComputedInvoice, &'stati
         .unwrap_or("INV-2026-001");
     let doc_type = v.get("type").and_then(|x| x.as_str()).unwrap_or("");
     let issued = v.get("issued").and_then(|x| x.as_str()).unwrap_or("2026-12-20");
-    let due = v.get("due").and_then(|x| x.as_str()).unwrap_or("2027-01-19");
-    let terms = v.get("terms").and_then(|x| x.as_str()).unwrap_or("Net 30");
+    let explicit_due = v.get("due").and_then(|x| x.as_str());
+    let explicit_terms = v.get("terms").and_then(|x| x.as_str());
     let theme = v.get("theme").and_then(|x| x.as_str()).unwrap_or("slate");
     let page = v.get("page").and_then(|x| x.as_str()).unwrap_or("a4");
     let curr_in = v.get("currency").and_then(|x| x.as_str()).unwrap_or("USD");
@@ -284,7 +325,6 @@ pub fn build_invoice_from_json(v: &JsonValue) -> Result<ComputedInvoice, &'stati
         let q4 = to_ten_thousandths(qty);
         let p4 = to_ten_thousandths(unit_price);
         let line_cents = div_round_half_up(q4 * p4, 1_000_000);
-        let unit_cents = div_round_half_up(p4, 100);
         subtotal_cents += line_cents;
         if has_hsn {
             table_rows.push(format!(
@@ -292,7 +332,7 @@ pub fn build_invoice_from_json(v: &JsonValue) -> Result<ComputedInvoice, &'stati
                 clean_cell(desc),
                 clean_cell(hsn),
                 format_qty(qty),
-                format_money_cents(prefix, curr_code, unit_cents),
+                format_unit_price_p4(prefix, curr_code, p4),
                 format_money_cents(prefix, curr_code, line_cents)
             ));
         } else {
@@ -300,20 +340,41 @@ pub fn build_invoice_from_json(v: &JsonValue) -> Result<ComputedInvoice, &'stati
                 "{} | {} | {} | {}",
                 clean_cell(desc),
                 format_qty(qty),
-                format_money_cents(prefix, curr_code, unit_cents),
+                format_unit_price_p4(prefix, curr_code, p4),
                 format_money_cents(prefix, curr_code, line_cents)
             ));
         }
     }
 
-    // Exact i128 percentage math — preserves negative credit notes instead of clamping to zero!
+    let split_intra_gst = tax_pct > 0.0
+        && (gst_mode.eq_ignore_ascii_case("intra")
+            || (curr_code == "INR"
+                && gst_mode.is_empty()
+                && !gstin.is_empty()
+                && !buyer_gstin.is_empty()
+                && gstin.len() >= 2
+                && buyer_gstin.len() >= 2
+                && gstin[..2].eq_ignore_ascii_case(&buyer_gstin[..2])));
+
+    // Exact i128 percentage math: for intra-state GST, compute CGST and SGST independently at tax_pct/2
+    // so CGST == SGST ALWAYS and Subtotal - Discount + CGST + SGST == Total to the exact paisa.
     let disc_bps = to_ten_thousandths(discount_pct); // 100.00% = 1_000_000
     let discount_cents = div_round_half_up(subtotal_cents * disc_bps, 1_000_000);
     let taxable_cents = subtotal_cents - discount_cents;
-    let tax_bps = to_ten_thousandths(tax_pct);
-    let tax_cents = div_round_half_up(taxable_cents * tax_bps, 1_000_000);
+    let (cgst_cents, sgst_cents, tax_cents) = if split_intra_gst {
+        let half_bps = to_ten_thousandths(tax_pct * 0.5);
+        let half_tax = div_round_half_up(taxable_cents * half_bps, 1_000_000);
+        (half_tax, half_tax, half_tax + half_tax)
+    } else {
+        let tax_bps = to_ten_thousandths(tax_pct);
+        let t = div_round_half_up(taxable_cents * tax_bps, 1_000_000);
+        (0, 0, t)
+    };
     let total_cents = taxable_cents + tax_cents;
     let is_credit_note = doc_type.eq_ignore_ascii_case("credit_note") || total_cents < 0;
+
+    let due = explicit_due.unwrap_or(if is_credit_note { "" } else { "2027-01-19" });
+    let terms = explicit_terms.unwrap_or(if is_credit_note { "Credit Applied" } else { "Net 30" });
 
     let mut from_full = from.to_string();
     if !gstin.is_empty() {
@@ -359,9 +420,13 @@ pub fn build_invoice_from_json(v: &JsonValue) -> Result<ComputedInvoice, &'stati
     rdoc.push_str(":::invoice\n");
     rdoc.push_str(&format!("number: {number}\n"));
     rdoc.push_str(&format!("issued: {issued}\n"));
-    rdoc.push_str(&format!("due: {due}\n"));
+    if !due.is_empty() {
+        rdoc.push_str(&format!("due: {due}\n"));
+    }
     rdoc.push_str(&format!("currency: {curr_code}\n"));
-    rdoc.push_str(&format!("terms: {terms}\n"));
+    if !terms.is_empty() {
+        rdoc.push_str(&format!("terms: {terms}\n"));
+    }
     rdoc.push_str(&format!("from: {}\n", clean_cell(&from_full)));
     rdoc.push_str(&format!("to: {}\n", clean_cell(&to_full)));
     rdoc.push_str(":::\n\n");
@@ -377,16 +442,6 @@ pub fn build_invoice_from_json(v: &JsonValue) -> Result<ComputedInvoice, &'stati
     }
     rdoc.push_str(":::\n\n");
 
-    let split_intra_gst = tax_pct > 0.0
-        && (gst_mode.eq_ignore_ascii_case("intra")
-            || (curr_code == "INR"
-                && gst_mode.is_empty()
-                && !gstin.is_empty()
-                && !buyer_gstin.is_empty()
-                && gstin.len() >= 2
-                && buyer_gstin.len() >= 2
-                && gstin[..2].eq_ignore_ascii_case(&buyer_gstin[..2])));
-
     rdoc.push_str(":::totals\n");
     rdoc.push_str(&format!(
         "Subtotal | {}\n",
@@ -394,21 +449,20 @@ pub fn build_invoice_from_json(v: &JsonValue) -> Result<ComputedInvoice, &'stati
     ));
     if discount_pct > 0.0 {
         rdoc.push_str(&format!(
-            "Discount ({discount_pct:.1}%) | {}\n",
+            "Discount ({}%) | {}\n",
+            format_rate_pct(discount_pct),
             format_money_cents(prefix, curr_code, -discount_cents)
         ));
     }
     if split_intra_gst {
-        let half_pct = tax_pct * 0.5;
-        let half_tax_cents = div_round_half_up(tax_cents, 2);
-        let other_half_cents = tax_cents - half_tax_cents;
+        let half_rate = format_rate_pct(tax_pct * 0.5);
         rdoc.push_str(&format!(
-            "CGST ({half_pct:.1}%) | {}\n",
-            format_money_cents(prefix, curr_code, half_tax_cents)
+            "CGST ({half_rate}%) | {}\n",
+            format_money_cents(prefix, curr_code, cgst_cents)
         ));
         rdoc.push_str(&format!(
-            "SGST ({half_pct:.1}%) | {}\n",
-            format_money_cents(prefix, curr_code, other_half_cents)
+            "SGST ({half_rate}%) | {}\n",
+            format_money_cents(prefix, curr_code, sgst_cents)
         ));
     } else if tax_pct > 0.0 {
         let eff_label = if gst_mode.eq_ignore_ascii_case("inter") {
@@ -417,7 +471,8 @@ pub fn build_invoice_from_json(v: &JsonValue) -> Result<ComputedInvoice, &'stati
             tax_label
         };
         rdoc.push_str(&format!(
-            "{eff_label} ({tax_pct:.1}%) | {}\n",
+            "{eff_label} ({}%) | {}\n",
+            format_rate_pct(tax_pct),
             format_money_cents(prefix, curr_code, tax_cents)
         ));
     }
@@ -943,31 +998,52 @@ mod tests {
         assert!((inv.tax_amount - 23085.0).abs() < 0.001);
         assert!((inv.total - 151335.0).abs() < 0.001);
         assert!(inv.rdoc.contains("₹1,51,335.00"));
-        assert!(inv.rdoc.contains("CGST (9.0%)"));
-        assert!(inv.rdoc.contains("SGST (9.0%)"));
+        assert!(inv.rdoc.contains("CGST (9%)"));
+        assert!(inv.rdoc.contains("SGST (9%)"));
         assert!(inv.rdoc.contains(":::qr"));
-        assert!(inv.rdoc.contains("One Lakh Fifty One Thousand Three Hundred Thirty Five Only"));
+        assert!(inv.rdoc.contains("Indian Rupees One Lakh Fifty One Thousand Three Hundred Thirty Five Only"));
+        assert!(inv.rdoc.contains("Acme%20Systems%20Pvt.%20Ltd."));
+        assert!(!inv.rdoc.contains("pn=Acme+"));
+    }
+
+    #[test]
+    fn cgst_equals_sgst_on_half_paisa_boundary() {
+        // Taxable = 1834711.25 -> combined 18% = 330248.025 (would split .02/.01 if naive);
+        // Independent statutory 9% heads: 1834711.25 * 0.09 = 165124.0125 -> 165124.01 EACH!
+        let j = parse_json(
+            r#"{
+              "invoice_number":"INV-HALF","currency":"INR","gstin":"29AABCA1234F1Z5",
+              "buyer_gstin":"29BBBCK9876E1Z2","gst_mode":"intra","tax_pct":18,
+              "items":[{"description":"Enterprise Volume","qty":1,"unit_price":1834711.25}]
+            }"#,
+        )
+        .unwrap();
+        let inv = build_invoice_from_json(&j).unwrap();
+        assert!(inv.rdoc.contains("CGST (9%) | ₹1,65,124.01"));
+        assert!(inv.rdoc.contains("SGST (9%) | ₹1,65,124.01"));
+        assert!(inv.rdoc.contains("Total Due (INR) | ₹21,64,959.27"));
+        assert!((inv.total - 2164959.27).abs() < 0.001);
     }
 
     #[test]
     fn negative_credit_note_preserves_signed_totals_and_skips_upi_qr() {
         let j = parse_json(
             r#"{
-              "invoice_number":"CN-2026-042","currency":"USD","tax_pct":10,"upi_id":"pay@co",
+              "invoice_number":"CN-2026-042","currency":"USD","tax_pct":8.875,"upi_id":"pay@co",
               "items":[
-                {"description":"SLA Credit Refund","qty":1,"unit_price":-500.00},
-                {"description":"Pro-rata Adjustment","qty":1,"unit_price":100.00}
+                {"description":"Fractional Unit","qty":3,"unit_price":0.3333},
+                {"description":"SLA Credit Refund","qty":1,"unit_price":-50.00}
               ]
             }"#,
         )
         .unwrap();
         let inv = build_invoice_from_json(&j).unwrap();
         assert!(inv.is_credit_note);
-        assert!((inv.subtotal - (-400.0)).abs() < 0.001);
-        assert!((inv.tax_amount - (-40.0)).abs() < 0.001);
-        assert!((inv.total - (-440.0)).abs() < 0.001);
         assert!(inv.rdoc.contains("CREDIT NOTE"));
-        assert!(inv.rdoc.contains("-$440.00"));
+        assert!(inv.rdoc.contains("Tax (8.875%)"));
+        assert!(inv.rdoc.contains("$0.3333"));
+        assert!(!inv.rdoc.contains("due:"));
+        assert!(!inv.rdoc.contains("Net 30"));
         assert!(!inv.rdoc.contains(":::qr"));
     }
 

@@ -464,6 +464,56 @@ fn draw_qr_px(c: &mut Canvas, x0: u32, y0: u32, w: u32, h: u32, qr: &crate::qr::
     }
 }
 
+fn draw_fill_sector_px(
+    c: &mut Canvas,
+    cx: u32,
+    cy: u32,
+    r: u32,
+    start_mdeg: u32,
+    sweep_mdeg: u32,
+    color: Rgb,
+) {
+    if r == 0 || sweep_mdeg == 0 {
+        return;
+    }
+    if sweep_mdeg >= 359_950 {
+        draw_fill_circle_px(c, cx, cy, r, color);
+        return;
+    }
+    let rf = r as f64;
+    let r2 = rf * rf;
+    let start_deg = start_mdeg as f64 / 1000.0;
+    let sweep_deg = sweep_mdeg as f64 / 1000.0;
+    let x_min = cx.saturating_sub(r);
+    let x_max = (cx + r).min(c.w.saturating_sub(1));
+    let y_min = cy.saturating_sub(r);
+    let y_max = (cy + r).min(c.h.saturating_sub(1));
+    for py in y_min..=y_max {
+        let dy = (py as f64) - (cy as f64);
+        let row_off = (py as usize) * (c.w as usize) * 3;
+        for px in x_min..=x_max {
+            let dx = (px as f64) - (cx as f64);
+            if dx * dx + dy * dy <= r2 {
+                // Angle clockwise from 12 o'clock (0..360)
+                let mut deg = dx.atan2(-dy).to_degrees();
+                if deg < 0.0 {
+                    deg += 360.0;
+                }
+                let mut rel = deg - start_deg;
+                if rel < 0.0 {
+                    rel += 360.0;
+                }
+                if rel <= sweep_deg {
+                    let idx = row_off + (px as usize) * 3;
+                    c.pixels[idx] = color.r;
+                    c.pixels[idx + 1] = color.g;
+                    c.pixels[idx + 2] = color.b;
+                }
+            }
+        }
+    }
+}
+
 pub fn render_scene_hd_rich(
     c: &mut Canvas,
     page: &PageScene,
@@ -494,6 +544,9 @@ pub fn render_scene_hd_rich(
             }
             DisplayOp::FillCircle { cx, cy, r, color } => {
                 draw_fill_circle_px(c, s.x(cx), s.y(cy), s.len(r), color);
+            }
+            DisplayOp::FillSector { cx, cy, r, start_mdeg, sweep_mdeg, color } => {
+                draw_fill_sector_px(c, s.x(cx), s.y(cy), s.len(r), start_mdeg, sweep_mdeg, color);
             }
             DisplayOp::DrawText { x, baseline_y, font, font_size_cpt, color, text: slice } => {
                 let bytes = text.slice(slice);

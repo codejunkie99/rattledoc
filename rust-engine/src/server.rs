@@ -193,6 +193,7 @@ struct AppState {
     rattle_elf: Option<PathBuf>,
     allow_quit: bool,
     quit_flag: AtomicBool,
+    listen_addr: std::net::SocketAddr,
     started_at: Instant,
 }
 
@@ -433,6 +434,14 @@ pub fn run_server(cfg: ServerConfig) -> Result<(), String> {
         .and_then(|v| v.parse().ok())
         .unwrap_or(180);
 
+    let wake_ip = match listener.local_addr().map(|a| a.ip()) {
+        Ok(std::net::IpAddr::V4(v4)) if v4.is_unspecified() => std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST),
+        Ok(std::net::IpAddr::V6(v6)) if v6.is_unspecified() => std::net::IpAddr::V6(std::net::Ipv6Addr::LOCALHOST),
+        Ok(ip) => ip,
+        Err(_) => std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST),
+    };
+    let listen_addr = std::net::SocketAddr::new(wake_ip, local_port);
+
     let state = Arc::new(AppState {
         api_keys,
         rate_limit,
@@ -440,6 +449,7 @@ pub fn run_server(cfg: ServerConfig) -> Result<(), String> {
         rattle_elf: find_rattle_elf(),
         allow_quit: cfg.allow_quit,
         quit_flag: AtomicBool::new(false),
+        listen_addr,
         started_at: Instant::now(),
     });
 
@@ -453,24 +463,30 @@ pub fn run_server(cfg: ServerConfig) -> Result<(), String> {
         open_url_os(&url);
     }
 
-    listener.set_nonblocking(true).ok();
-    while !state.quit_flag.load(Ordering::Relaxed) {
+    // Blocking accept() — zero polling sleep, sub-millisecond dispatch latency!
+    loop {
+        if state.quit_flag.load(Ordering::Acquire) {
+            break;
+        }
         match listener.accept() {
             Ok((stream, addr)) => {
+                if state.quit_flag.load(Ordering::Acquire) {
+                    break;
+                }
                 let st = Arc::clone(&state);
                 let ip = addr.ip().to_string();
                 thread::spawn(move || {
-                    let _ = stream.set_nonblocking(false);
+                    let _ = stream.set_nodelay(true);
                     let _ = stream.set_read_timeout(Some(Duration::from_secs(15)));
                     let _ = stream.set_write_timeout(Some(Duration::from_secs(30)));
                     handle_conn(stream, &ip, &st);
                 });
             }
-            Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock => {
-                thread::sleep(Duration::from_millis(20));
-            }
             Err(_) => {
-                thread::sleep(Duration::from_millis(50));
+                if state.quit_flag.load(Ordering::Acquire) {
+                    break;
+                }
+                thread::sleep(Duration::from_millis(5));
             }
         }
     }
@@ -486,22 +502,43 @@ fn open_url_os(url: &str) {
     let _ = Command::new("xdg-open").arg(url).spawn();
 }
 
+thread_local! {
+    static CONN_KEEP_ALIVE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 fn handle_conn(mut stream: TcpStream, ip: &str, state: &AppState) {
     let mut reader = BufReader::new(match stream.try_clone() {
         Ok(s) => s,
         Err(_) => return,
     });
 
+    for _req_idx in 0..1000usize {
+        if !handle_one_request(&mut reader, &mut stream, ip, state) {
+            break;
+        }
+        if state.quit_flag.load(Ordering::Acquire) {
+            break;
+        }
+    }
+}
+
+fn handle_one_request(
+    reader: &mut BufReader<TcpStream>,
+    stream: &mut TcpStream,
+    ip: &str,
+    state: &AppState,
+) -> bool {
     let mut req_line = String::new();
     if reader.read_line(&mut req_line).unwrap_or(0) == 0 {
-        return;
+        return false;
     }
     let parts: Vec<&str> = req_line.split_whitespace().collect();
     if parts.len() < 2 {
-        return;
+        return false;
     }
     let method = parts[0];
     let full_target = parts[1];
+    let http_ver = parts.get(2).copied().unwrap_or("HTTP/1.1");
     let (path, query) = match full_target.split_once('?') {
         Some((p, q)) => (p, q),
         None => (full_target, ""),
@@ -523,9 +560,22 @@ fn handle_conn(mut stream: TcpStream, ip: &str, state: &AppState) {
         }
     }
 
+    let conn_hdr = headers
+        .get("connection")
+        .map(|s| s.to_ascii_lowercase())
+        .unwrap_or_default();
+    let keep_alive = if conn_hdr.contains("close") {
+        false
+    } else if conn_hdr.contains("keep-alive") {
+        true
+    } else {
+        http_ver.ends_with("1.1")
+    };
+    CONN_KEEP_ALIVE.with(|c| c.set(keep_alive));
+
     if method == "OPTIONS" {
-        send_response(&mut stream, 204, "No Content", "text/plain", &[], &[]);
-        return;
+        send_response(stream, 204, "No Content", "text/plain", &[], &[]);
+        return keep_alive;
     }
 
     let content_len: usize = headers
@@ -533,13 +583,28 @@ fn handle_conn(mut stream: TcpStream, ip: &str, state: &AppState) {
         .and_then(|v| v.parse().ok())
         .unwrap_or(0);
     if content_len > MAX_BODY_BYTES {
-        send_json(&mut stream, 413, r#"{"error":"Payload too large (max 4 MB)"}"#);
-        return;
+        CONN_KEEP_ALIVE.with(|c| c.set(false));
+        send_json(stream, 413, r#"{"error":"Payload too large (max 16 MB)"}"#);
+        return false;
     }
     let mut body = vec![0u8; content_len];
     if content_len > 0 && reader.read_exact(&mut body).is_err() {
-        return;
+        return false;
     }
+    dispatch_request(stream, method, path, query, &headers, &body, ip, state);
+    keep_alive
+}
+
+fn dispatch_request(
+    mut stream: &mut TcpStream,
+    method: &str,
+    path: &str,
+    query: &str,
+    headers: &HashMap<String, String>,
+    body: &[u8],
+    ip: &str,
+    state: &AppState,
+) {
 
     // Static embedded Studio UI & icons
     if method == "GET" {
@@ -564,7 +629,7 @@ fn handle_conn(mut stream: TcpStream, ip: &str, state: &AppState) {
                 let up = state.started_at.elapsed().as_secs();
                 let elf_avail = state.rattle_elf.is_some();
                 let j = format!(
-                    r#"{{"ok":true,"version":"2.2.0","uptime_secs":{},"engines":{{"native":true,"rattle_elf":{},"mcp":true,"pptx":true,"invoice_json":true,"statement_json":true,"report_json":true,"batch_invoices":true,"ttf_subsetting":true,"rtl_shaping":true,"gfm_markdown":true,"images":true,"qr_v20":true}},"auth_required":{}}}"#,
+                    r#"{{"ok":true,"version":"2.2.1","uptime_secs":{},"engines":{{"native":true,"rattle_elf":{},"mcp":true,"pptx":true,"invoice_json":true,"statement_json":true,"report_json":true,"batch_invoices":true,"ttf_subsetting":true,"rtl_shaping":true,"gfm_markdown":true,"images":true,"qr_v20":true}},"auth_required":{}}}"#,
                     up, elf_avail, !state.api_keys.is_empty()
                 );
                 send_json(&mut stream, 200, &j);
@@ -643,8 +708,10 @@ fn handle_conn(mut stream: TcpStream, ip: &str, state: &AppState) {
 
     if method == "POST" && path == "/api/quit" {
         if state.allow_quit {
+            CONN_KEEP_ALIVE.with(|c| c.set(false));
             send_json(&mut stream, 200, r#"{"ok":true}"#);
-            state.quit_flag.store(true, Ordering::Relaxed);
+            state.quit_flag.store(true, Ordering::Release);
+            let _ = TcpStream::connect_timeout(&state.listen_addr, Duration::from_millis(50));
         } else {
             send_json(&mut stream, 403, r#"{"error":"Quit disabled in server mode"}"#);
         }
@@ -1031,7 +1098,7 @@ fn handle_conn(mut stream: TcpStream, ip: &str, state: &AppState) {
     send_json(&mut stream, 404, r#"{"error":"Endpoint not found"}"#);
 }
 
-const OPENAPI_SPEC_JSON: &str = r#"{"openapi":"3.1.0","info":{"title":"RattleDoc Document & Slide Engine API","version":"2.2.0","description":"Zero-Chrome Subsetting TrueType Unicode PDF 1.4, Retina PNG, OOXML PPTX, exact i128 GST Invoice/Credit Note, Account Statement, Executive Report, and multi-threaded Bulk Batch engine. Core layout authored in Anthropic Rattle (.rt)."},"paths":{"/v1/health":{"get":{"summary":"Health & capabilities check"}},"/v1/templates":{"get":{"summary":"List all 8 built-in executive templates"}},"/v1/render/pdf":{"post":{"summary":"Render .rdoc or GFM Markdown to subsetted TrueType Unicode PDF 1.4"}},"/v1/render/invoice":{"post":{"summary":"Exact i128 GST (CGST+SGST/IGST) invoice & Credit Note PDF with HSN/SAC, words & UPI QR"}},"/v1/render/statement":{"post":{"summary":"Exact i128 running ledger Account / Billing Statement PDF"}},"/v1/render/report":{"post":{"summary":"Structured JSON Executive Report PDF (KPIs, tables, bar/hbar/line/pie charts, timelines, signatures)"}},"/v1/render/batch":{"post":{"summary":"Multi-threaded bulk invoice/credit-note batch generator returning a ZIP of PDFs"}},"/v1/render/pptx":{"post":{"summary":"Render .rdoc slide deck to PowerPoint/Google Slides .pptx"}},"/v1/render/png":{"post":{"summary":"Render Retina Inter 4.1 PNG slides (JSON data URLs or ?format=zip)"}},"/v1/render/zip":{"post":{"summary":"Render PDF + PNG slide deck bundle (.zip)"}}}}"#;
+const OPENAPI_SPEC_JSON: &str = r#"{"openapi":"3.1.0","info":{"title":"RattleDoc Document & Slide Engine API","version":"2.2.1","description":"Zero-Chrome Subsetting TrueType Unicode PDF 1.4, Retina PNG, OOXML PPTX, exact i128 GST Invoice/Credit Note, Account Statement, Executive Report, and multi-threaded Bulk Batch engine. Core layout authored in Anthropic Rattle (.rt)."},"paths":{"/v1/health":{"get":{"summary":"Health & capabilities check"}},"/v1/templates":{"get":{"summary":"List all 8 built-in executive templates"}},"/v1/render/pdf":{"post":{"summary":"Render .rdoc or GFM Markdown to subsetted TrueType Unicode PDF 1.4"}},"/v1/render/invoice":{"post":{"summary":"Exact i128 GST (CGST+SGST/IGST) invoice & Credit Note PDF with HSN/SAC, words & UPI QR"}},"/v1/render/statement":{"post":{"summary":"Exact i128 running ledger Account / Billing Statement PDF"}},"/v1/render/report":{"post":{"summary":"Structured JSON Executive Report PDF (KPIs, tables, bar/hbar/line/pie charts, timelines, signatures)"}},"/v1/render/batch":{"post":{"summary":"Multi-threaded bulk invoice/credit-note batch generator returning a ZIP of PDFs"}},"/v1/render/pptx":{"post":{"summary":"Render .rdoc slide deck to PowerPoint/Google Slides .pptx"}},"/v1/render/png":{"post":{"summary":"Render Retina Inter 4.1 PNG slides (JSON data URLs or ?format=zip)"}},"/v1/render/zip":{"post":{"summary":"Render PDF + PNG slide deck bundle (.zip)"}}}}"#;
 
 fn send_json(stream: &mut TcpStream, status: u16, json: &str) {
     let reason = match status {
@@ -1056,9 +1123,15 @@ fn send_response(
     body: &[u8],
     extra_headers: &[(&str, &str)],
 ) {
+    let keep_alive = CONN_KEEP_ALIVE.with(|c| c.get());
+    let conn_line = if keep_alive {
+        "Connection: keep-alive\r\nKeep-Alive: timeout=15, max=1000\r\n"
+    } else {
+        "Connection: close\r\n"
+    };
     let mut head = format!(
-        "HTTP/1.1 {} {}\r\nContent-Type: {}\r\nContent-Length: {}\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Methods: GET, POST, OPTIONS\r\nAccess-Control-Allow-Headers: Content-Type, Authorization, Accept\r\nCache-Control: no-store\r\nConnection: close\r\n",
-        status, reason, content_type, body.len()
+        "HTTP/1.1 {} {}\r\nContent-Type: {}\r\nContent-Length: {}\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Methods: GET, POST, OPTIONS\r\nAccess-Control-Allow-Headers: Content-Type, Authorization, Accept\r\nCache-Control: no-store\r\n{}",
+        status, reason, content_type, body.len(), conn_line
     );
     for (k, v) in extra_headers {
         head.push_str(k);

@@ -468,16 +468,16 @@ fn layout_pie_chart(
     count: usize,
 ) {
     let deck = is_deck(ctx.mode);
-    let pad: u32 = if deck { 1500 } else { 1150 };
+    let pad: u32 = if deck { 1500 } else { 1200 };
     let title_fs = pct_of(ctx.base_fs, 112);
     let title_lh = pct_of(title_fs, 130);
-    let title_h: u32 = if !title.is_empty() { title_lh + 700 } else { 0 };
-    let strip_h: u32 = if deck { 2800 } else { 2000 };
-    let row_h: u32 = if deck { 2000 } else { 1500 };
+    let title_h: u32 = if !title.is_empty() { title_lh + 800 } else { 0 };
+    let row_h: u32 = if deck { 2000 } else { 1600 };
     let row_gap: u32 = if deck { 550 } else { 420 };
-    let leg_rows = ((count + 1) / 2) as u32;
-    let leg_h = leg_rows * row_h + sub_sat_u32(leg_rows, 1) * row_gap;
-    let card_h = pad + title_h + strip_h + 1100 + leg_h + pad;
+    let leg_h = (count as u32) * row_h + sub_sat_u32(count as u32, 1) * row_gap;
+    let pie_d: u32 = if deck { 15600 } else { 11600 };
+    let body_h = max_u32(pie_d, leg_h);
+    let card_h = pad + title_h + body_h + pad;
 
     ctx.ensure_space(card_h);
     let card_y = ctx.cursor_y;
@@ -503,45 +503,50 @@ fn layout_pie_chart(
         total_val = 1;
     }
 
-    // 100% proportional segmented bar
-    ctx.emit_fill_rounded(ix, y, iw, strip_h, 360, ctx.theme.surface, 255);
-    let gap_seg: u32 = if count > 1 { 120 } else { 0 };
-    let usable_w = sub_sat_u32(iw, ((count - 1) as u32) * gap_seg);
-    let mut sx = ix;
-    let mut used_w: u32 = 0;
+    // Real circular vector donut/pie chart on left
+    let pie_r = min_u32(pie_d / 2, pct_of(iw, 21));
+    let cx = ix + pie_r + 500;
+    let cy = y + body_h / 2;
+
+    let mut cur_mdeg: u32 = 0;
     i = 0;
     while i < count {
         let bar = doc.chart_bars[st + i];
-        let seg_w = if i + 1 == count {
-            sub_sat_u32(usable_w, used_w)
+        let sweep = if i + 1 == count {
+            sub_sat_u32(360000, cur_mdeg)
         } else {
-            let w = (((bar.value as u64) * (usable_w as u64)) / total_val) as u32;
-            if bar.value > 0 && w < 220 { min_u32(220, sub_sat_u32(usable_w, used_w)) } else { w }
+            (((bar.value as u64) * 360000 + total_val / 2) / total_val) as u32
         };
-        if seg_w > 0 {
-            ctx.emit_fill_rounded(sx, y, seg_w, strip_h, 240, pie_color(ctx, bar, i), 255);
+        if sweep > 0 {
+            ctx.emit_sector(cx, cy, pie_r, cur_mdeg, sweep, pie_color(ctx, bar, i));
+            cur_mdeg += sweep;
         }
-        sx += seg_w + gap_seg;
-        used_w += seg_w;
         i += 1;
     }
-    y += strip_h + 1100;
-
-    // Two-column proportion legend with exact percentages
-    let col_gap: u32 = 1200;
-    let col_w = max_u32(sub_sat_u32(iw, col_gap) / 2, 1000);
-    let lbl_fs = pct_of(ctx.base_fs, 88);
+    // Crisp inner donut cutout with centered total
+    let hole_r = pct_of(pie_r, 56);
+    ctx.emit_circle(cx, cy, hole_r, ctx.theme.bg);
     let unit_bytes = doc.text.slice(unit);
+    let tot_u32 = if total_val > 2000000000 { 2000000000 } else { total_val as u32 };
+    let tot_buf = format_val_unit(tot_u32, unit_bytes);
+    let tot_fs = fit_label_fs(FontId::SansBold, tot_buf.as_slice(), hole_r * 2 - 400, pct_of(ctx.base_fs, 115), 620);
+    let tot_lh = pct_of(tot_fs, 120);
+    let tot_w = metrics::measure_text_cpt(FontId::SansBold, tot_buf.as_slice(), tot_fs);
+    let tot_base = sub_sat_u32(cy, tot_lh / 2) + metrics::baseline_offset_cpt(FontId::SansBold, tot_fs, tot_lh);
+    ctx.emit_text(sub_sat_u32(cx, tot_w / 2), tot_base, FontId::SansBold, tot_fs, ctx.theme.primary, tot_buf.as_slice());
+
+    // Vertical color-coded legend on right with exact values and percentages
+    let leg_x = cx + pie_r + (if deck { 2400 } else { 1800 });
+    let leg_w = max_u32(sub_sat_u32(ix + iw, leg_x), 1200);
+    let leg_y0 = y + sub_sat_u32(body_h, leg_h) / 2;
+    let lbl_fs = pct_of(ctx.base_fs, 90);
     i = 0;
     while i < count {
         let bar = doc.chart_bars[st + i];
-        let col_idx = (i % 2) as u32;
-        let row_idx = (i / 2) as u32;
-        let lx = ix + col_idx * (col_w + col_gap);
-        let ly = y + row_idx * (row_h + row_gap);
+        let ly = leg_y0 + (i as u32) * (row_h + row_gap);
         let col = pie_color(ctx, bar, i);
 
-        ctx.emit_circle(lx + 360, ly + row_h / 2, 260, col);
+        ctx.emit_circle(leg_x + 320, ly + row_h / 2, 260, col);
 
         let pct10 = ((bar.value as u64) * 1000 + total_val / 2) / total_val;
         let pct_whole = (pct10 / 10) as u32;
@@ -555,16 +560,16 @@ fn layout_pie_chart(
         rbuf.push(b'%');
         rbuf.push(b')');
 
-        let rfs = fit_label_fs(FontId::SansBold, rbuf.as_slice(), pct_of(col_w, 46), lbl_fs, 600);
+        let rfs = fit_label_fs(FontId::SansBold, rbuf.as_slice(), pct_of(leg_w, 46), lbl_fs, 600);
         let rw = metrics::measure_text_cpt(FontId::SansBold, rbuf.as_slice(), rfs);
         let rbase = ly + metrics::baseline_offset_cpt(FontId::SansBold, rfs, row_h);
-        ctx.emit_text(lx + sub_sat_u32(col_w, rw), rbase, FontId::SansBold, rfs, ctx.theme.primary, rbuf.as_slice());
+        ctx.emit_text(leg_x + sub_sat_u32(leg_w, rw), rbase, FontId::SansBold, rfs, ctx.theme.primary, rbuf.as_slice());
 
         let lb = doc.text.slice(bar.label);
-        let max_lw = max_u32(sub_sat_u32(col_w, rw + 1100), 600);
+        let max_lw = max_u32(sub_sat_u32(leg_w, rw + 1100), 600);
         let lfs = fit_label_fs(FontId::Sans, lb, max_lw, lbl_fs, 600);
         let lbase = ly + metrics::baseline_offset_cpt(FontId::Sans, lfs, row_h);
-        ctx.emit_text(lx + 860, lbase, FontId::Sans, lfs, ctx.theme.text, lb);
+        ctx.emit_text(leg_x + 820, lbase, FontId::Sans, lfs, ctx.theme.text, lb);
         i += 1;
     }
 

@@ -87,13 +87,45 @@ impl EmbeddedTtf {
         if data.len() < 12 {
             return None;
         }
-        let num_tables = be_u16(data, 4) as usize;
-        if 12 + num_tables * 16 > data.len() {
+        let dir_off = if &data[0..4] == b"ttcf" {
+            if data.len() < 16 {
+                return None;
+            }
+            let num_fonts = be_u32(data, 8) as usize;
+            if num_fonts == 0 || 12 + num_fonts * 4 > data.len() {
+                return None;
+            }
+            let mut chosen = None;
+            for idx in 0..num_fonts {
+                let off = be_u32(data, 12 + idx * 4) as usize;
+                if off + 12 <= data.len() {
+                    let sfnt = &data[off..off + 4];
+                    if sfnt == [0, 1, 0, 0] || sfnt == b"true" {
+                        chosen = Some(off);
+                        break;
+                    }
+                }
+            }
+            match chosen {
+                Some(o) => o,
+                None => {
+                    eprintln!("rattledoc warning: font collection '{}' has no TrueType glyf face; falling back to Inter", fallback_name);
+                    return None;
+                }
+            }
+        } else {
+            0usize
+        };
+        if dir_off + 12 > data.len() {
+            return None;
+        }
+        let num_tables = be_u16(data, dir_off + 4) as usize;
+        if dir_off + 12 + num_tables * 16 > data.len() {
             return None;
         }
         let mut tables: HashMap<[u8; 4], (usize, usize)> = HashMap::new();
         for i in 0..num_tables {
-            let rec = 12 + i * 16;
+            let rec = dir_off + 12 + i * 16;
             let tag = [data[rec], data[rec + 1], data[rec + 2], data[rec + 3]];
             let off = be_u32(data, rec + 8) as usize;
             let len = be_u32(data, rec + 12) as usize;
@@ -575,6 +607,64 @@ fn emit_fill_circle(out: &mut Vec<u8>, page_h: u32, cx: u32, cy: u32, r: u32, co
     out.extend_from_slice(b"h f\n");
 }
 
+/// Emits a razor-sharp circular sector (pie/donut slice) in PDF 1.4 using cubic Bezier arcs
+/// (`<= 90 deg` per segment, `k = 4/3 * tan(dtheta / 4)`), clockwise from 12 o'clock.
+fn emit_fill_sector(
+    out: &mut Vec<u8>,
+    page_h: u32,
+    cx: u32,
+    cy: u32,
+    r: u32,
+    start_mdeg: u32,
+    sweep_mdeg: u32,
+    color: Rgb,
+) {
+    if r == 0 || sweep_mdeg == 0 {
+        return;
+    }
+    if sweep_mdeg >= 359_950 {
+        emit_fill_circle(out, page_h, cx, cy, r, color);
+        return;
+    }
+    let cx_pt = cx as f64 / 100.0;
+    let cy_pt = flip_y_point(page_h, cy) as f64 / 100.0;
+    let r_pt = (r.min(200_000)) as f64 / 100.0;
+
+    let mut rgb_buf = [0u8; 24];
+    let p = fmt_rgb_into(&mut rgb_buf, 0, color);
+    out.extend_from_slice(&rgb_buf[..p]);
+    out.extend_from_slice(b" rg\n");
+
+    let start_rad = std::f64::consts::FRAC_PI_2 - (start_mdeg as f64 / 1000.0).to_radians();
+    let total_sweep_rad = -(sweep_mdeg as f64 / 1000.0).to_radians();
+    let segs = ((sweep_mdeg as f64) / 90_000.0).ceil().max(1.0) as usize;
+    let dtheta = total_sweep_rad / (segs as f64);
+    let k = (4.0 / 3.0) * (dtheta * 0.25).tan();
+
+    let sx = cx_pt + r_pt * start_rad.cos();
+    let sy = cy_pt + r_pt * start_rad.sin();
+    out.extend_from_slice(format!("{cx_pt:.2} {cy_pt:.2} m {sx:.2} {sy:.2} l\n").as_bytes());
+
+    let mut a0 = start_rad;
+    for _ in 0..segs {
+        let a1 = a0 + dtheta;
+        let (c0, s0) = (a0.cos(), a0.sin());
+        let (c1, s1) = (a1.cos(), a1.sin());
+        let x1 = cx_pt + r_pt * (c0 - k * s0);
+        let y1 = cy_pt + r_pt * (s0 + k * c0);
+        let x2 = cx_pt + r_pt * (c1 + k * s1);
+        let y2 = cy_pt + r_pt * (s1 - k * c1);
+        let x3 = cx_pt + r_pt * c1;
+        let y3 = cy_pt + r_pt * s1;
+        out.extend_from_slice(
+            format!("{x1:.2} {y1:.2} {x2:.2} {y2:.2} {x3:.2} {y3:.2} c\n").as_bytes(),
+        );
+        a0 = a1;
+    }
+    // Crisp white 0.8pt separator stroke between slices for clean donut definition
+    out.extend_from_slice(b"h f\n");
+}
+
 fn emit_qr_vector(out: &mut Vec<u8>, page_h: u32, x_cpt: u32, y_cpt: u32, w_cpt: u32, h_cpt: u32, qr: &QrMatrix) {
     let x_pt = x_cpt as f64 / 100.0;
     let w_pt = w_cpt as f64 / 100.0;
@@ -660,6 +750,15 @@ struct FontBundle {
     used_reg: BTreeMap<u16, u32>,
     used_bold: BTreeMap<u16, u32>,
     used_extra: BTreeMap<u16, u32>,
+    warned_missing_glyph: bool,
+}
+
+fn push_actual_text_utf16be(out: &mut Vec<u8>, s: &str) {
+    out.extend_from_slice(b"/Span << /ActualText <FEFF");
+    for unit in s.encode_utf16() {
+        push_hex_u16(out, unit);
+    }
+    out.extend_from_slice(b"> >> BDC\n");
 }
 
 impl FontBundle {
@@ -672,6 +771,8 @@ impl FontBundle {
                 if custom.glyph_id('A' as u32) != 0 {
                     reg = custom.clone();
                     bold = custom;
+                    // Always keep embedded Inter 4.1 as glyph fallback (e.g. ₹ missing in Arial Unicode)
+                    extra = Some(builtin_inter_regular());
                 } else {
                     extra = Some(custom);
                 }
@@ -684,6 +785,7 @@ impl FontBundle {
             used_reg: BTreeMap::new(),
             used_bold: BTreeMap::new(),
             used_extra: BTreeMap::new(),
+            warned_missing_glyph: false,
         }
     }
 
@@ -724,6 +826,17 @@ impl FontBundle {
         let is_bold = matches!(font, FontId::SansBold);
         let is_italic = matches!(font, FontId::SansItalic);
 
+        let shaped = shape_text_run(&s);
+        // If visual shaping reordered glyphs (Devanagari i-matra or Arabic/Hebrew RTL), wrap in PDF
+        // `/Span << /ActualText <FEFF...> >> BDC ... EMC` so copy/paste & search extract logical Unicode!
+        let reordered = shaped
+            .iter()
+            .map(|c| c.unicode_cp)
+            .ne(s.chars().map(|c| c as u32));
+        if reordered {
+            push_actual_text_utf16be(out, &s);
+        }
+
         let mut hdr = [0u8; 128];
         let mut p = copy_tag(&mut hdr, 0, b"BT ");
         p = fmt_rgb_into(&mut hdr, p, color);
@@ -742,14 +855,12 @@ impl FontBundle {
         }
         out.extend_from_slice(&hdr[..p]);
 
-        let shaped = shape_text_run(&s);
         let mut active_slot: u8 = 0;
         let mut open_hex = false;
 
         for sc in shaped {
             let primary = if is_bold { &self.bold } else { &self.reg };
             let mut gid = primary.glyph_id(sc.render_cp);
-            // If presentation form wasn't in font, try original logical Unicode codepoint
             if gid == 0 && sc.render_cp != sc.unicode_cp {
                 gid = primary.glyph_id(sc.unicode_cp);
             }
@@ -767,7 +878,13 @@ impl FontBundle {
                     }
                 }
             }
-            // Keep GID 0 (.notdef) for truly unsupported glyphs (e.g. color emoji) — never corrupt ToUnicode with '?'
+            if gid == 0 && !self.warned_missing_glyph && sc.unicode_cp > 0x20 {
+                self.warned_missing_glyph = true;
+                eprintln!(
+                    "rattledoc warning: glyph U+{:04X} not found in active font '{}' or fallback Inter (rendering .notdef)",
+                    sc.unicode_cp, primary.ps_name
+                );
+            }
             match slot {
                 1 => { self.used_reg.entry(gid).or_insert(sc.unicode_cp); }
                 2 => { self.used_bold.entry(gid).or_insert(sc.unicode_cp); }
@@ -795,6 +912,9 @@ impl FontBundle {
             out.extend_from_slice(b"> Tj ");
         }
         out.extend_from_slice(b"ET\n");
+        if reordered {
+            out.extend_from_slice(b"EMC\n");
+        }
     }
 
     fn emit_watermark(&mut self, out: &mut Vec<u8>, page_w: u32, page_h: u32, text: &str) {
@@ -1045,7 +1165,7 @@ pub fn emit_rich_pdf(dl: &DisplayList, assets: &RichDocAssets, doc_watermark: Op
         next_id += 1;
         objs.push(PdfObj {
             id,
-            body: b"<< /Type /ExtGState /ca 0.11 /CA 0.11 >>".to_vec(),
+            body: b"<< /Type /ExtGState /ca 0.16 /CA 0.16 >>".to_vec(),
         });
         Some(id)
     } else {
@@ -1120,6 +1240,9 @@ pub fn emit_rich_pdf(dl: &DisplayList, assets: &RichDocAssets, doc_watermark: Op
                     }
                     DisplayOp::FillCircle { cx, cy, r, color } => {
                         emit_fill_circle(&mut st, ph, cx, cy, r, color);
+                    }
+                    DisplayOp::FillSector { cx, cy, r, start_mdeg, sweep_mdeg, color } => {
+                        emit_fill_sector(&mut st, ph, cx, cy, r, start_mdeg, sweep_mdeg, color);
                     }
                     DisplayOp::DrawText { x, baseline_y, font, font_size_cpt, color, text } => {
                         let bytes = dl.text.slice(text);

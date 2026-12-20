@@ -1,39 +1,39 @@
-# RattleDoc v2.2 — Zero-Chrome PDF, Invoice, Statement, Report & Slide Engine for AI Agents
+# RattleDoc v2.2.1 — Zero-Chrome PDF, Invoice, Statement, Report & Slide Engine for AI Agents
 
-**RattleDoc** is a zero-dependency document, invoice, statement, report, and slide deck engine (**2.64 MiB single binary**, **`2.2 ms` warm render**, **`3.1 MB` RAM**, **`12.8–34.7 KB` subsetted TrueType PDFs**, **`1,329 PDFs/sec` batch mode**) built for AI agents (native stdio **MCP**, 8 tools), SaaS billing/fintech backends (multi-threaded **`/v1` REST API**), and desktop authoring (pure native GPU **Rune** studio).
+**RattleDoc** is a zero-dependency document, invoice, statement, report, and slide deck engine (**2.65 MiB single binary**, **`0.58 ms` warm MCP / `2.51 ms` CLI on Apple M5**, **`2.35 ms` HTTP/1.1 keep-alive REST**, **`3–11 MB` RAM**, **`6.7–35 KB` subsetted TrueType PDFs**, **`7,787 PDFs/sec` batch on M5 / `1,735 PDFs/sec` on 4-core Linux**) built for AI agents (native stdio **MCP**, 8 tools), SaaS billing/fintech backends (multi-threaded **`/v1` REST API** with blocking `accept()` + HTTP/1.1 keep-alive), and desktop authoring (pure native GPU **Rune** studio).
 
 - **Core parser, metrics & pagination layout** are authored in Anthropic's **Rattle** (`.rt` in [`crates/`](crates/)), with **86 AnTT mathematical safety theorems** verified in [`verification/`](verification/) and compiled directly into the Linux x86-64 ELF (`bin/rattle-doc`, 0 uncompiled stubs).
 - **Cross-platform production binary (`rattledoc`, macOS/Linux/Windows)** mechanically transpiles the exact `.rt` core to zero-dependency Rust (`tools/rattle_to_rust.py`) and adds:
-  - **Pure-Rust TrueType Glyph Subsetter** (`ttf_subset.rs`): strips unused glyphs and builds `/CIDToGIDMap` streams, cutting 1-line PDFs from 504 KB → **`12.8 KB`** (39x smaller), GST invoices from 514 KB → **`34.7 KB`**, and 6.1 MB Japanese CJK fonts from 5,056 KB → **`34.2 KB`** (148x smaller).
-  - **Multilingual & RTL Shaping** (`shaper.rs`): Arabic contextual joining (Presentation Forms-B + Lam-Alef ligatures) + RTL with LTR formatted numbers, Hebrew RTL, Devanagari short-i (`ि`) visual reordering, and full-width CJK boundary wrapping.
-  - **Standard GFM Markdown + Vector Charts**: GitHub-Flavored Markdown pipe tables (`| a | b |\n|:---|---:|`), `> blockquotes`, vector `- [x]` / `- [ ]` task checkboxes, `***bold italic***`, backslash escaping, multi-page `:::columns` pagination, 12-column wide-table auto-shrink, and `:::chart bar|hbar|line|pie`.
+  - **Pure-Rust TrueType (`.ttf`) & Collection (`.ttc`) Glyph Subsetter + Inter 4.1 Fallback** (`ttf_subset.rs`, `ttf_pdf.rs`): strips unused glyphs and builds `/CIDToGIDMap` streams, cutting 1-line PDFs from 504 KB → **`6.7–12.8 KB`**, GST invoices from 514 KB → **`34.7 KB`**, and 23 MB Unicode / 6 MB CJK fonts → **`32–36 KB`**. Automatically falls back to embedded Inter 4.1 when a custom font lacks glyphs like `₹` (and warns on stderr if still missing).
+  - **Multilingual, RTL Shaping & PDF `/ActualText`** (`shaper.rs`, `ttf_pdf.rs`): Arabic contextual joining (Presentation Forms-B + Lam-Alef ligatures) + RTL with LTR numbers, Hebrew RTL, Devanagari short-i (`ि`) visual reordering wrapped in PDF `/Span << /ActualText ... >>` for exact logical text search/copy (`दुनिया`), and full-width CJK boundary wrapping.
+  - **Standard GFM Markdown + Real Vector Charts**: GitHub-Flavored Markdown pipe tables (`| a | b |\n|:---|---:|`), `> blockquotes`, vector `- [x]` / `- [ ]` task checkboxes, `***bold italic***`, backslash escaping, multi-page `:::columns` pagination, 12-column wide-table auto-shrink, and `:::chart bar|hbar|line|pie` with real circular cubic-Bézier donut/pie charts and clean round Y-axis ticks.
   - **Full Image & QR Codecs**: 1/2/4/8/16-bit PNGs (RGB, RGBA `/SMask`, Grayscale, Indexed Palette, **Adam7 interlaced**), Grayscale/RGB/**CMYK** Baseline & Progressive JPEGs, and pure-Rust ISO 18004 **QR v1–v20** (up to 666 bytes).
-  - **Exact `i128` Financial Billing + Structured JSON Compilers**: zero-penny-drift GST invoices (CGST+SGST / IGST, HSN/SAC, `₹` lakh grouping, amount in words, auto vector UPI QR), signed **Credit Notes**, running-balance **Account Statements**, **Executive Reports** (`--report-json`), and multi-threaded **`--batch-invoices`** / `/v1/render/batch`.
+  - **Exact `i128` Financial Billing + Structured JSON Compilers**: independent statutory `CGST == SGST` calculation (zero 1-paisa split drift), exact unrounded tax-rate labels (`8.875%`, `18%`), 4-decimal sub-cent unit prices (`$0.3333`), `"Indian Rupees ... Only"` wording, RFC-3986 `%20` UPI QR encoding, clean **Credit Notes** (`CREDIT NOTE #`, no `DUE DATE`/`Net 30`), running-balance **Account Statements**, **Executive Reports** (`--report-json`), and multi-threaded **`--batch-invoices`** / `/v1/render/batch`.
 
 ---
 
-## 1. Headline Results (v2.2.0 — Same Indian GST Invoice w/ Inter TTF + UPI QR)
+## 1. Headline Results (v2.2.1 — Same Indian GST Invoice w/ Inter TTF + UPI QR)
 
-Measured head-to-head on this Ubuntu 24.04 x86-64 VM (4 vCPUs, 15 GiB RAM) rendering the **exact same Indian GST Tax Invoice** (Inter Regular + SemiBold TTF, `₹`, CGST+SGST, HSN/SAC, amount in words, vector UPI QR, signatory, diagonal watermark). Every PDF verified by `qpdf --check` + `pdftotext` + 150-DPI visual inspection.
+Measured head-to-head on this Ubuntu 24.04 x86-64 VM (4 vCPUs, 15 GiB RAM) rendering the **exact same Indian GST Tax Invoice** (Inter Regular + SemiBold TTF, `₹`, CGST+SGST, HSN/SAC, amount in words, vector UPI QR, signatory, diagonal watermark). Independent Apple M5 (10-core macOS) audit results on the same document are listed alongside. Every PDF verified by `qpdf --check` / `pypdf --strict` + `pdftotext` + 150-DPI visual inspection.
 
 | Engine | Cold Start | Warm p50 | Warm p95 | Peak RSS | PDF Size | Notes |
 |---|---:|---:|---:|---:|---:|---|
-| **RattleDoc v2.2 MCP (persistent stdio)** | **2.87 ms** | **2.20 ms** | **2.33 ms** | **3.09 MB** | **34.7 KB** | **9.6x faster** than warm Playwright · **47x less RAM** |
-| **RattleDoc v2.2 CLI (`--invoice-json`)** | **6.07 ms** | **5.24 ms** | **5.55 ms** | **17.46 MB** | **34.7 KB** | **182x faster** than Chrome CLI · **214x faster** than WeasyPrint |
-| **RattleDoc v2.2 REST API (100 concurrent)** | 22.88 ms | **20.49 ms** | **26.44 ms** | **4.38 MB** | **34.7 KB** | **466.9 PDFs/sec** (100 concurrent PDFs in 0.21s) |
-| **RattleDoc v2.2 Batch CLI (500 GST invoices)** | — | **0.75 ms/PDF** | — | **~12 MB** | **33.6 KB** | **1,329.4 PDFs/sec** on 4 cores (500 invoices in 376 ms) |
+| **RattleDoc v2.2.1 MCP (persistent stdio)** | **2.87 ms** | **2.20 ms** *(0.58 ms M5)* | **2.33 ms** | **3.09 MB** | **34.7 KB** | **9.6x faster** than warm Playwright (246x on M5) · **47x less RAM** |
+| **RattleDoc v2.2.1 CLI (`--invoice-json`)** | **6.07 ms** | **5.24 ms** *(2.51 ms M5)* | **5.55 ms** | **17.46 MB** *(3.5 MB M5)* | **34.7 KB** | **182x faster** than Chrome CLI · **214x faster** than WeasyPrint |
+| **RattleDoc v2.2.1 REST API (keep-alive / 100 conc.)** | — | **2.35 ms** *(2.90 ms new TCP)* | **2.59 ms** | **4.62 MB** | **34.7 KB** | **548.1 PDFs/sec** (4 cores) · 10.2x lower latency than v2.2.0's 20ms poll |
+| **RattleDoc v2.2.1 Batch CLI (500 GST invoices)** | — | **0.58 ms/PDF** *(0.13 ms M5)* | — | **~11 MB** | **33.6–35.2 KB** | **1,735 PDFs/sec** (4-core Linux) · **7,787 PDFs/sec** (10-core M5) |
 | **Pure Rattle ELF (`bin/rattle-doc`, Stage-0)** | **4.63 ms** | **4.38 ms** | **4.58 ms** | **20.46 MB** | **9.7 KB** | Compiled directly from `crates/*.rt` (0 uncompiled stubs, Type1) |
-| **Playwright Chromium (warm persistent pool)** | 805.94 ms | 21.18 ms | 31.25 ms | 145.00 MB | 32.0 KB | Realistic warm browser reuse (needs 483 MB Chromium + 145 MB RAM) |
-| **Google Chrome Headless (CLI)** | 917.63 ms | 953.42 ms | 1,012.25 ms | 141.79 MB | 50.4 KB | Full browser boot per PDF; larger PDF (50.4 KB) |
+| **Playwright Chromium (warm persistent pool)** | 805.94 ms | 21.18 ms *(143 ms M5)* | 31.25 ms | 145.00 MB *(768 MB M5)* | 32.0 KB | Realistic warm browser reuse (needs 483 MB Chromium + 145–768 MB RAM) |
+| **Google Chrome Headless (CLI)** | 917.63 ms | 953.42 ms *(446 ms M5)* | 1,012.25 ms | 141.79 MB *(797 MB M5)* | 50.4 KB | Full browser boot per PDF; larger PDF (50.4 KB) |
 | **WeasyPrint (CLI)** | 1,132.89 ms | 1,119.57 ms | 1,151.98 ms | 57.98 MB | 14.6 KB | Python + Pango + Cairo + HarfBuzz |
 
-- **Minimal 1-line PDF size**: **`12.8 KB`** (down from 504.3 KB in v2.1 — **39.4x smaller**).
-- **Japanese CJK PDF (`ipag.ttf`, 6.1 MB font)**: **`34.2 KB`** (down from 5,056 KB in v2.1 — **147.8x smaller**).
-- **Zero-dependency binary size**: **`2.64 MiB`** (includes embedded Inter 4.1 Regular + SemiBold TTFs, 0 external crates).
+- **Minimal 1-line PDF size**: **`6.7–12.8 KB`** (down from 504.3 KB in v2.1 — **39x–75x smaller**).
+- **Multilingual / CJK PDF (`ipag.ttf` 6.1 MB / `Arial Unicode.ttf` 23.3 MB)**: **`32–36 KB`** (up to **148x smaller**).
+- **Zero-dependency binary size**: **`2.65 MiB`** (includes embedded Inter 4.1 Regular + SemiBold TTFs, 0 external crates).
 
 > **Honest Architecture, Verification & Scope Note**:
 > - **Formal Verification**: The 86 AnTT proofs in [`verification/`](verification/) verify the mathematical invariants of the Rattle core (metrics, wrapping, clamped page geometry, pagination progress, PDF xref framing, PNG bounds), and `bin/rattle-doc` is compiled directly from `crates/*.rt` using Rattle's Stage-0 `--unproved` backend (0 uncompiled stubs). The cross-platform `rattledoc` binary (`rust-engine/`) is compiled with `rustc -O3` from the mechanical 1:1 transpilation of `crates/*.rt` (`tools/rattle_to_rust.py`) plus pure-Rust codecs (`ttf_subset.rs`, `shaper.rs`, `ttf_pdf.rs`, `img_embed.rs`, `qr.rs`, `invoice.rs`, `pptx.rs`, `mcp.rs`, `server.rs`) — it is **not** itself compiled by a proved Rattle backend.
-> - **Where Chrome / HarfBuzz still wins**: Complex OpenType GSUB/GPOS conjunct ligatures (advanced Indic half-forms, Thai/Khmer word segmentation, Nastaliq), color bitmap emoji (`CBDT`/`COLR`), CFF `.otf` outlines (pass `.ttf` TrueType fonts instead), and arbitrary interactive HTML5/CSS3/JS web-page scraping still belong to Chromium or HarfBuzz. RattleDoc is purpose-built for high-volume transactional documents (invoices, credit notes, statements, reports, decks) and AI agent pipelines.
+> - **Where Chrome / HarfBuzz still wins**: Full OpenType GSUB/GPOS shaping for Devanagari/Indic conjunct ligatures (`नमस्ते`, `क्षत्रिय`, `विद्यार्थी` without visible halants), Thai/Khmer word segmentation, Nastaliq, color bitmap emoji (`CBDT`/`COLR`), CFF `.otf` outlines (use TrueType `.ttf` or `.ttc` fonts instead), and arbitrary interactive HTML5/CSS3/JS layouts still belong to Chromium or HarfBuzz. RattleDoc is purpose-built for high-volume transactional documents (invoices, credit notes, statements, reports, decks) and AI agent pipelines.
 
 ---
 
