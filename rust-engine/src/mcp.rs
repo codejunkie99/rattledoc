@@ -61,7 +61,9 @@ const TOOLS_SCHEMA_JSON: &str = r#"[
         "font_path": { "type": "string", "description": "Optional path to a custom .ttf font (Google Fonts, Noto Sans Devanagari/Hindi, CJK, FreeSans)" },
         "watermark": { "type": "string", "description": "Optional diagonal page watermark e.g. PAID, DRAFT, CONFIDENTIAL" },
         "logo_base64": { "type": "string", "description": "Optional base64 PNG/JPEG logo for Page 1" },
+        "base_dir": { "type": "string", "description": "Optional directory to resolve relative image paths in :::image or ![alt](path)" },
         "footer": { "type": "string", "description": "Optional page footer template" },
+        "preview": { "type": "boolean", "description": "If true, also return a rendered PNG image of Page 1 inline for visual verification" },
         "open_app": { "type": "boolean", "description": "If true on macOS, also open the generated PDF" }
       }
     }
@@ -79,7 +81,8 @@ const TOOLS_SCHEMA_JSON: &str = r#"[
         "theme": { "type": "string" },
         "page": { "type": "string" },
         "accent": { "type": "string" },
-        "watermark": { "type": "string" }
+        "watermark": { "type": "string" },
+        "base_dir": { "type": "string" }
       },
       "required": ["format", "output_path"]
     }
@@ -106,6 +109,7 @@ const TOOLS_SCHEMA_JSON: &str = r#"[
         "signatory": { "type": "string", "description": "Optional authorized signatory name" },
         "watermark": { "type": "string", "description": "Optional diagonal watermark e.g. PAID or DRAFT" },
         "font_path": { "type": "string", "description": "Optional custom .ttf font path" },
+        "logo_base64": { "type": "string", "description": "Optional base64 PNG/JPEG logo" },
         "tax_pct": { "type": "number", "description": "Tax/GST percentage e.g. 18 for 18% GST" },
         "tax_label": { "type": "string", "description": "Custom tax label e.g. GST, VAT, Sales Tax" },
         "discount_pct": { "type": "number", "description": "Optional discount percentage" },
@@ -124,7 +128,8 @@ const TOOLS_SCHEMA_JSON: &str = r#"[
           }
         },
         "output_path": { "type": "string", "description": "File path to write the generated invoice .pdf" },
-        "save_rdoc_path": { "type": "string", "description": "Optional file path to also save editable .rdoc source" }
+        "save_rdoc_path": { "type": "string", "description": "Optional file path to also save editable .rdoc source" },
+        "preview": { "type": "boolean", "description": "If true, also return a rendered PNG image of Page 1 inline" }
       },
       "required": ["items"]
     }
@@ -143,6 +148,7 @@ const TOOLS_SCHEMA_JSON: &str = r#"[
         "currency": { "type": "string" },
         "opening_balance": { "type": "number" },
         "watermark": { "type": "string" },
+        "font_path": { "type": "string" },
         "transactions": {
           "type": "array",
           "items": {
@@ -156,7 +162,9 @@ const TOOLS_SCHEMA_JSON: &str = r#"[
             }
           }
         },
-        "output_path": { "type": "string" }
+        "output_path": { "type": "string" },
+        "save_rdoc_path": { "type": "string" },
+        "preview": { "type": "boolean", "description": "If true, also return a rendered PNG image of Page 1 inline" }
       },
       "required": ["transactions"]
     }
@@ -177,6 +185,16 @@ const TOOLS_SCHEMA_JSON: &str = r#"[
 
 fn extract_brand_kit(args: &JsonValue) -> BrandKit {
     let get_s = |k: &str| args.get(k).and_then(|v| v.as_str()).filter(|s| !s.is_empty()).map(String::from);
+    let base_dir = get_s("base_dir")
+        .map(std::path::PathBuf::from)
+        .or_else(|| {
+            get_s("output_path").and_then(|p| {
+                Path::new(&p)
+                    .parent()
+                    .filter(|d| !d.as_os_str().is_empty())
+                    .map(|d| d.to_path_buf())
+            })
+        });
     BrandKit {
         theme: get_s("theme"),
         page: get_s("page"),
@@ -191,7 +209,7 @@ fn extract_brand_kit(args: &JsonValue) -> BrandKit {
         watermark: get_s("watermark"),
         font_path: get_s("font_path").or_else(|| get_s("font")),
         logo_base64: get_s("logo_base64"),
-        base_dir: None,
+        base_dir,
     }
 }
 
@@ -230,11 +248,54 @@ fn try_open_path(path: &str) {
     }
 }
 
+const RDOC_SYNTAX_GUIDE: &str = r#"# RattleDoc v2.1 `.rdoc` Syntax Reference
+
+## Frontmatter (`---` ... `---`)
+- `mode`: `report` | `deck` | `invoice`
+- `page`: `a4` | `a4-landscape` | `letter` | `letter-landscape` | `16x9` | `square` (or custom `width:` + `height:` in pt)
+- `theme`: `slate` | `ocean` | `forest` | `warm` | `dark`
+- Palette hex overrides: `primary`, `accent`, `bg`, `surface`, `text`, `muted`, `border`
+- `font`: `/path/to/AnyFont.ttf` (Google Fonts, FreeSans, Noto Sans Devanagari/Hindi, CJK)
+- `watermark`: diagonal translucent watermark text (`PAID`, `DRAFT`, `CONFIDENTIAL`)
+- `title`, `subtitle`, `author`, `date`, `header`, `footer` (supports `{page}` and `{pages}`)
+
+## Blocks
+- `===` slide / page break, `---` horizontal rule, `# / ## / ###` headings, `[Label](https://...)` clickable links
+- `:::cover` (`badge:`, `title:`, `subtitle:`, `meta:`)
+- `:::kpi` (`Label | Value | Delta | up|down|neutral`)
+- `:::table` (`align: l,c,r`, pipe-separated header + rows)
+- `:::chart bar` / `:::chart hbar` (`title:`, `unit:`, `Label | Value | #HEX`)
+- `:::progress` (`title:`, `Label | Value | Max | RightLabelOrHex`)
+- `:::timeline` (`title:`, `Date | Milestone | Detail`)
+- `:::signature` (`Name | Role | Date` — 1 or 2 lines for single/dual column)
+- `:::image` (`src:` path or data URI, `width:`, `height:`, `align: left|center|right`, `caption:`) or Markdown `![caption](path)`
+- `:::qr` (`data:` URL or UPI URI, `size:`, `align:`, `caption:`)
+- `:::callout info|warn|success|quote` (`title:` + body)
+- `:::columns 2` / `:::columns 3` with `:::col` separator
+- `:::invoice` + `:::totals` (or use `render_invoice` / `render_statement` JSON tools for deterministic arithmetic)
+"#;
+
 fn tool_ok(text: &str) -> String {
     format!(
         r#"{{"content":[{{"type":"text","text":"{}"}}],"isError":false}}"#,
         escape_json(text)
     )
+}
+
+fn tool_ok_with_preview(text: &str, rdoc: &str, kit: &BrandKit, want_preview: bool) -> String {
+    if !want_preview {
+        return tool_ok(text);
+    }
+    let (slides, _) = render_pngs_compressed(rdoc, kit);
+    if let Some((_, first_png)) = slides.first() {
+        format!(
+            r#"{{"content":[{{"type":"text","text":"{}"}},{{"type":"image","data":"{}","mimeType":"image/png"}}],"isError":false}}"#,
+            escape_json(text),
+            base64_encode(first_png)
+        )
+    } else {
+        tool_ok(text)
+    }
 }
 
 fn tool_err(msg: &str) -> String {
@@ -247,11 +308,12 @@ fn tool_err(msg: &str) -> String {
 fn call_tool(name: &str, args: &JsonValue) -> String {
     match name {
         "list_templates" => {
-            let mut out = String::from("Available RattleDoc Templates:\n");
+            let mut out = String::from("Available RattleDoc v2.1 Templates:\n");
             for t in TEMPLATES {
                 out.push_str(&format!("- {} — {} [{}] ({})\n", t.id, t.name, t.category, t.badge));
             }
-            out.push_str("\nQuick .rdoc blocks: --- frontmatter ---, === slide break, :::cover, :::kpi, :::table, :::chart bar, :::callout info|success|warn|danger, :::invoice, :::totals, :::columns 2 / :::col, ```code```.");
+            out.push_str("\n");
+            out.push_str(RDOC_SYNTAX_GUIDE);
             tool_ok(&out)
         }
         "get_template" => {
@@ -267,6 +329,7 @@ fn call_tool(name: &str, args: &JsonValue) -> String {
                 Err(e) => return tool_err(&e),
             };
             let kit = extract_brand_kit(args);
+            let want_preview = args.get("preview").and_then(|v| v.as_bool()).unwrap_or(false);
             let (pdf_bytes, ms) = render_pdf_native(&rdoc, &kit);
             if let Some(path) = args.get("output_path").and_then(|v| v.as_str()).filter(|s| !s.is_empty()) {
                 if let Err(e) = write_file_creating_dirs(path, &pdf_bytes) {
@@ -275,19 +338,21 @@ fn call_tool(name: &str, args: &JsonValue) -> String {
                 if args.get("open_app").and_then(|v| v.as_bool()).unwrap_or(false) {
                     try_open_path(path);
                 }
-                tool_ok(&format!(
-                    r#"{{"ok":true,"output_path":"{}","size_bytes":{},"elapsed_ms":{:.2},"engine":"rattledoc-native-o3"}}"#,
+                let meta = format!(
+                    r#"{{"ok":true,"output_path":"{}","size_bytes":{},"elapsed_ms":{:.2},"engine":"rattledoc-2.1"}}"#,
                     escape_json(path),
                     pdf_bytes.len(),
                     ms
-                ))
+                );
+                tool_ok_with_preview(&meta, &rdoc, &kit, want_preview)
             } else {
-                tool_ok(&format!(
+                let meta = format!(
                     r#"{{"ok":true,"size_bytes":{},"elapsed_ms":{:.2},"pdf_base64":"{}"}}"#,
                     pdf_bytes.len(),
                     ms,
                     base64_encode(&pdf_bytes)
-                ))
+                );
+                tool_ok_with_preview(&meta, &rdoc, &kit, want_preview)
             }
         }
         "render_slides" => {
@@ -364,6 +429,7 @@ fn call_tool(name: &str, args: &JsonValue) -> String {
                 Err(e) => return tool_err(e),
             };
             let kit = extract_brand_kit(args);
+            let want_preview = args.get("preview").and_then(|v| v.as_bool()).unwrap_or(false);
             let (pdf_bytes, ms) = render_pdf_native(&computed.rdoc, &kit);
             if let Some(rdoc_path) = args.get("save_rdoc_path").and_then(|v| v.as_str()).filter(|s| !s.is_empty()) {
                 let _ = write_file_creating_dirs(rdoc_path, computed.rdoc.as_bytes());
@@ -372,7 +438,7 @@ fn call_tool(name: &str, args: &JsonValue) -> String {
                 if let Err(e) = write_file_creating_dirs(path, &pdf_bytes) {
                     return tool_err(&e);
                 }
-                tool_ok(&format!(
+                let meta = format!(
                     r#"{{"ok":true,"output_path":"{}","size_bytes":{},"elapsed_ms":{:.2},"currency":"{}","line_items":{},"subtotal":{:.2},"discount":{:.2},"tax":{:.2},"total":{:.2}}}"#,
                     escape_json(path),
                     pdf_bytes.len(),
@@ -383,9 +449,10 @@ fn call_tool(name: &str, args: &JsonValue) -> String {
                     computed.discount_amount,
                     computed.tax_amount,
                     computed.total
-                ))
+                );
+                tool_ok_with_preview(&meta, &computed.rdoc, &kit, want_preview)
             } else {
-                tool_ok(&format!(
+                let meta = format!(
                     r#"{{"ok":true,"size_bytes":{},"elapsed_ms":{:.2},"currency":"{}","subtotal":{:.2},"discount":{:.2},"tax":{:.2},"total":{:.2},"pdf_base64":"{}"}}"#,
                     pdf_bytes.len(),
                     ms,
@@ -395,7 +462,8 @@ fn call_tool(name: &str, args: &JsonValue) -> String {
                     computed.tax_amount,
                     computed.total,
                     base64_encode(&pdf_bytes)
-                ))
+                );
+                tool_ok_with_preview(&meta, &computed.rdoc, &kit, want_preview)
             }
         }
         "render_statement" => {
@@ -404,12 +472,16 @@ fn call_tool(name: &str, args: &JsonValue) -> String {
                 Err(e) => return tool_err(e),
             };
             let kit = extract_brand_kit(args);
+            let want_preview = args.get("preview").and_then(|v| v.as_bool()).unwrap_or(false);
             let (pdf_bytes, ms) = render_pdf_native(&computed.rdoc, &kit);
+            if let Some(rdoc_path) = args.get("save_rdoc_path").and_then(|v| v.as_str()).filter(|s| !s.is_empty()) {
+                let _ = write_file_creating_dirs(rdoc_path, computed.rdoc.as_bytes());
+            }
             if let Some(path) = args.get("output_path").and_then(|v| v.as_str()).filter(|s| !s.is_empty()) {
                 if let Err(e) = write_file_creating_dirs(path, &pdf_bytes) {
                     return tool_err(&e);
                 }
-                tool_ok(&format!(
+                let meta = format!(
                     r#"{{"ok":true,"output_path":"{}","size_bytes":{},"elapsed_ms":{:.2},"currency":"{}","transactions":{},"opening_balance":{:.2},"total_debits":{:.2},"total_credits":{:.2},"closing_balance":{:.2}}}"#,
                     escape_json(path),
                     pdf_bytes.len(),
@@ -420,16 +492,18 @@ fn call_tool(name: &str, args: &JsonValue) -> String {
                     computed.total_debits,
                     computed.total_credits,
                     computed.closing_balance
-                ))
+                );
+                tool_ok_with_preview(&meta, &computed.rdoc, &kit, want_preview)
             } else {
-                tool_ok(&format!(
+                let meta = format!(
                     r#"{{"ok":true,"size_bytes":{},"elapsed_ms":{:.2},"currency":"{}","closing_balance":{:.2},"pdf_base64":"{}"}}"#,
                     pdf_bytes.len(),
                     ms,
                     computed.currency_code,
                     computed.closing_balance,
                     base64_encode(&pdf_bytes)
-                ))
+                );
+                tool_ok_with_preview(&meta, &computed.rdoc, &kit, want_preview)
             }
         }
         "open_in_studio" => {
@@ -449,6 +523,40 @@ fn call_tool(name: &str, args: &JsonValue) -> String {
         }
         other => tool_err(&format!("Unknown MCP tool '{other}'")),
     }
+}
+
+fn resources_list_json() -> String {
+    let mut items = Vec::with_capacity(TEMPLATES.len() + 1);
+    items.push(r#"{"uri":"rattledoc://syntax","name":"RattleDoc v2.1 Syntax Reference","description":"Complete .rdoc markup, blocks, TrueType font, image, QR, and watermark reference","mimeType":"text/markdown"}"#.to_string());
+    for t in TEMPLATES {
+        items.push(format!(
+            r#"{{"uri":"rattledoc://templates/{}","name":"{}","description":"{} ({})","mimeType":"text/plain"}}"#,
+            t.id,
+            escape_json(t.name),
+            escape_json(t.category),
+            escape_json(t.badge)
+        ));
+    }
+    format!(r#"{{"resources":[{}]}}"#, items.join(","))
+}
+
+fn read_resource_json(uri: &str) -> Result<String, String> {
+    if uri == "rattledoc://syntax" {
+        return Ok(format!(
+            r#"{{"contents":[{{"uri":"rattledoc://syntax","mimeType":"text/markdown","text":"{}"}}]}}"#,
+            escape_json(RDOC_SYNTAX_GUIDE)
+        ));
+    }
+    if let Some(tid) = uri.strip_prefix("rattledoc://templates/") {
+        if let Some(t) = find_template(tid) {
+            return Ok(format!(
+                r#"{{"contents":[{{"uri":"{}","mimeType":"text/plain","text":"{}"}}]}}"#,
+                escape_json(uri),
+                escape_json(t.content)
+            ));
+        }
+    }
+    Err(format!("Resource not found: {uri}"))
 }
 
 /// Handle a single JSON-RPC 2.0 MCP message line. Returns `Some(json_response)` or `None` for notifications.
@@ -473,9 +581,20 @@ pub fn handle_mcp_message(line: &str) -> Option<String> {
     };
 
     match method {
-        "initialize" => Some(format!(
-            r#"{{"jsonrpc":"2.0","id":{id_json},"result":{{"protocolVersion":"{PROTOCOL_VERSION}","capabilities":{{"tools":{{"listChanged":false}}}},"serverInfo":{{"name":"{SERVER_NAME}","version":"{SERVER_VERSION}"}}}}}}"#
-        )),
+        "initialize" => {
+            let client_ver = req
+                .get("params")
+                .and_then(|p| p.get("protocolVersion"))
+                .and_then(|v| v.as_str())
+                .unwrap_or(PROTOCOL_VERSION);
+            let proto = match client_ver {
+                "2025-03-26" | "2025-06-18" | "2024-11-05" => client_ver,
+                _ => PROTOCOL_VERSION,
+            };
+            Some(format!(
+                r#"{{"jsonrpc":"2.0","id":{id_json},"result":{{"protocolVersion":"{proto}","capabilities":{{"tools":{{"listChanged":false}},"resources":{{"subscribe":false,"listChanged":false}}}},"serverInfo":{{"name":"{SERVER_NAME}","version":"{SERVER_VERSION}"}}}}}}"#
+            ))
+        }
         "ping" => Some(format!(r#"{{"jsonrpc":"2.0","id":{id_json},"result":{{}}}}"#)),
         "tools/list" => {
             let compact_tools = parse_json(TOOLS_SCHEMA_JSON)
@@ -495,6 +614,24 @@ pub fn handle_mcp_message(line: &str) -> Option<String> {
             let args = params.and_then(|p| p.get("arguments")).unwrap_or(&empty_obj);
             let res = call_tool(tool_name, args);
             Some(format!(r#"{{"jsonrpc":"2.0","id":{id_json},"result":{res}}}"#))
+        }
+        "resources/list" => Some(format!(
+            r#"{{"jsonrpc":"2.0","id":{id_json},"result":{}}}"#,
+            resources_list_json()
+        )),
+        "resources/read" => {
+            let uri = req
+                .get("params")
+                .and_then(|p| p.get("uri"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            match read_resource_json(uri) {
+                Ok(r) => Some(format!(r#"{{"jsonrpc":"2.0","id":{id_json},"result":{r}}}"#)),
+                Err(e) => Some(format!(
+                    r#"{{"jsonrpc":"2.0","id":{id_json},"error":{{"code":-32602,"message":"{}"}}}}"#,
+                    escape_json(&e)
+                )),
+            }
         }
         _ => Some(format!(
             r#"{{"jsonrpc":"2.0","id":{id_json},"error":{{"code":-32601,"message":"Method not found: {}"}}}}"#,

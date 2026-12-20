@@ -332,9 +332,17 @@ footer: Custom TTF Embedding · Page {page} of {pages}
             assert line, "MCP server closed stdout unexpectedly"
             return json.loads(line)
 
-        init_res = mcp_call({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2024-11-05"}})
+        init_res = mcp_call({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-03-26"}})
         assert init_res["result"]["serverInfo"]["name"] == "rattledoc"
+        assert init_res["result"]["protocolVersion"] == "2025-03-26"
+        assert "resources" in init_res["result"]["capabilities"]
         mcp_call({"jsonrpc": "2.0", "method": "notifications/initialized"})
+
+        res_list = mcp_call({"jsonrpc": "2.0", "id": 10, "method": "resources/list"})
+        res_uris = [r["uri"] for r in res_list["result"]["resources"]]
+        assert "rattledoc://syntax" in res_uris and "rattledoc://templates/invoice" in res_uris
+        syn_read = mcp_call({"jsonrpc": "2.0", "id": 11, "method": "resources/read", "params": {"uri": "rattledoc://syntax"}})
+        assert ":::timeline" in syn_read["result"]["contents"][0]["text"]
 
         tools_res = mcp_call({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
         tool_names = [t["name"] for t in tools_res["result"]["tools"]]
@@ -345,8 +353,12 @@ footer: Custom TTF Embedding · Page {page} of {pages}
 
         mcp_inv_args = dict(inv_payload)
         mcp_inv_args["output_path"] = f"{work}/mcp_invoice.pdf"
+        mcp_inv_args["preview"] = True
         inv_res = mcp_call({"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "render_invoice", "arguments": mcp_inv_args}})
         assert not inv_res["result"]["isError"], inv_res
+        assert len(inv_res["result"]["content"]) == 2
+        assert inv_res["result"]["content"][1]["type"] == "image"
+        assert inv_res["result"]["content"][1]["mimeType"] == "image/png"
         inv_meta = json.loads(inv_res["result"]["content"][0]["text"])
         assert abs(inv_meta["total"] - 151335.0) < 0.01
         check_pdf(f"{work}/mcp_invoice.pdf", ["₹1,51,335.00", "CGST (9.0%)", "arnavstudio@icici"])
@@ -359,8 +371,10 @@ footer: Custom TTF Embedding · Page {page} of {pages}
         assert abs(stmt_meta["closing_balance"] - 507635.0) < 0.01
         check_pdf(f"{work}/mcp_stmt.pdf", ["₹5,07,635.00", "Monthly Treasury Statement"])
 
-        # Warm second call to measure true steady-state MCP render latency (Inter TTF already cached)
-        inv_res2 = mcp_call({"jsonrpc": "2.0", "id": 5, "method": "tools/call", "params": {"name": "render_invoice", "arguments": mcp_inv_args}})
+        # Warm second call without preview to measure pure PDF latency (Inter TTF cached)
+        mcp_inv_fast = dict(inv_payload)
+        mcp_inv_fast["output_path"] = f"{work}/mcp_invoice2.pdf"
+        inv_res2 = mcp_call({"jsonrpc": "2.0", "id": 5, "method": "tools/call", "params": {"name": "render_invoice", "arguments": mcp_inv_fast}})
         inv_meta2 = json.loads(inv_res2["result"]["content"][0]["text"])
 
         mcp_rss = read_rss_mb(mcp_proc.pid)
