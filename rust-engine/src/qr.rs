@@ -30,18 +30,28 @@ struct VersionSpec {
     align: &'static [usize],
 }
 
-// ISO/IEC 18004 Table 9 — ECC Level M (15% recovery), Versions 1..=10 (up to 213 bytes).
+// ISO/IEC 18004 Table 9 — ECC Level M (15% recovery), Versions 1..=20 (up to 666 bytes).
 const SPECS_M: &[VersionSpec] = &[
-    VersionSpec { version: 1,  data_cw: 16,  ec_per_block: 10, g1_blocks: 1, g1_data: 16, g2_blocks: 0, g2_data: 0,  align: &[] },
-    VersionSpec { version: 2,  data_cw: 28,  ec_per_block: 16, g1_blocks: 1, g1_data: 28, g2_blocks: 0, g2_data: 0,  align: &[6, 18] },
-    VersionSpec { version: 3,  data_cw: 44,  ec_per_block: 26, g1_blocks: 1, g1_data: 44, g2_blocks: 0, g2_data: 0,  align: &[6, 22] },
-    VersionSpec { version: 4,  data_cw: 64,  ec_per_block: 18, g1_blocks: 2, g1_data: 32, g2_blocks: 0, g2_data: 0,  align: &[6, 26] },
-    VersionSpec { version: 5,  data_cw: 86,  ec_per_block: 24, g1_blocks: 2, g1_data: 43, g2_blocks: 0, g2_data: 0,  align: &[6, 30] },
-    VersionSpec { version: 6,  data_cw: 108, ec_per_block: 16, g1_blocks: 4, g1_data: 27, g2_blocks: 0, g2_data: 0,  align: &[6, 34] },
-    VersionSpec { version: 7,  data_cw: 124, ec_per_block: 18, g1_blocks: 4, g1_data: 31, g2_blocks: 0, g2_data: 0,  align: &[6, 22, 38] },
-    VersionSpec { version: 8,  data_cw: 154, ec_per_block: 22, g1_blocks: 2, g1_data: 38, g2_blocks: 2, g2_data: 39, align: &[6, 24, 42] },
-    VersionSpec { version: 9,  data_cw: 182, ec_per_block: 22, g1_blocks: 3, g1_data: 36, g2_blocks: 2, g2_data: 37, align: &[6, 26, 46] },
-    VersionSpec { version: 10, data_cw: 216, ec_per_block: 26, g1_blocks: 4, g1_data: 43, g2_blocks: 1, g2_data: 44, align: &[6, 28, 50] },
+    VersionSpec { version: 1,  data_cw: 16,  ec_per_block: 10, g1_blocks: 1,  g1_data: 16, g2_blocks: 0,  g2_data: 0,  align: &[] },
+    VersionSpec { version: 2,  data_cw: 28,  ec_per_block: 16, g1_blocks: 1,  g1_data: 28, g2_blocks: 0,  g2_data: 0,  align: &[6, 18] },
+    VersionSpec { version: 3,  data_cw: 44,  ec_per_block: 26, g1_blocks: 1,  g1_data: 44, g2_blocks: 0,  g2_data: 0,  align: &[6, 22] },
+    VersionSpec { version: 4,  data_cw: 64,  ec_per_block: 18, g1_blocks: 2,  g1_data: 32, g2_blocks: 0,  g2_data: 0,  align: &[6, 26] },
+    VersionSpec { version: 5,  data_cw: 86,  ec_per_block: 24, g1_blocks: 2,  g1_data: 43, g2_blocks: 0,  g2_data: 0,  align: &[6, 30] },
+    VersionSpec { version: 6,  data_cw: 108, ec_per_block: 16, g1_blocks: 4,  g1_data: 27, g2_blocks: 0,  g2_data: 0,  align: &[6, 34] },
+    VersionSpec { version: 7,  data_cw: 124, ec_per_block: 18, g1_blocks: 4,  g1_data: 31, g2_blocks: 0,  g2_data: 0,  align: &[6, 22, 38] },
+    VersionSpec { version: 8,  data_cw: 154, ec_per_block: 22, g1_blocks: 2,  g1_data: 38, g2_blocks: 2,  g2_data: 39, align: &[6, 24, 42] },
+    VersionSpec { version: 9,  data_cw: 182, ec_per_block: 22, g1_blocks: 3,  g1_data: 36, g2_blocks: 2,  g2_data: 37, align: &[6, 26, 46] },
+    VersionSpec { version: 10, data_cw: 216, ec_per_block: 26, g1_blocks: 4,  g1_data: 43, g2_blocks: 1,  g2_data: 44, align: &[6, 28, 50] },
+    VersionSpec { version: 11, data_cw: 254, ec_per_block: 30, g1_blocks: 1,  g1_data: 50, g2_blocks: 4,  g2_data: 51, align: &[6, 30, 54] },
+    VersionSpec { version: 12, data_cw: 290, ec_per_block: 22, g1_blocks: 6,  g1_data: 36, g2_blocks: 2,  g2_data: 37, align: &[6, 32, 58] },
+    VersionSpec { version: 13, data_cw: 334, ec_per_block: 22, g1_blocks: 8,  g1_data: 37, g2_blocks: 1,  g2_data: 38, align: &[6, 34, 62] },
+    VersionSpec { version: 14, data_cw: 365, ec_per_block: 24, g1_blocks: 4,  g1_data: 40, g2_blocks: 5,  g2_data: 41, align: &[6, 26, 46, 66] },
+    VersionSpec { version: 15, data_cw: 415, ec_per_block: 24, g1_blocks: 5,  g1_data: 41, g2_blocks: 5,  g2_data: 42, align: &[6, 26, 48, 70] },
+    VersionSpec { version: 16, data_cw: 453, ec_per_block: 28, g1_blocks: 7,  g1_data: 45, g2_blocks: 3,  g2_data: 46, align: &[6, 26, 50, 74] },
+    VersionSpec { version: 17, data_cw: 507, ec_per_block: 28, g1_blocks: 10, g1_data: 46, g2_blocks: 1,  g2_data: 47, align: &[6, 30, 54, 78] },
+    VersionSpec { version: 18, data_cw: 563, ec_per_block: 26, g1_blocks: 9,  g1_data: 43, g2_blocks: 4,  g2_data: 44, align: &[6, 30, 56, 82] },
+    VersionSpec { version: 19, data_cw: 627, ec_per_block: 26, g1_blocks: 3,  g1_data: 44, g2_blocks: 11, g2_data: 45, align: &[6, 30, 58, 86] },
+    VersionSpec { version: 20, data_cw: 669, ec_per_block: 26, g1_blocks: 3,  g1_data: 41, g2_blocks: 13, g2_data: 42, align: &[6, 34, 62, 90] },
 ];
 
 #[inline]

@@ -212,13 +212,23 @@ impl LayoutCtx {
 
     pub fn break_page(&mut self) {
         if self.in_column {
+            if is_deck(self.mode) {
+                return;
+            }
+            let next_p = self.cur_page + 1;
+            if next_p < self.dl.pages.len() {
+                self.cur_page = next_p;
+                self.cursor_y = self.content_top;
+            } else {
+                self.push_fresh_page();
+            }
             return;
         }
         self.push_fresh_page();
     }
 
     pub fn ensure_space(&mut self, needed_h: u32) {
-        if is_deck(self.mode) || self.in_column {
+        if is_deck(self.mode) {
             return;
         }
         if self.cursor_y > self.content_top && self.cursor_y + needed_h > self.content_bottom {

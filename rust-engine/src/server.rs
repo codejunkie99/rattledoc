@@ -6,7 +6,7 @@
 use crate::deflate::encode_png_compressed;
 use crate::hd_render::render_scene_hd_rich;
 use crate::img_embed::extract_rich_content;
-use crate::invoice::{build_invoice_from_json, build_statement_from_json};
+use crate::invoice::{build_invoice_from_json, build_report_from_json, build_statement_from_json};
 use crate::json::{escape_json, parse_flat_object, parse_json, JsonValue};
 use crate::media::{apply_brand_kit, base64_encode, preprocess_markdown_links, BrandKit};
 use crate::pptx::render_pptx_native;
@@ -20,7 +20,7 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -32,7 +32,7 @@ pub const INTER_WOFF2: &[u8] = include_bytes!("../../assets/fonts/InterVariable.
 pub const BENCH_JSON: &str = include_str!("../../bench/results.json");
 pub const VERIF_MD: &str = include_str!("../../verification/VERIFICATION.md");
 
-const MAX_BODY_BYTES: usize = 4 * 1024 * 1024;
+const MAX_BODY_BYTES: usize = 16 * 1024 * 1024;
 
 /// Zero-socket local RPC entrypoint used by the native macOS WKWebView desktop app
 /// (no localhost HTTP server, no TCP port). Reads JSON request body from `body` and
@@ -564,7 +564,7 @@ fn handle_conn(mut stream: TcpStream, ip: &str, state: &AppState) {
                 let up = state.started_at.elapsed().as_secs();
                 let elf_avail = state.rattle_elf.is_some();
                 let j = format!(
-                    r#"{{"ok":true,"version":"2.1.0","uptime_secs":{},"engines":{{"native":true,"rattle_elf":{},"mcp":true,"pptx":true,"invoice_json":true,"statement_json":true,"truetype_unicode":true,"images":true,"qr":true}},"auth_required":{}}}"#,
+                    r#"{{"ok":true,"version":"2.2.0","uptime_secs":{},"engines":{{"native":true,"rattle_elf":{},"mcp":true,"pptx":true,"invoice_json":true,"statement_json":true,"report_json":true,"batch_invoices":true,"ttf_subsetting":true,"rtl_shaping":true,"gfm_markdown":true,"images":true,"qr_v20":true}},"auth_required":{}}}"#,
                     up, elf_avail, !state.api_keys.is_empty()
                 );
                 send_json(&mut stream, 200, &j);
@@ -755,6 +755,137 @@ fn handle_conn(mut stream: TcpStream, ip: &str, state: &AppState) {
             return;
         }
 
+        // Structured JSON -> Executive Report PDF endpoint
+        if path == "/api/render/report" || path == "/v1/render/report" {
+            let parsed = match parse_json(&body_str) {
+                Ok(v) => v,
+                Err(e) => {
+                    send_json(&mut stream, 400, &format!(r#"{{"error":"Invalid JSON: {}"}}"#, escape_json(e)));
+                    return;
+                }
+            };
+            let computed = match build_report_from_json(&parsed) {
+                Ok(c) => c,
+                Err(e) => {
+                    send_json(&mut stream, 400, &format!(r#"{{"error":"{}"}}"#, escape_json(e)));
+                    return;
+                }
+            };
+            let kit = brand_kit_from_json(&parsed);
+            let (pdf_bytes, ms) = render_pdf_native(&computed.rdoc, &kit);
+            let ms_str = format!("{:.2}", ms);
+            if query.contains("json=1") {
+                let j = format!(
+                    r#"{{"ok":true,"elapsed_ms":{:.2},"size_bytes":{},"title":"{}","sections":{},"pdf_base64":"{}"}}"#,
+                    ms,
+                    pdf_bytes.len(),
+                    escape_json(&computed.title),
+                    computed.section_count,
+                    base64_encode(&pdf_bytes)
+                );
+                send_json(&mut stream, 200, &j);
+            } else {
+                let extra = [
+                    ("X-Render-Time-Ms", ms_str.as_str()),
+                    ("Content-Disposition", "inline; filename=\"report.pdf\""),
+                ];
+                send_response(&mut stream, 200, "OK", "application/pdf", &pdf_bytes, &extra);
+            }
+            return;
+        }
+
+        // Multi-threaded bulk invoice / credit note batch endpoint -> ZIP of PDFs
+        if path == "/api/render/batch" || path == "/v1/render/batch" {
+            let t0 = Instant::now();
+            let parsed = match parse_json(&body_str) {
+                Ok(v) => v,
+                Err(e) => {
+                    send_json(&mut stream, 400, &format!(r#"{{"error":"Invalid JSON: {}"}}"#, escape_json(e)));
+                    return;
+                }
+            };
+            let (inv_slice, kit) = match &parsed {
+                JsonValue::Array(arr) => (arr.as_slice(), BrandKit::default()),
+                JsonValue::Object(_) => {
+                    let Some(arr) = parsed.get("invoices").and_then(|x| x.as_array()) else {
+                        send_json(&mut stream, 400, r#"{"error":"batch JSON requires 'invoices' array or top-level JSON array"}"#);
+                        return;
+                    };
+                    (arr, brand_kit_from_json(&parsed))
+                }
+                _ => {
+                    send_json(&mut stream, 400, r#"{"error":"batch JSON requires array of invoice objects"}"#);
+                    return;
+                }
+            };
+            if inv_slice.is_empty() {
+                send_json(&mut stream, 400, r#"{"error":"invoices array cannot be empty"}"#);
+                return;
+            }
+            let count = inv_slice.len();
+            let threads = thread::available_parallelism().map(|n| n.get()).unwrap_or(4).min(count.max(1));
+            let next_idx = AtomicUsize::new(0);
+            let slots: Vec<Mutex<Option<(String, Vec<u8>)>>> = (0..count).map(|_| Mutex::new(None)).collect();
+            let err_msg: Mutex<Option<String>> = Mutex::new(None);
+            thread::scope(|s| {
+                for _ in 0..threads {
+                    s.spawn(|| loop {
+                        let idx = next_idx.fetch_add(1, Ordering::Relaxed);
+                        if idx >= inv_slice.len() { break; }
+                        let inv_json = &inv_slice[idx];
+                        match build_invoice_from_json(inv_json) {
+                            Ok(computed) => {
+                                let (pdf, _) = render_pdf_native(&computed.rdoc, &kit);
+                                let raw_num = inv_json
+                                    .get("invoice_number")
+                                    .or_else(|| inv_json.get("number"))
+                                    .and_then(|x| x.as_str())
+                                    .unwrap_or("invoice");
+                                let safe: String = raw_num
+                                    .chars()
+                                    .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' })
+                                    .collect();
+                                let fname = format!("{safe}_{idx:04}.pdf");
+                                *slots[idx].lock().unwrap() = Some((fname, pdf));
+                            }
+                            Err(e) => {
+                                let mut em = err_msg.lock().unwrap();
+                                if em.is_none() {
+                                    *em = Some(format!("invoice #{idx}: {e}"));
+                                }
+                            }
+                        }
+                    });
+                }
+            });
+            if let Some(e) = err_msg.into_inner().unwrap() {
+                send_json(&mut stream, 400, &format!(r#"{{"error":"{}"}}"#, escape_json(&e)));
+                return;
+            }
+            let rendered: Vec<(String, Vec<u8>)> = slots
+                .into_iter()
+                .filter_map(|m| m.into_inner().unwrap())
+                .collect();
+            let entries: Vec<ZipEntry<'_>> = rendered
+                .iter()
+                .map(|(n, d)| ZipEntry { name: n.as_str(), data: d.as_slice() })
+                .collect();
+            let zip_bytes = build_zip(&entries);
+            let ms = t0.elapsed().as_secs_f64() * 1000.0;
+            let rate = if ms > 0.0 { (rendered.len() as f64) * 1000.0 / ms } else { 0.0 };
+            let ms_str = format!("{:.2}", ms);
+            let cnt_str = rendered.len().to_string();
+            let rate_str = format!("{:.1}", rate);
+            let extra = [
+                ("X-Render-Time-Ms", ms_str.as_str()),
+                ("X-Batch-Count", cnt_str.as_str()),
+                ("X-Throughput-Pdfs-Per-Sec", rate_str.as_str()),
+                ("Content-Disposition", "attachment; filename=\"rattledoc-invoices-batch.zip\""),
+            ];
+            send_response(&mut stream, 200, "OK", "application/zip", &zip_bytes, &extra);
+            return;
+        }
+
         let ctype = headers.get("content-type").map(|s| s.as_str()).unwrap_or("");
         let (rdoc, kit, engine_pref) = if ctype.contains("application/json") || body_str.trim_start().starts_with('{') {
             match parse_flat_object(&body_str) {
@@ -900,7 +1031,7 @@ fn handle_conn(mut stream: TcpStream, ip: &str, state: &AppState) {
     send_json(&mut stream, 404, r#"{"error":"Endpoint not found"}"#);
 }
 
-const OPENAPI_SPEC_JSON: &str = r#"{"openapi":"3.1.0","info":{"title":"RattleDoc Document & Slide Engine API","version":"2.1.0","description":"Zero-Chrome TrueType Unicode PDF 1.4, Retina PNG, OOXML PPTX, GST Invoice, and Account Statement engine. Core layout authored in Anthropic Rattle (.rt), compiled to native O3 binary."},"paths":{"/v1/health":{"get":{"summary":"Health & capabilities check"}},"/v1/templates":{"get":{"summary":"List all 8 built-in executive templates"}},"/v1/render/pdf":{"post":{"summary":"Render .rdoc or template to TrueType Unicode PDF 1.4 (custom .ttf, PNG/JPEG, QR, watermarks)"}},"/v1/render/invoice":{"post":{"summary":"Deterministically calculate GST (CGST+SGST/IGST), HSN/SAC, amount in words & UPI QR invoice PDF"}},"/v1/render/statement":{"post":{"summary":"Deterministically calculate running ledger balances & render account/billing statement PDF"}},"/v1/render/pptx":{"post":{"summary":"Render .rdoc slide deck to PowerPoint/Google Slides .pptx"}},"/v1/render/png":{"post":{"summary":"Render Retina Inter 4.1 PNG slides (JSON data URLs or ?format=zip)"}},"/v1/render/zip":{"post":{"summary":"Render PDF + PNG slide deck bundle (.zip)"}}}}"#;
+const OPENAPI_SPEC_JSON: &str = r#"{"openapi":"3.1.0","info":{"title":"RattleDoc Document & Slide Engine API","version":"2.2.0","description":"Zero-Chrome Subsetting TrueType Unicode PDF 1.4, Retina PNG, OOXML PPTX, exact i128 GST Invoice/Credit Note, Account Statement, Executive Report, and multi-threaded Bulk Batch engine. Core layout authored in Anthropic Rattle (.rt)."},"paths":{"/v1/health":{"get":{"summary":"Health & capabilities check"}},"/v1/templates":{"get":{"summary":"List all 8 built-in executive templates"}},"/v1/render/pdf":{"post":{"summary":"Render .rdoc or GFM Markdown to subsetted TrueType Unicode PDF 1.4"}},"/v1/render/invoice":{"post":{"summary":"Exact i128 GST (CGST+SGST/IGST) invoice & Credit Note PDF with HSN/SAC, words & UPI QR"}},"/v1/render/statement":{"post":{"summary":"Exact i128 running ledger Account / Billing Statement PDF"}},"/v1/render/report":{"post":{"summary":"Structured JSON Executive Report PDF (KPIs, tables, bar/hbar/line/pie charts, timelines, signatures)"}},"/v1/render/batch":{"post":{"summary":"Multi-threaded bulk invoice/credit-note batch generator returning a ZIP of PDFs"}},"/v1/render/pptx":{"post":{"summary":"Render .rdoc slide deck to PowerPoint/Google Slides .pptx"}},"/v1/render/png":{"post":{"summary":"Render Retina Inter 4.1 PNG slides (JSON data URLs or ?format=zip)"}},"/v1/render/zip":{"post":{"summary":"Render PDF + PNG slide deck bundle (.zip)"}}}}"#;
 
 fn send_json(stream: &mut TcpStream, status: u16, json: &str) {
     let reason = match status {

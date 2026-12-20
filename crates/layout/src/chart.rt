@@ -335,6 +335,242 @@ fn layout_vbar_chart(
     ctx.advance_y(card_h + if deck { 1200 } else { 1000 });
 }
 
+fn pie_color(ctx: &LayoutCtx, bar: ChartBar, idx: usize) -> Rgb {
+    if bar.has_color {
+        return bar.color;
+    }
+    let m = idx % 6;
+    if m == 0 {
+        ctx.theme.accent
+    } else if m == 1 {
+        ctx.theme.primary
+    } else if m == 2 {
+        ctx.theme.success
+    } else if m == 3 {
+        ctx.theme.warn
+    } else if m == 4 {
+        ctx.theme.info
+    } else {
+        ctx.theme.danger
+    }
+}
+
+fn layout_line_chart(
+    ctx: &mut LayoutCtx,
+    doc: &Document,
+    title: TextSlice,
+    unit: TextSlice,
+    eff_max: u32,
+    st: usize,
+    count: usize,
+) {
+    let deck = is_deck(ctx.mode);
+    let pad: u32 = if deck { 1600 } else { 1200 };
+    let title_fs = pct_of(ctx.base_fs, 112);
+    let title_lh = pct_of(title_fs, 130);
+    let title_h: u32 = if !title.is_empty() { title_lh + 900 } else { 0 };
+    let val_top_h: u32 = if deck { 1600 } else { 1200 };
+    let cat_bot_h: u32 = if deck { 2200 } else { 1700 };
+    let overhead = 2 * pad + title_h + val_top_h + cat_bot_h;
+    let max_fit_plot = sub_sat_u32(ctx.content_bottom - ctx.content_top, overhead + 600);
+    let plot_h = min_u32(if deck { 20000 } else { 14500 }, max_u32(max_fit_plot, 4000));
+    let card_h = overhead + plot_h;
+
+    ctx.ensure_space(card_h);
+    let card_y = ctx.cursor_y;
+    ctx.emit_fill_rounded(ctx.region_x, card_y, ctx.region_w, card_h, 450, ctx.theme.bg, 255);
+    ctx.emit_stroke_rounded(ctx.region_x, card_y, ctx.region_w, card_h, 450, 70, ctx.theme.border);
+
+    let ix = ctx.region_x + pad;
+    let iw = max_u32(sub_sat_u32(ctx.region_w, 2 * pad), 2000);
+    let mut y = card_y + pad;
+    if !title.is_empty() {
+        let base = y + metrics::baseline_offset_cpt(FontId::SansBold, title_fs, title_lh);
+        ctx.emit_doc_slice(doc, ix, base, FontId::SansBold, title_fs, ctx.theme.primary, title);
+        y += title_h;
+    }
+
+    let tick_fs = clamp_u32(pct_of(ctx.base_fs, 78), 650, 1100);
+    let base_y_w: u32 = if deck { 4800 } else { 3600 };
+    let dyn_y_w = max_u32(base_y_w, measure_u32_cpt(eff_max, tick_fs) + 500);
+    let y_axis_w = min_u32(dyn_y_w, pct_of(iw, 35));
+    let plot_x = ix + y_axis_w + 600;
+    let plot_w = max_u32(sub_sat_u32(iw, y_axis_w + 600), 1200);
+    let plot_bot = y + val_top_h + plot_h;
+    draw_vbar_grid(ctx, ix, y_axis_w, plot_x, plot_w, plot_bot, plot_h, eff_max);
+
+    let slot_w = max_u32(plot_w / (count as u32), 1);
+    let val_fs_pref = pct_of(ctx.base_fs, 84);
+    let cat_fs_pref = pct_of(ctx.base_fs, 88);
+    let unit_bytes = doc.text.slice(unit);
+    let line_col = ctx.theme.accent;
+
+    // Pass 1: connecting vector polyline segments
+    let mut prev_x: u32 = 0;
+    let mut prev_y: u32 = 0;
+    let mut i: usize = 0;
+    while i < count {
+        let bar = doc.chart_bars[st + i];
+        let cx = plot_x + (i as u32) * slot_w + slot_w / 2;
+        let bh = scale_bar(min_u32(bar.value, eff_max), plot_h, eff_max);
+        let cy = plot_bot - bh;
+        if i > 0 {
+            ctx.emit_line(prev_x, prev_y, cx, cy, 190, line_col);
+        }
+        prev_x = cx;
+        prev_y = cy;
+        i += 1;
+    }
+
+    // Pass 2: crisp data node markers, value labels, and category labels
+    let outer_r: u32 = if deck { 420 } else { 320 };
+    let inner_r: u32 = if deck { 200 } else { 150 };
+    i = 0;
+    while i < count {
+        let bar = doc.chart_bars[st + i];
+        let slot_x = plot_x + (i as u32) * slot_w;
+        let cx = slot_x + slot_w / 2;
+        let bh = scale_bar(min_u32(bar.value, eff_max), plot_h, eff_max);
+        let cy = plot_bot - bh;
+        let pt_col = if bar.has_color { bar.color } else { line_col };
+
+        ctx.emit_circle(cx, cy, outer_r, pt_col);
+        ctx.emit_circle(cx, cy, inner_r, ctx.theme.bg);
+
+        let vbuf = format_val_unit(bar.value, unit_bytes);
+        let vfs = fit_label_fs(FontId::SansBold, vbuf.as_slice(), slot_w, val_fs_pref, 600);
+        let vw = metrics::measure_text_cpt(FontId::SansBold, vbuf.as_slice(), vfs);
+        ctx.emit_text(
+            slot_x + sub_sat_u32(slot_w, vw) / 2,
+            sub_sat_u32(cy, outer_r + 320),
+            FontId::SansBold,
+            vfs,
+            ctx.theme.primary,
+            vbuf.as_slice(),
+        );
+
+        let lb = doc.text.slice(bar.label);
+        let lfs = fit_label_fs(FontId::Sans, lb, max_u32(sub_sat_u32(slot_w, 200), 400), cat_fs_pref, 600);
+        let lw = metrics::measure_text_cpt(FontId::Sans, lb, lfs);
+        let lbase = plot_bot + 350 + metrics::baseline_offset_cpt(FontId::Sans, lfs, cat_bot_h - 350);
+        ctx.emit_text(slot_x + sub_sat_u32(slot_w, lw) / 2, lbase, FontId::Sans, lfs, ctx.theme.text, lb);
+        i += 1;
+    }
+    ctx.advance_y(card_h + if deck { 1200 } else { 1000 });
+}
+
+fn layout_pie_chart(
+    ctx: &mut LayoutCtx,
+    doc: &Document,
+    title: TextSlice,
+    unit: TextSlice,
+    st: usize,
+    count: usize,
+) {
+    let deck = is_deck(ctx.mode);
+    let pad: u32 = if deck { 1500 } else { 1150 };
+    let title_fs = pct_of(ctx.base_fs, 112);
+    let title_lh = pct_of(title_fs, 130);
+    let title_h: u32 = if !title.is_empty() { title_lh + 700 } else { 0 };
+    let strip_h: u32 = if deck { 2800 } else { 2000 };
+    let row_h: u32 = if deck { 2000 } else { 1500 };
+    let row_gap: u32 = if deck { 550 } else { 420 };
+    let leg_rows = ((count + 1) / 2) as u32;
+    let leg_h = leg_rows * row_h + sub_sat_u32(leg_rows, 1) * row_gap;
+    let card_h = pad + title_h + strip_h + 1100 + leg_h + pad;
+
+    ctx.ensure_space(card_h);
+    let card_y = ctx.cursor_y;
+    ctx.emit_fill_rounded(ctx.region_x, card_y, ctx.region_w, card_h, 450, ctx.theme.bg, 255);
+    ctx.emit_stroke_rounded(ctx.region_x, card_y, ctx.region_w, card_h, 450, 70, ctx.theme.border);
+
+    let ix = ctx.region_x + pad;
+    let iw = max_u32(sub_sat_u32(ctx.region_w, 2 * pad), 2000);
+    let mut y = card_y + pad;
+    if !title.is_empty() {
+        let base = y + metrics::baseline_offset_cpt(FontId::SansBold, title_fs, title_lh);
+        ctx.emit_doc_slice(doc, ix, base, FontId::SansBold, title_fs, ctx.theme.primary, title);
+        y += title_h;
+    }
+
+    let mut total_val: u64 = 0;
+    let mut i: usize = 0;
+    while i < count {
+        total_val += doc.chart_bars[st + i].value as u64;
+        i += 1;
+    }
+    if total_val == 0 {
+        total_val = 1;
+    }
+
+    // 100% proportional segmented bar
+    ctx.emit_fill_rounded(ix, y, iw, strip_h, 360, ctx.theme.surface, 255);
+    let gap_seg: u32 = if count > 1 { 120 } else { 0 };
+    let usable_w = sub_sat_u32(iw, ((count - 1) as u32) * gap_seg);
+    let mut sx = ix;
+    let mut used_w: u32 = 0;
+    i = 0;
+    while i < count {
+        let bar = doc.chart_bars[st + i];
+        let seg_w = if i + 1 == count {
+            sub_sat_u32(usable_w, used_w)
+        } else {
+            let w = (((bar.value as u64) * (usable_w as u64)) / total_val) as u32;
+            if bar.value > 0 && w < 220 { min_u32(220, sub_sat_u32(usable_w, used_w)) } else { w }
+        };
+        if seg_w > 0 {
+            ctx.emit_fill_rounded(sx, y, seg_w, strip_h, 240, pie_color(ctx, bar, i), 255);
+        }
+        sx += seg_w + gap_seg;
+        used_w += seg_w;
+        i += 1;
+    }
+    y += strip_h + 1100;
+
+    // Two-column proportion legend with exact percentages
+    let col_gap: u32 = 1200;
+    let col_w = max_u32(sub_sat_u32(iw, col_gap) / 2, 1000);
+    let lbl_fs = pct_of(ctx.base_fs, 88);
+    let unit_bytes = doc.text.slice(unit);
+    i = 0;
+    while i < count {
+        let bar = doc.chart_bars[st + i];
+        let col_idx = (i % 2) as u32;
+        let row_idx = (i / 2) as u32;
+        let lx = ix + col_idx * (col_w + col_gap);
+        let ly = y + row_idx * (row_h + row_gap);
+        let col = pie_color(ctx, bar, i);
+
+        ctx.emit_circle(lx + 360, ly + row_h / 2, 260, col);
+
+        let pct10 = ((bar.value as u64) * 1000 + total_val / 2) / total_val;
+        let pct_whole = (pct10 / 10) as u32;
+        let pct_frac = (pct10 % 10) as u32;
+        let mut rbuf = format_val_unit(bar.value, unit_bytes);
+        rbuf.push(b' ');
+        rbuf.push(b'(');
+        push_u32_ascii(&mut rbuf, pct_whole);
+        rbuf.push(b'.');
+        push_u32_ascii(&mut rbuf, pct_frac);
+        rbuf.push(b'%');
+        rbuf.push(b')');
+
+        let rfs = fit_label_fs(FontId::SansBold, rbuf.as_slice(), pct_of(col_w, 46), lbl_fs, 600);
+        let rw = metrics::measure_text_cpt(FontId::SansBold, rbuf.as_slice(), rfs);
+        let rbase = ly + metrics::baseline_offset_cpt(FontId::SansBold, rfs, row_h);
+        ctx.emit_text(lx + sub_sat_u32(col_w, rw), rbase, FontId::SansBold, rfs, ctx.theme.primary, rbuf.as_slice());
+
+        let lb = doc.text.slice(bar.label);
+        let max_lw = max_u32(sub_sat_u32(col_w, rw + 1100), 600);
+        let lfs = fit_label_fs(FontId::Sans, lb, max_lw, lbl_fs, 600);
+        let lbase = ly + metrics::baseline_offset_cpt(FontId::Sans, lfs, row_h);
+        ctx.emit_text(lx + 860, lbase, FontId::Sans, lfs, ctx.theme.text, lb);
+        i += 1;
+    }
+
+    ctx.advance_y(card_h + if deck { 1200 } else { 1000 });
+}
+
 pub fn layout_chart(
     ctx: &mut LayoutCtx,
     doc: &Document,
@@ -355,5 +591,7 @@ pub fn layout_chart(
     match kind {
         ChartKind::HBar => layout_hbar_chart(ctx, doc, title, unit, eff_max, st, count),
         ChartKind::Bar => layout_vbar_chart(ctx, doc, title, unit, eff_max, st, count),
+        ChartKind::Line => layout_line_chart(ctx, doc, title, unit, eff_max, st, count),
+        ChartKind::Pie => layout_pie_chart(ctx, doc, title, unit, st, count),
     }
 }

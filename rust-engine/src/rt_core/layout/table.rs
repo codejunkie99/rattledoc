@@ -334,12 +334,12 @@ fn emit_table_body_rows(
     let mut r: u32 = 1;
     while r < rows {
         let row_h = measure_row_height(doc, cols, cells_start, col_widths, r, pad_x, pad_y, cell_fs, line_h);
-        if !deck && !ctx.in_column && ctx.cursor_y > ctx.content_top && ctx.cursor_y + row_h > ctx.content_bottom {
+        if !deck && ctx.cursor_y > ctx.content_top && ctx.cursor_y + row_h > ctx.content_bottom {
             close_table_segment_frame(ctx, seg_top_y);
             ctx.break_page();
             seg_top_y = ctx.cursor_y;
             emit_table_row(ctx, doc, cols, cells_start, aligns_start, aligns_len, col_widths, 0, hdr_h, pad_x, pad_y, cell_fs, line_h);
-        } else if (deck || ctx.in_column) && ctx.cursor_y + row_h > ctx.content_bottom {
+        } else if deck && ctx.cursor_y + row_h > ctx.content_bottom {
             break;
         }
         emit_table_row(ctx, doc, cols, cells_start, aligns_start, aligns_len, col_widths, r, row_h, pad_x, pad_y, cell_fs, line_h);
@@ -361,9 +361,35 @@ pub fn layout_table(
         return;
     }
     let deck = is_deck(ctx.mode);
-    let pad_x: u32 = if deck { 750 } else { 550 };
-    let pad_y: u32 = if deck { 520 } else { 380 };
-    let cell_fs = clamp_u32(pct_of(ctx.base_fs, 88), 700, 1400);
+    let pad_x: u32 = if cols >= 10 {
+        220
+    } else if cols >= 8 {
+        300
+    } else if cols >= 6 {
+        380
+    } else if deck {
+        750
+    } else {
+        550
+    };
+    let pad_y: u32 = if cols >= 10 {
+        250
+    } else if cols >= 8 {
+        300
+    } else if deck {
+        520
+    } else {
+        380
+    };
+    let cell_fs = if cols >= 10 {
+        clamp_u32(pct_of(ctx.base_fs, 60), 540, 820)
+    } else if cols >= 8 {
+        clamp_u32(pct_of(ctx.base_fs, 70), 600, 960)
+    } else if cols >= 6 {
+        clamp_u32(pct_of(ctx.base_fs, 78), 650, 1120)
+    } else {
+        clamp_u32(pct_of(ctx.base_fs, 88), 700, 1400)
+    };
     let line_h = pct_of(cell_fs, 132);
 
     let col_widths = compute_col_widths(doc, cols, rows, cells_start, ctx.region_w, pad_x, cell_fs);

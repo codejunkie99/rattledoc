@@ -1,7 +1,7 @@
 //! Zero-dependency Model Context Protocol (MCP) JSON-RPC 2.0 stdio server (`rattledoc mcp`).
 //! Compatible with Claude Desktop, Claude Code (`claude mcp add`), Cursor, Windsurf, and Antigravity.
 
-use crate::invoice::{build_invoice_from_json, build_statement_from_json};
+use crate::invoice::{build_invoice_from_json, build_report_from_json, build_statement_from_json};
 use crate::json::{escape_json, parse_json, JsonValue};
 use crate::media::{base64_encode, BrandKit};
 use crate::pptx::render_pptx_native;
@@ -15,7 +15,7 @@ use std::path::Path;
 use std::process::Command;
 
 const SERVER_NAME: &str = "rattledoc";
-const SERVER_VERSION: &str = "2.1.0";
+const SERVER_VERSION: &str = "2.2.0";
 const PROTOCOL_VERSION: &str = "2024-11-05";
 
 const TOOLS_SCHEMA_JSON: &str = r#"[
@@ -170,6 +170,56 @@ const TOOLS_SCHEMA_JSON: &str = r#"[
     }
   },
   {
+    "name": "render_report",
+    "description": "Generate a polished executive/operational PDF report directly from structured JSON (title, KPIs, sections with body, bullets, GFM task lists, tables, bar/hbar/line/pie charts, progress bars, timelines, callouts, images, QR codes, and signatures) — zero custom markup needed.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "description": "Report title" },
+        "subtitle": { "type": "string" },
+        "badge": { "type": "string", "description": "Optional uppercase badge pill e.g. BOARD PACK or Q4 REVIEW" },
+        "author": { "type": "string" },
+        "date": { "type": "string" },
+        "theme": { "type": "string", "description": "slate, ocean, forest, warm, or dark" },
+        "page": { "type": "string", "description": "a4, a4-landscape, letter, letter-landscape, 16x9, square" },
+        "watermark": { "type": "string" },
+        "font_path": { "type": "string" },
+        "kpis": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "label": { "type": "string" },
+              "value": { "type": "string" },
+              "delta": { "type": "string" },
+              "tone": { "type": "string", "enum": ["up", "down", "neutral"] }
+            }
+          }
+        },
+        "sections": {
+          "type": "array",
+          "description": "Ordered report sections with heading, body, bullets, tasks, table, chart (bar/hbar/line/pie), progress, timeline, callout, image, or qr",
+          "items": { "type": "object" }
+        },
+        "signatories": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": { "type": "string" },
+              "role": { "type": "string" },
+              "date": { "type": "string" }
+            }
+          }
+        },
+        "output_path": { "type": "string" },
+        "save_rdoc_path": { "type": "string" },
+        "preview": { "type": "boolean", "description": "If true, also return a rendered PNG image of Page 1 inline" }
+      },
+      "required": ["title"]
+    }
+  },
+  {
     "name": "open_in_studio",
     "description": "Save a .rdoc document to disk and open it in the native RattleDoc desktop studio app for human visual polish.",
     "inputSchema": {
@@ -248,31 +298,33 @@ fn try_open_path(path: &str) {
     }
 }
 
-const RDOC_SYNTAX_GUIDE: &str = r#"# RattleDoc v2.1 `.rdoc` Syntax Reference
+const RDOC_SYNTAX_GUIDE: &str = r#"# RattleDoc v2.2 `.rdoc` & GFM Syntax Reference
 
 ## Frontmatter (`---` ... `---`)
 - `mode`: `report` | `deck` | `invoice`
 - `page`: `a4` | `a4-landscape` | `letter` | `letter-landscape` | `16x9` | `square` (or custom `width:` + `height:` in pt)
 - `theme`: `slate` | `ocean` | `forest` | `warm` | `dark`
 - Palette hex overrides: `primary`, `accent`, `bg`, `surface`, `text`, `muted`, `border`
-- `font`: `/path/to/AnyFont.ttf` (Google Fonts, FreeSans, Noto Sans Devanagari/Hindi, CJK)
-- `watermark`: diagonal translucent watermark text (`PAID`, `DRAFT`, `CONFIDENTIAL`)
+- `font`: `/path/to/AnyFont.ttf` (subsetted automatically — Google Fonts, DejaVuSans for Arabic/Hebrew RTL, FreeSans for Devanagari/Hindi, ipag for Japanese CJK)
+- `watermark`: auto-fitted diagonal translucent watermark text (`PAID`, `DRAFT`, `CONFIDENTIAL`)
 - `title`, `subtitle`, `author`, `date`, `header`, `footer` (supports `{page}` and `{pages}`)
 
-## Blocks
+## Standard Markdown (GFM) & Rich Blocks
 - `===` slide / page break, `---` horizontal rule, `# / ## / ###` headings, `[Label](https://...)` clickable links
+- Inline: `***bold italic***`, `**bold**`, `*italic*`, `` `code` ``, backslash escapes (`\*`, `\|`, `\\`)
+- GFM pipe tables (`| Col1 | Col2 |\n| :--- | ---: |`), `> blockquotes`, and `- [x]` / `- [ ]` vector checkboxes
 - `:::cover` (`badge:`, `title:`, `subtitle:`, `meta:`)
 - `:::kpi` (`Label | Value | Delta | up|down|neutral`)
-- `:::table` (`align: l,c,r`, pipe-separated header + rows)
-- `:::chart bar` / `:::chart hbar` (`title:`, `unit:`, `Label | Value | #HEX`)
+- `:::table` (`align: l,c,r`, pipe-separated header + rows; auto-shrinks wide 6–12+ column tables)
+- `:::chart bar|hbar|line|pie` (`title:`, `unit:`, `Label | Value | #HEX`)
 - `:::progress` (`title:`, `Label | Value | Max | RightLabelOrHex`)
 - `:::timeline` (`title:`, `Date | Milestone | Detail`)
 - `:::signature` (`Name | Role | Date` — 1 or 2 lines for single/dual column)
-- `:::image` (`src:` path or data URI, `width:`, `height:`, `align: left|center|right`, `caption:`) or Markdown `![caption](path)`
-- `:::qr` (`data:` URL or UPI URI, `size:`, `align:`, `caption:`)
+- `:::image` (`src:` PNG/1-16bit/Adam7/RGB/CMYK JPEG or data URI, `width:`, `height:`, `align:`, `caption:`) or `![caption](path)`
+- `:::qr` (`data:` up to 666 bytes v1–v20 ECC-M, `size:`, `align:`, `caption:`)
 - `:::callout info|warn|success|quote` (`title:` + body)
-- `:::columns 2` / `:::columns 3` with `:::col` separator
-- `:::invoice` + `:::totals` (or use `render_invoice` / `render_statement` JSON tools for deterministic arithmetic)
+- `:::columns 2` / `:::columns 3` with `:::col` separator (paginates cleanly across multiple pages!)
+- Structured JSON tools (zero custom syntax): `render_invoice` (exact i128 GST & Credit Notes), `render_statement`, and `render_report`
 "#;
 
 fn tool_ok(text: &str) -> String {
@@ -506,6 +558,42 @@ fn call_tool(name: &str, args: &JsonValue) -> String {
                 tool_ok_with_preview(&meta, &computed.rdoc, &kit, want_preview)
             }
         }
+        "render_report" => {
+            let computed = match build_report_from_json(args) {
+                Ok(c) => c,
+                Err(e) => return tool_err(e),
+            };
+            let kit = extract_brand_kit(args);
+            let want_preview = args.get("preview").and_then(|v| v.as_bool()).unwrap_or(false);
+            let (pdf_bytes, ms) = render_pdf_native(&computed.rdoc, &kit);
+            if let Some(rdoc_path) = args.get("save_rdoc_path").and_then(|v| v.as_str()).filter(|s| !s.is_empty()) {
+                let _ = write_file_creating_dirs(rdoc_path, computed.rdoc.as_bytes());
+            }
+            if let Some(path) = args.get("output_path").and_then(|v| v.as_str()).filter(|s| !s.is_empty()) {
+                if let Err(e) = write_file_creating_dirs(path, &pdf_bytes) {
+                    return tool_err(&e);
+                }
+                let meta = format!(
+                    r#"{{"ok":true,"output_path":"{}","size_bytes":{},"elapsed_ms":{:.2},"title":"{}","sections":{}}}"#,
+                    escape_json(path),
+                    pdf_bytes.len(),
+                    ms,
+                    escape_json(&computed.title),
+                    computed.section_count
+                );
+                tool_ok_with_preview(&meta, &computed.rdoc, &kit, want_preview)
+            } else {
+                let meta = format!(
+                    r#"{{"ok":true,"size_bytes":{},"elapsed_ms":{:.2},"title":"{}","sections":{},"pdf_base64":"{}"}}"#,
+                    pdf_bytes.len(),
+                    ms,
+                    escape_json(&computed.title),
+                    computed.section_count,
+                    base64_encode(&pdf_bytes)
+                );
+                tool_ok_with_preview(&meta, &computed.rdoc, &kit, want_preview)
+            }
+        }
         "open_in_studio" => {
             let rdoc = args.get("rdoc").and_then(|v| v.as_str()).unwrap_or("");
             let path = args.get("file_path").and_then(|v| v.as_str()).unwrap_or("");
@@ -527,7 +615,7 @@ fn call_tool(name: &str, args: &JsonValue) -> String {
 
 fn resources_list_json() -> String {
     let mut items = Vec::with_capacity(TEMPLATES.len() + 1);
-    items.push(r#"{"uri":"rattledoc://syntax","name":"RattleDoc v2.1 Syntax Reference","description":"Complete .rdoc markup, blocks, TrueType font, image, QR, and watermark reference","mimeType":"text/markdown"}"#.to_string());
+    items.push(r#"{"uri":"rattledoc://syntax","name":"RattleDoc v2.2 Syntax Reference","description":"Complete .rdoc + GFM markup, bar/hbar/line/pie charts, subsetted TrueType fonts, RTL/CJK, images, QR v1-v20, and structured JSON report/invoice reference","mimeType":"text/markdown"}"#.to_string());
     for t in TEMPLATES {
         items.push(format!(
             r#"{{"uri":"rattledoc://templates/{}","name":"{}","description":"{} ({})","mimeType":"text/plain"}}"#,

@@ -9,7 +9,7 @@ use crate::cursor::{
 use crate::invoice::{layout_invoice_header, layout_totals_box};
 use crate::rich::{layout_media_slot, layout_progress, layout_signature, layout_timeline};
 use crate::table::layout_table;
-use crate::text::{draw_wrapped_line, draw_wrapped_text, wrap_spans};
+use crate::text::{draw_wrapped_line, draw_wrapped_text, wrap_spans, wrap_spans_skip4};
 
 fn layout_divider(ctx: &mut LayoutCtx) {
     let sp_before: u32 = if ctx.cursor_y > ctx.content_top { 500 } else { 0 };
@@ -64,7 +64,7 @@ fn layout_heading(
     let head_h = text_h + underline_h;
     let keep_with_next = head_h + sp_after + 2 * body_line_h(ctx.base_fs);
 
-    if !deck && !ctx.in_column && ctx.cursor_y > ctx.content_top {
+    if !deck && ctx.cursor_y > ctx.content_top {
         if ctx.cursor_y + sp_before + keep_with_next > ctx.content_bottom {
             ctx.break_page();
         }
@@ -129,7 +129,7 @@ fn layout_paragraph(ctx: &mut LayoutCtx, doc: &Document, spans_start: u32, spans
 
     let deck = is_deck(ctx.mode);
     // Paragraph orphan guard: never leave a 1-line orphan at bottom of page.
-    if !deck && !ctx.in_column && total_lines >= 2 && ctx.cursor_y > ctx.content_top {
+    if !deck && total_lines >= 2 && ctx.cursor_y > ctx.content_top {
         if ctx.cursor_y + 2 * lh > ctx.content_bottom {
             ctx.break_page();
         }
@@ -139,7 +139,7 @@ fn layout_paragraph(ctx: &mut LayoutCtx, doc: &Document, spans_start: u32, spans
     while pos < total_lines {
         let rem_lines = total_lines - pos;
         let mut fit = (ctx.remaining_h() / max_u32(lh, 1)) as usize;
-        if deck || ctx.in_column {
+        if deck {
             if fit > 0 {
                 emit_paragraph_lines(ctx, doc, &wt, pos, min_usize(fit, rem_lines), lh, fs);
             }
@@ -164,6 +164,27 @@ fn layout_paragraph(ctx: &mut LayoutCtx, doc: &Document, spans_start: u32, spans
         }
     }
     ctx.advance_y(if deck { 850 } else { 700 });
+}
+
+/// Checks if a bullet list item starts with `[x]`/`[X]` (2) or `[ ]` (1) GFM task prefix.
+fn detect_task_prefix(doc: &Document, sr: model::SpanRange) -> u8 {
+    if sr.len == 0 || (sr.start as usize) >= doc.spans.len() {
+        return 0;
+    }
+    let sp = doc.spans[sr.start as usize];
+    if sp.is_code {
+        return 0;
+    }
+    let b = doc.text.slice(sp.text);
+    if b.len() >= 4 && b[0] == b'[' && b[2] == b']' && b[3] == b' ' {
+        if b[1] == b'x' || b[1] == b'X' {
+            return 2;
+        }
+        if b[1] == b' ' {
+            return 1;
+        }
+    }
+    0
 }
 
 fn layout_list(
@@ -197,16 +218,21 @@ fn layout_list(
     let mut i: usize = 0;
     while i < count {
         let sr = doc.list_items[st + i];
-        let wt = wrap_spans(doc, sr.start, sr.len, text_w, fs, false, FontId::Sans);
+        let task_kind: u8 = if numbered { 0 } else { detect_task_prefix(doc, sr) };
+        let wt = if task_kind > 0 {
+            wrap_spans_skip4(doc, sr.start, sr.len, text_w, fs, false, FontId::Sans)
+        } else {
+            wrap_spans(doc, sr.start, sr.len, text_w, fs, false, FontId::Sans)
+        };
         let lc = wt.line_count();
         if lc > 0 {
             let item_h = (lc as u32) * lh;
             let min_need = if lc >= 2 { 2 * lh } else { lh };
-            if !deck && !ctx.in_column && ctx.cursor_y > ctx.content_top {
+            if !deck && ctx.cursor_y > ctx.content_top {
                 if ctx.cursor_y + min_need > ctx.content_bottom {
                     ctx.break_page();
                 }
-            } else if (deck || ctx.in_column) && ctx.cursor_y + lh > ctx.content_bottom {
+            } else if deck && ctx.cursor_y + lh > ctx.content_bottom {
                 break;
             }
 
@@ -217,6 +243,24 @@ fn layout_list(
                 nbuf.push(b'.');
                 let base = y0 + metrics::baseline_offset_cpt(FontId::SansBold, fs, lh);
                 ctx.emit_text(ctx.region_x, base, FontId::SansBold, fs, ctx.theme.accent, nbuf.as_slice());
+            } else if task_kind > 0 {
+                let bsz = clamp_u32(pct_of(fs, 88), 700, 1150);
+                let bx = ctx.region_x + 150;
+                let by = y0 + sub_sat_u32(lh, bsz) / 2;
+                if task_kind == 2 {
+                    ctx.emit_fill_rounded(bx, by, bsz, bsz, 180, ctx.theme.success, 255);
+                    let x1 = bx + pct_of(bsz, 22);
+                    let y1 = by + pct_of(bsz, 54);
+                    let x2 = bx + pct_of(bsz, 42);
+                    let y2 = by + pct_of(bsz, 74);
+                    let x3 = bx + pct_of(bsz, 78);
+                    let y3 = by + pct_of(bsz, 28);
+                    ctx.emit_line(x1, y1, x2, y2, 110, model::Rgb::WHITE);
+                    ctx.emit_line(x2, y2, x3, y3, 110, model::Rgb::WHITE);
+                } else {
+                    ctx.emit_fill_rounded(bx, by, bsz, bsz, 180, ctx.theme.bg, 255);
+                    ctx.emit_stroke_rounded(bx, by, bsz, bsz, 180, 90, ctx.theme.muted);
+                }
             } else {
                 let rad = clamp_u32(fs / 6, 150, 260);
                 let cx = ctx.region_x + min_u32(520, indent / 2);
@@ -224,7 +268,7 @@ fn layout_list(
                 ctx.emit_circle(cx, cy, rad, ctx.theme.accent);
             }
 
-            if !deck && !ctx.in_column && y0 + item_h > ctx.content_bottom {
+            if !deck && y0 + item_h > ctx.content_bottom {
                 let mut k: usize = 0;
                 while k < lc {
                     if ctx.cursor_y + lh > ctx.content_bottom && ctx.cursor_y > ctx.content_top {
@@ -368,7 +412,9 @@ fn layout_columns(ctx: &mut LayoutCtx, doc: &Document, cols_start: u32, cols_len
     let saved_x = ctx.region_x;
     let saved_w = ctx.region_w;
     let saved_in_col = ctx.in_column;
+    let start_page = ctx.cur_page;
     let start_y = ctx.cursor_y;
+    let mut max_end_page = start_page;
     let mut max_end_y = start_y;
 
     ctx.in_column = true;
@@ -378,6 +424,7 @@ fn layout_columns(ctx: &mut LayoutCtx, doc: &Document, cols_start: u32, cols_len
         let cw = base_w + if (c as u32) < rem { 1 } else { 0 };
         ctx.region_x = cx;
         ctx.region_w = cw;
+        ctx.cur_page = start_page;
         ctx.cursor_y = start_y;
 
         let spec = doc.col_specs[st + c];
@@ -389,7 +436,8 @@ fn layout_columns(ctx: &mut LayoutCtx, doc: &Document, cols_start: u32, cols_len
             layout_leaf_block(ctx, doc, doc.col_blocks[bi], bi == b_st);
             bi += 1;
         }
-        if ctx.cursor_y > max_end_y {
+        if ctx.cur_page > max_end_page || (ctx.cur_page == max_end_page && ctx.cursor_y > max_end_y) {
+            max_end_page = ctx.cur_page;
             max_end_y = ctx.cursor_y;
         }
         cx += cw + gutter;
@@ -399,6 +447,7 @@ fn layout_columns(ctx: &mut LayoutCtx, doc: &Document, cols_start: u32, cols_len
     ctx.region_x = saved_x;
     ctx.region_w = saved_w;
     ctx.in_column = saved_in_col;
+    ctx.cur_page = max_end_page;
     ctx.cursor_y = min_u32(max_end_y + 300, ctx.content_bottom);
 }
 

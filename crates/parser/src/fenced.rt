@@ -5,9 +5,9 @@ use model::{
 };
 use crate::inline::parse_inline_spans;
 use crate::util::{
-    ByteRange, append_bytes, eq_bytes, eq_ci, find_byte_from, is_fence_line, next_line,
-    parse_hex_rgb, parse_u32_strict, split_key_val, split_pipes_4, starts_with_ci, trim_bounds,
-    trim_slice,
+    ByteRange, append_bytes, eq_bytes, eq_ci, find_byte_from, find_pipe_outside_code,
+    is_fence_line, next_line, parse_hex_rgb, parse_u32_strict, split_key_val, split_pipes_4,
+    starts_with, starts_with_ci, trim_bounds, trim_slice,
 };
 
 pub fn emit_block(doc: &mut Document, to_col: bool, b: Block) {
@@ -158,7 +158,7 @@ fn parse_align_list(val: &[u8], out: &mut Vec<Align>) {
     }
 }
 
-fn is_md_sep_row(line: &[u8]) -> bool {
+pub fn is_md_sep_row(line: &[u8]) -> bool {
     let mut has_dash = false;
     let mut i: usize = 0;
     while i < line.len() {
@@ -176,6 +176,8 @@ fn is_md_sep_row(line: &[u8]) -> bool {
 fn strip_outer_pipes(t: &[u8]) -> &[u8] {
     if t.len() >= 2 && t[0] == b'|' && t[t.len() - 1] == b'|' {
         &t[1..t.len() - 1]
+    } else if t.len() >= 1 && t[0] == b'|' {
+        &t[1..t.len()]
     } else {
         t
     }
@@ -185,7 +187,7 @@ fn collect_pipe_cells(line: &[u8], out: &mut Vec<ByteRange>) {
     let mut cur: usize = 0;
     let len = line.len();
     while out.len() < 32 {
-        let pipe = find_byte_from(line, cur, b'|');
+        let pipe = find_pipe_outside_code(line, cur);
         let tr = trim_bounds(&line[cur..pipe]);
         out.push(ByteRange {
             start: cur + tr.start,
@@ -195,6 +197,27 @@ fn collect_pipe_cells(line: &[u8], out: &mut Vec<ByteRange>) {
             break;
         }
         cur = pipe + 1;
+    }
+}
+
+fn parse_md_sep_aligns(sep_line: &[u8], out: &mut Vec<Align>) {
+    let inner = strip_outer_pipes(sep_line);
+    let mut cells: Vec<ByteRange> = Vec::new();
+    collect_pipe_cells(inner, &mut cells);
+    let mut i: usize = 0;
+    while i < cells.len() && out.len() < 32 {
+        let r = cells[i];
+        let seg = &inner[r.start..r.end];
+        let left_c = seg.len() > 0 && seg[0] == b':';
+        let right_c = seg.len() > 0 && seg[seg.len() - 1] == b':';
+        if left_c && right_c {
+            out.push(Align::Center);
+        } else if right_c {
+            out.push(Align::Right);
+        } else {
+            out.push(Align::Left);
+        }
+        i += 1;
     }
 }
 
@@ -251,7 +274,12 @@ pub fn parse_table(doc: &mut Document, input: &[u8], start: usize, to_col: bool)
             cur = ls.next;
             continue;
         }
-        if find_byte_from(t, 0, b'|') < t.len() && !is_md_sep_row(t) {
+        if is_md_sep_row(t) && raw_aligns.len() == 0 {
+            parse_md_sep_aligns(t, &mut raw_aligns);
+            cur = ls.next;
+            continue;
+        }
+        if find_pipe_outside_code(t, 0) < t.len() && !is_md_sep_row(t) {
             let inner = strip_outer_pipes(t);
             cells_buf.truncate(0);
             collect_pipe_cells(inner, &mut cells_buf);
@@ -287,6 +315,107 @@ pub fn parse_table(doc: &mut Document, input: &[u8], start: usize, to_col: bool)
                 cells_start,
                 aligns_start,
                 aligns_len: cols,
+            },
+        );
+    }
+    cur
+}
+
+/// Parses a standard GitHub-Flavored Markdown table (`| A | B |\n|---|---|\n| 1 | 2 |`).
+pub fn parse_gfm_table(doc: &mut Document, input: &[u8], start: usize, to_col: bool) -> usize {
+    let cells_start = doc.table_cells.len() as u32;
+    let mut raw_aligns: Vec<Align> = Vec::new();
+    let mut cells_buf: Vec<ByteRange> = Vec::new();
+    let mut cols: u32 = 0;
+    let mut rows: u32 = 0;
+    let mut cur = start;
+
+    while cur < input.len() {
+        let ls = next_line(input, cur);
+        let t = trim_slice(&input[ls.start..ls.end]);
+        if t.len() == 0 || is_fence_line(t) || find_pipe_outside_code(t, 0) >= t.len() {
+            break;
+        }
+        if is_md_sep_row(t) {
+            if raw_aligns.len() == 0 {
+                parse_md_sep_aligns(t, &mut raw_aligns);
+            }
+            cur = ls.next;
+            continue;
+        }
+        let inner = strip_outer_pipes(t);
+        cells_buf.truncate(0);
+        collect_pipe_cells(inner, &mut cells_buf);
+        if cells_buf.len() == 0 {
+            break;
+        }
+        if cols == 0 {
+            cols = cells_buf.len() as u32;
+        }
+        push_table_row(doc, inner, cells_buf.as_slice(), cols as usize, rows == 0);
+        rows += 1;
+        cur = ls.next;
+    }
+
+    if cols > 0 && rows > 0 {
+        let aligns_start = doc.table_aligns.len() as u32;
+        let mut i: usize = 0;
+        while i < cols as usize {
+            let al = if i < raw_aligns.len() {
+                raw_aligns[i]
+            } else {
+                Align::Left
+            };
+            doc.table_aligns.push(al);
+            i += 1;
+        }
+        emit_block(
+            doc,
+            to_col,
+            Block::Table {
+                cols,
+                rows,
+                cells_start,
+                aligns_start,
+                aligns_len: cols,
+            },
+        );
+    }
+    cur
+}
+
+/// Parses consecutive Markdown blockquote lines (`> ...`) into a styled `CalloutKind::Quote`.
+pub fn parse_blockquote(doc: &mut Document, input: &[u8], start: usize, to_col: bool) -> usize {
+    let mut body: Vec<u8> = Vec::new();
+    let mut cur = start;
+    while cur < input.len() {
+        let ls = next_line(input, cur);
+        let t = trim_slice(&input[ls.start..ls.end]);
+        if starts_with(t, b"> ") {
+            let rest = trim_slice(&t[2..t.len()]);
+            if rest.len() > 0 {
+                if body.len() > 0 {
+                    body.push(b' ');
+                }
+                append_bytes(&mut body, rest);
+            }
+            cur = ls.next;
+        } else if eq_bytes(t, b">") {
+            cur = ls.next;
+        } else {
+            break;
+        }
+    }
+    let sr = parse_inline_spans(doc, body.as_slice(), FontId::SansItalic);
+    if sr.len > 0 {
+        emit_block(
+            doc,
+            to_col,
+            Block::Callout {
+                kind: CalloutKind::Quote,
+                title: TextSlice::EMPTY,
+                spans_start: sr.start,
+                spans_len: sr.len,
             },
         );
     }

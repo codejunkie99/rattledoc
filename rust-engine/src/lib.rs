@@ -13,6 +13,8 @@ pub mod pptx;
 pub mod qr;
 pub mod rt_core;
 pub mod server;
+pub mod shaper;
 pub mod templates;
 pub mod ttf_pdf;
+pub mod ttf_subset;
 pub mod zip;

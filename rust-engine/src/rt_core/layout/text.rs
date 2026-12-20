@@ -244,7 +244,8 @@ impl WrapBuilder {
 
         let mut pos: usize = 0;
         while pos < bytes.len() {
-            if bytes[pos] == b' ' {
+            let b = bytes[pos];
+            if b == b' ' {
                 self.commit_cluster(doc);
                 while pos < bytes.len() && bytes[pos] == b' ' {
                     pos += 1;
@@ -252,9 +253,30 @@ impl WrapBuilder {
                 if (self.runs.len() as u32) > self.cur_start {
                     self.pending_space = true;
                 }
+            } else if !sp.is_code && ((b >= 0xE3 && b <= 0xE9) || b == 0xEF) && pos + 3 <= bytes.len() {
+                self.commit_cluster(doc);
+                let cjk_slice = TextSlice::new(sp.text.start + pos as u32, 3);
+                let cjk_w = crate::rt_core::metrics::measure_text_cpt(font, doc.text.slice(cjk_slice), span_fs);
+                self.push_cluster_atom(ClusterAtom {
+                    font,
+                    text: cjk_slice,
+                    is_code: false,
+                    width_cpt: cjk_w,
+                    span_fs,
+                });
+                self.commit_cluster(doc);
+                pos += 3;
             } else {
                 let word_start = pos;
                 while pos < bytes.len() && bytes[pos] != b' ' {
+                    let cur_b = bytes[pos];
+                    if !sp.is_code
+                        && pos > word_start
+                        && ((cur_b >= 0xE3 && cur_b <= 0xE9) || cur_b == 0xEF)
+                        && pos + 3 <= bytes.len()
+                    {
+                        break;
+                    }
                     pos += 1;
                 }
                 let word_slice = TextSlice::new(sp.text.start + word_start as u32, (pos - word_start) as u32);
@@ -296,6 +318,32 @@ pub fn wrap_spans(
     let mut i = st;
     while i < end {
         wb.add_span(doc, doc.spans[i], force_font, forced_font);
+        i += 1;
+    }
+    wb.finish(doc)
+}
+
+pub fn wrap_spans_skip4(
+    doc: &Document,
+    spans_start: u32,
+    spans_len: u32,
+    max_w: u32,
+    font_size: u32,
+    force_font: bool,
+    forced_font: FontId,
+) -> WrappedText {
+    let mut wb = WrapBuilder::new(max_w, font_size);
+    let total = doc.spans.len();
+    let st = min_usize(spans_start as usize, total);
+    let end = min_usize(st + spans_len as usize, total);
+    let mut i = st;
+    while i < end {
+        let mut sp = doc.spans[i];
+        if i == st && sp.text.len >= 4 {
+            sp.text.start += 4;
+            sp.text.len -= 4;
+        }
+        wb.add_span(doc, sp, force_font, forced_font);
         i += 1;
     }
     wb.finish(doc)

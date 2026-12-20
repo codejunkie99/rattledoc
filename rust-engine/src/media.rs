@@ -151,26 +151,47 @@ pub fn apply_brand_kit(rdoc: &str, kit: &BrandKit) -> String {
 }
 
 /// Converts markdown links `[Label](https://...)` into clean `Label` text while preserving
-/// extracted URLs so the PDF emitter can attach real clickable `/Annot /Link` annotations.
+/// extracted URLs (including URLs with balanced parentheses like `path_(v2)`) and ignoring `![img](...)`.
 pub fn preprocess_markdown_links(rdoc: &str) -> (String, Vec<(String, String)>) {
     let mut out = String::with_capacity(rdoc.len());
     let mut links = Vec::new();
     let bytes = rdoc.as_bytes();
     let mut i = 0usize;
     while i < bytes.len() {
-        if bytes[i] == b'[' {
+        // Leave Markdown images `![alt](src)` untouched for `img_embed`
+        if bytes[i] == b'!' && i + 1 < bytes.len() && bytes[i + 1] == b'[' {
+            out.push('!');
+            i += 1;
+            continue;
+        }
+        if bytes[i] == b'[' && (i == 0 || bytes[i - 1] != b'!') {
             if let Some(rel_close) = rdoc[i + 1..].find("](") {
                 let label_end = i + 1 + rel_close;
                 let url_start = label_end + 2;
-                if let Some(rel_paren) = rdoc[url_start..].find(')') {
-                    let url_end = url_start + rel_paren;
-                    let label = &rdoc[i + 1..label_end];
-                    let url = &rdoc[url_start..url_end];
-                    if !label.contains('\n') && (url.starts_with("http://") || url.starts_with("https://") || url.starts_with("mailto:")) {
-                        out.push_str(label);
-                        links.push((label.to_string(), url.to_string()));
-                        i = url_end + 1;
-                        continue;
+                let label = &rdoc[i + 1..label_end];
+                if !label.contains('\n') && !label.contains('[') {
+                    // Scan URL balancing nested parentheses `(v2)`
+                    let mut depth = 1usize;
+                    let mut j = url_start;
+                    while j < bytes.len() && depth > 0 {
+                        match bytes[j] {
+                            b'\n' | b'\r' => break,
+                            b'(' => depth += 1,
+                            b')' => depth -= 1,
+                            _ => {}
+                        }
+                        if depth > 0 {
+                            j += 1;
+                        }
+                    }
+                    if depth == 0 && j > url_start {
+                        let url = &rdoc[url_start..j];
+                        if url.starts_with("http://") || url.starts_with("https://") || url.starts_with("mailto:") {
+                            out.push_str(label);
+                            links.push((label.to_string(), url.to_string()));
+                            i = j + 1;
+                            continue;
+                        }
                     }
                 }
             }
@@ -186,6 +207,8 @@ pub fn preprocess_markdown_links(rdoc: &str) -> (String, Vec<(String, String)>) 
 pub struct JpegLogo {
     pub width: u32,
     pub height: u32,
+    /// Number of color components from SOF (`1` = Gray, `3` = RGB/YCbCr, `4` = CMYK/YCCK).
+    pub components: u8,
     pub raw: Vec<u8>,
 }
 
@@ -217,14 +240,16 @@ pub fn parse_jpeg(data: &[u8]) -> Option<JpegLogo> {
         if seg_len < 2 || i + seg_len > data.len() {
             break;
         }
-        // SOF0 / SOF1 / SOF2 markers carry image dimensions
-        if matches!(marker, 0xC0 | 0xC1 | 0xC2) && seg_len >= 7 {
+        // SOF0 / SOF1 / SOF2 markers carry precision, height, width, and component count
+        if matches!(marker, 0xC0 | 0xC1 | 0xC2) && seg_len >= 8 {
             let h = u16::from_be_bytes([data[i + 3], data[i + 4]]) as u32;
             let w = u16::from_be_bytes([data[i + 5], data[i + 6]]) as u32;
-            if w > 0 && h > 0 && w <= 4096 && h <= 4096 {
+            let comps = data[i + 7];
+            if w > 0 && h > 0 && w <= 8192 && h <= 8192 && matches!(comps, 1 | 3 | 4) {
                 return Some(JpegLogo {
                     width: w,
                     height: h,
+                    components: comps,
                     raw: data.to_vec(),
                 });
             }

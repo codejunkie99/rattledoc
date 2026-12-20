@@ -62,6 +62,8 @@ pub enum CalloutKind {
 pub enum ChartKind {
     Bar,
     HBar,
+    Line,
+    Pie,
 }
 
 #[derive(Clone, Copy)]

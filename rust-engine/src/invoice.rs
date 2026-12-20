@@ -1,9 +1,11 @@
 //! Deterministic structured JSON -> `.rdoc` compilers for AI agents, billing, and fintech:
-//! 1. `build_invoice_from_json`: Indian GST (CGST+SGST / IGST, HSN/SAC, GSTIN, Indian lakh/crore
-//!    formatting, native `₹`, amount in words, automatic scannable UPI payment QR, authorized signatory,
-//!    and watermark) + international USD/EUR/GBP/JPY invoices.
-//! 2. `build_statement_from_json`: Account / Billing Statement with deterministic running ledger
+//! 1. `build_invoice_from_json`: Exact `i128` fixed-point Indian GST (CGST+SGST / IGST, HSN/SAC,
+//!    GSTIN, Indian lakh/crore formatting, native `₹`, amount in words, automatic scannable UPI
+//!    payment QR, authorized signatory, watermark) + Credit Notes + international USD/EUR/GBP/JPY.
+//! 2. `build_statement_from_json`: Account / Billing Statement with exact `i128` running ledger
 //!    balances, opening/closing totals, credits/debits, and KPI summary cards.
+//! 3. `build_report_from_json`: Executive / Board Report JSON compiler supporting KPIs, sections,
+//!    tables, bar/hbar/line/pie charts, progress bars, timelines, callouts, images, QR & signatures.
 
 use crate::json::JsonValue;
 
@@ -15,6 +17,7 @@ pub struct ComputedInvoice {
     pub total: f64,
     pub currency_code: String,
     pub line_count: usize,
+    pub is_credit_note: bool,
 }
 
 pub struct ComputedStatement {
@@ -25,6 +28,41 @@ pub struct ComputedStatement {
     pub closing_balance: f64,
     pub currency_code: String,
     pub tx_count: usize,
+}
+
+pub struct ComputedReport {
+    pub rdoc: String,
+    pub title: String,
+    pub section_count: usize,
+}
+
+/// Exact half-up integer division for signed fixed-point arithmetic (`den > 0`).
+fn div_round_half_up(num: i128, den: i128) -> i128 {
+    if num >= 0 {
+        (num + den / 2) / den
+    } else {
+        -((-num + den / 2) / den)
+    }
+}
+
+/// Converts a JSON float into exact integer minor units (cents/paise).
+fn to_cents(val: f64) -> i128 {
+    if !val.is_finite() {
+        return 0;
+    }
+    (val * 100.0).round() as i128
+}
+
+/// Converts a JSON float into 1/10,000th units for exact `qty * unit_price` and percentage math.
+fn to_ten_thousandths(val: f64) -> i128 {
+    if !val.is_finite() {
+        return 0;
+    }
+    (val * 10_000.0).round() as i128
+}
+
+fn cents_to_f64(c: i128) -> f64 {
+    (c as f64) / 100.0
 }
 
 fn currency_prefix(code_or_sym: &str) -> (&'static str, &'static str) {
@@ -38,13 +76,13 @@ fn currency_prefix(code_or_sym: &str) -> (&'static str, &'static str) {
     }
 }
 
-/// Formats numbers using Indian lakh/crore grouping (`1,51,335.00`) for INR and 3-digit grouping otherwise.
-fn format_money(prefix: &str, curr_code: &str, amount: f64) -> String {
-    let neg = amount < 0.0;
-    let abs = amount.abs();
-    let total_cents = (abs * 100.0).round() as u64;
-    let whole = total_cents / 100;
-    let cents = total_cents % 100;
+/// Formats exact integer minor units (`cents: i128`) using Indian lakh/crore grouping
+/// (`1,51,335.00`) for INR and 3-digit grouping otherwise. Zero IEEE-754 drift.
+fn format_money_cents(prefix: &str, curr_code: &str, cents: i128) -> String {
+    let neg = cents < 0;
+    let abs_cents = cents.unsigned_abs();
+    let whole = abs_cents / 100;
+    let rem = abs_cents % 100;
     let whole_s = whole.to_string();
     let grouped = if curr_code == "INR" && whole_s.len() > 3 {
         let split = whole_s.len() - 3;
@@ -70,9 +108,9 @@ fn format_money(prefix: &str, curr_code: &str, amount: f64) -> String {
         rev.chars().rev().collect()
     };
     if neg {
-        format!("-{prefix}{grouped}.{cents:02}")
+        format!("-{prefix}{grouped}.{rem:02}")
     } else {
-        format!("{prefix}{grouped}.{cents:02}")
+        format!("{prefix}{grouped}.{rem:02}")
     }
 }
 
@@ -108,9 +146,10 @@ fn words_under_1000(n: u64) -> String {
     }
 }
 
-/// Converts INR amounts into standard Indian GST legal wording (Crore / Lakh / Thousand / Paise).
-fn amount_in_words_inr(amount: f64) -> String {
-    let total_paise = (amount.abs() * 100.0).round() as u64;
+/// Converts exact integer INR paise into Indian GST legal wording (Crore / Lakh / Thousand / Paise).
+fn amount_in_words_inr_cents(cents: i128) -> String {
+    let neg = cents < 0;
+    let total_paise = cents.unsigned_abs() as u64;
     let rupees = total_paise / 100;
     let paise = total_paise % 100;
     let mut parts = Vec::new();
@@ -124,7 +163,11 @@ fn amount_in_words_inr(amount: f64) -> String {
     if rem > 0 || parts.is_empty() {
         parts.push(if rupees == 0 { "Zero".to_string() } else { words_under_1000(rem) });
     }
-    let mut out = format!("INR {} ", parts.join(" "));
+    let mut out = if neg {
+        format!("INR Credit of {} ", parts.join(" "))
+    } else {
+        format!("INR {} ", parts.join(" "))
+    };
     if paise > 0 {
         out.push_str(&format!("and {} Paise ", words_under_100(paise)));
     }
@@ -156,13 +199,15 @@ fn clean_cell(s: &str) -> String {
     s.replace('|', "/").replace('\n', " ").trim().to_string()
 }
 
-/// Build a complete, compliant `.rdoc` invoice from a structured JSON object.
+/// Build a complete, compliant `.rdoc` invoice (or Credit Note) from a structured JSON object
+/// using exact `i128` fixed-point integer arithmetic (zero penny drift).
 pub fn build_invoice_from_json(v: &JsonValue) -> Result<ComputedInvoice, &'static str> {
     let number = v
         .get("invoice_number")
         .or_else(|| v.get("number"))
         .and_then(|x| x.as_str())
         .unwrap_or("INV-2026-001");
+    let doc_type = v.get("type").and_then(|x| x.as_str()).unwrap_or("");
     let issued = v.get("issued").and_then(|x| x.as_str()).unwrap_or("2026-12-20");
     let due = v.get("due").and_then(|x| x.as_str()).unwrap_or("2027-01-19");
     let terms = v.get("terms").and_then(|x| x.as_str()).unwrap_or("Net 30");
@@ -215,7 +260,7 @@ pub fn build_invoice_from_json(v: &JsonValue) -> Result<ComputedInvoice, &'stati
             .unwrap_or(false)
     });
 
-    let mut subtotal = 0.0f64;
+    let mut subtotal_cents: i128 = 0;
     let mut table_rows = Vec::with_capacity(items_arr.len());
     for item in items_arr {
         let desc = item
@@ -235,32 +280,40 @@ pub fn build_invoice_from_json(v: &JsonValue) -> Result<ComputedInvoice, &'stati
             .or_else(|| item.get("price"))
             .and_then(|x| x.as_f64())
             .unwrap_or(0.0);
-        let line_total = qty * unit_price;
-        subtotal += line_total;
+        // Exact i128 fixed-point product: (qty * 10^4) * (unit_price * 10^4) / 10^6 -> exact cents
+        let q4 = to_ten_thousandths(qty);
+        let p4 = to_ten_thousandths(unit_price);
+        let line_cents = div_round_half_up(q4 * p4, 1_000_000);
+        let unit_cents = div_round_half_up(p4, 100);
+        subtotal_cents += line_cents;
         if has_hsn {
             table_rows.push(format!(
                 "{} | {} | {} | {} | {}",
                 clean_cell(desc),
                 clean_cell(hsn),
                 format_qty(qty),
-                format_money(prefix, curr_code, unit_price),
-                format_money(prefix, curr_code, line_total)
+                format_money_cents(prefix, curr_code, unit_cents),
+                format_money_cents(prefix, curr_code, line_cents)
             ));
         } else {
             table_rows.push(format!(
                 "{} | {} | {} | {}",
                 clean_cell(desc),
                 format_qty(qty),
-                format_money(prefix, curr_code, unit_price),
-                format_money(prefix, curr_code, line_total)
+                format_money_cents(prefix, curr_code, unit_cents),
+                format_money_cents(prefix, curr_code, line_cents)
             ));
         }
     }
 
-    let discount_amount = subtotal * (discount_pct / 100.0);
-    let taxable = (subtotal - discount_amount).max(0.0);
-    let tax_amount = taxable * (tax_pct / 100.0);
-    let total = taxable + tax_amount;
+    // Exact i128 percentage math — preserves negative credit notes instead of clamping to zero!
+    let disc_bps = to_ten_thousandths(discount_pct); // 100.00% = 1_000_000
+    let discount_cents = div_round_half_up(subtotal_cents * disc_bps, 1_000_000);
+    let taxable_cents = subtotal_cents - discount_cents;
+    let tax_bps = to_ten_thousandths(tax_pct);
+    let tax_cents = div_round_half_up(taxable_cents * tax_bps, 1_000_000);
+    let total_cents = taxable_cents + tax_cents;
+    let is_credit_note = doc_type.eq_ignore_ascii_case("credit_note") || total_cents < 0;
 
     let mut from_full = from.to_string();
     if !gstin.is_empty() {
@@ -274,7 +327,13 @@ pub fn build_invoice_from_json(v: &JsonValue) -> Result<ComputedInvoice, &'stati
         to_full.push_str(&format!("; Place of Supply: {place_of_supply}"));
     }
 
-    let doc_title = if !gstin.is_empty() || curr_code == "INR" && tax_pct > 0.0 {
+    let doc_title = if is_credit_note {
+        if !gstin.is_empty() || (curr_code == "INR" && tax_pct > 0.0) {
+            "GST CREDIT NOTE"
+        } else {
+            "CREDIT NOTE"
+        }
+    } else if !gstin.is_empty() || (curr_code == "INR" && tax_pct > 0.0) {
         "TAX INVOICE"
     } else {
         "INVOICE"
@@ -283,7 +342,10 @@ pub fn build_invoice_from_json(v: &JsonValue) -> Result<ComputedInvoice, &'stati
         .get("footer")
         .and_then(|x| x.as_str())
         .map(|s| s.to_string())
-        .unwrap_or_else(|| format!("Invoice {number} · Generated by RattleDoc · Page {{page}} of {{pages}}"));
+        .unwrap_or_else(|| {
+            let kind_lbl = if is_credit_note { "Credit Note" } else { "Invoice" };
+            format!("{kind_lbl} {number} · Generated by RattleDoc · Page {{page}} of {{pages}}")
+        });
 
     let mut rdoc = String::with_capacity(1536);
     rdoc.push_str(&format!(
@@ -326,23 +388,27 @@ pub fn build_invoice_from_json(v: &JsonValue) -> Result<ComputedInvoice, &'stati
                 && gstin[..2].eq_ignore_ascii_case(&buyer_gstin[..2])));
 
     rdoc.push_str(":::totals\n");
-    rdoc.push_str(&format!("Subtotal | {}\n", format_money(prefix, curr_code, subtotal)));
+    rdoc.push_str(&format!(
+        "Subtotal | {}\n",
+        format_money_cents(prefix, curr_code, subtotal_cents)
+    ));
     if discount_pct > 0.0 {
         rdoc.push_str(&format!(
             "Discount ({discount_pct:.1}%) | {}\n",
-            format_money(prefix, curr_code, -discount_amount)
+            format_money_cents(prefix, curr_code, -discount_cents)
         ));
     }
     if split_intra_gst {
         let half_pct = tax_pct * 0.5;
-        let half_tax = tax_amount * 0.5;
+        let half_tax_cents = div_round_half_up(tax_cents, 2);
+        let other_half_cents = tax_cents - half_tax_cents;
         rdoc.push_str(&format!(
             "CGST ({half_pct:.1}%) | {}\n",
-            format_money(prefix, curr_code, half_tax)
+            format_money_cents(prefix, curr_code, half_tax_cents)
         ));
         rdoc.push_str(&format!(
             "SGST ({half_pct:.1}%) | {}\n",
-            format_money(prefix, curr_code, tax_amount - half_tax)
+            format_money_cents(prefix, curr_code, other_half_cents)
         ));
     } else if tax_pct > 0.0 {
         let eff_label = if gst_mode.eq_ignore_ascii_case("inter") {
@@ -352,27 +418,33 @@ pub fn build_invoice_from_json(v: &JsonValue) -> Result<ComputedInvoice, &'stati
         };
         rdoc.push_str(&format!(
             "{eff_label} ({tax_pct:.1}%) | {}\n",
-            format_money(prefix, curr_code, tax_amount)
+            format_money_cents(prefix, curr_code, tax_cents)
         ));
     }
+    let grand_label = if is_credit_note {
+        format!("Total Credit ({curr_code})")
+    } else {
+        format!("Total Due ({curr_code})")
+    };
     rdoc.push_str(&format!(
-        "Total Due ({curr_code}) | {}\n",
-        format_money(prefix, curr_code, total)
+        "{grand_label} | {}\n",
+        format_money_cents(prefix, curr_code, total_cents)
     ));
     rdoc.push_str(":::\n");
 
     if curr_code == "INR" {
         rdoc.push_str(&format!(
             "\n**Amount in Words:** {}\n",
-            amount_in_words_inr(total)
+            amount_in_words_inr_cents(total_cents)
         ));
     }
 
     let mut callout_parts = Vec::new();
-    if !upi_id.is_empty() {
+    let show_upi_qr = !upi_id.is_empty() && total_cents > 0;
+    if show_upi_qr {
         callout_parts.push(format!(
             "Scan QR or pay via UPI ID: {upi_id} (Ref: {number} · Amount: {})",
-            format_money(prefix, curr_code, total)
+            format_money_cents(prefix, curr_code, total_cents)
         ));
     }
     if !bank_details.is_empty() {
@@ -382,13 +454,13 @@ pub fn build_invoice_from_json(v: &JsonValue) -> Result<ComputedInvoice, &'stati
         callout_parts.push(notes.to_string());
     }
 
-    if !upi_id.is_empty() {
+    if show_upi_qr {
         let payee_name = from.split(';').next().unwrap_or("Merchant").trim();
         let upi_uri = format!(
             "upi://pay?pa={}&pn={}&am={:.2}&cu={}&tn={}",
             url_encode_upi(upi_id),
             url_encode_upi(payee_name),
-            total,
+            cents_to_f64(total_cents),
             curr_code,
             url_encode_upi(number)
         );
@@ -401,11 +473,19 @@ pub fn build_invoice_from_json(v: &JsonValue) -> Result<ComputedInvoice, &'stati
         rdoc.push_str(&format!("data: {upi_uri}\n"));
         rdoc.push_str("size: 102\n");
         rdoc.push_str("align: right\n");
-        rdoc.push_str(&format!("caption: Scan to pay {} via UPI\n", format_money(prefix, curr_code, total)));
+        rdoc.push_str(&format!(
+            "caption: Scan to pay {} via UPI\n",
+            format_money_cents(prefix, curr_code, total_cents)
+        ));
         rdoc.push_str(":::\n");
         rdoc.push_str(":::\n");
     } else if !callout_parts.is_empty() {
-        rdoc.push_str("\n:::callout info\ntitle: Payment Instructions\n");
+        let box_title = if is_credit_note {
+            "Credit Note Details"
+        } else {
+            "Payment Instructions"
+        };
+        rdoc.push_str(&format!("\n:::callout info\ntitle: {box_title}\n"));
         rdoc.push_str(&callout_parts.join(" · "));
         rdoc.push_str("\n:::\n");
     }
@@ -413,18 +493,24 @@ pub fn build_invoice_from_json(v: &JsonValue) -> Result<ComputedInvoice, &'stati
     if !signatory.is_empty() {
         let seller_name = from.split(';').next().unwrap_or("Authorized Signatory").trim();
         rdoc.push_str("\n:::signature\n");
-        rdoc.push_str(&format!("{} | Authorized Signatory ({}) | Date: {}\n", clean_cell(signatory), clean_cell(seller_name), issued));
+        rdoc.push_str(&format!(
+            "{} | Authorized Signatory ({}) | Date: {}\n",
+            clean_cell(signatory),
+            clean_cell(seller_name),
+            issued
+        ));
         rdoc.push_str(":::\n");
     }
 
     Ok(ComputedInvoice {
         rdoc,
-        subtotal,
-        discount_amount,
-        tax_amount,
-        total,
+        subtotal: cents_to_f64(subtotal_cents),
+        discount_amount: cents_to_f64(discount_cents),
+        tax_amount: cents_to_f64(tax_cents),
+        total: cents_to_f64(total_cents),
         currency_code: curr_code.to_string(),
         line_count: table_rows.len(),
+        is_credit_note,
     })
 }
 
@@ -432,7 +518,7 @@ fn it_get_sac(item: &JsonValue) -> Option<&JsonValue> {
     item.get("sac")
 }
 
-/// Build a deterministic Account / Billing Statement PDF from structured JSON (fintech & billing).
+/// Build a deterministic Account / Billing Statement PDF from structured JSON using exact `i128` cents.
 pub fn build_statement_from_json(v: &JsonValue) -> Result<ComputedStatement, &'static str> {
     let title = v.get("title").and_then(|x| x.as_str()).unwrap_or("Account Statement");
     let issuer = v.get("issuer").and_then(|x| x.as_str()).unwrap_or("Mercury Treasury Services");
@@ -444,29 +530,37 @@ pub fn build_statement_from_json(v: &JsonValue) -> Result<ComputedStatement, &'s
     let watermark = v.get("watermark").and_then(|x| x.as_str()).unwrap_or("");
     let curr_in = v.get("currency").and_then(|x| x.as_str()).unwrap_or("USD");
     let (prefix, curr_code) = currency_prefix(curr_in);
-    let opening_balance = v.get("opening_balance").and_then(|x| x.as_f64()).unwrap_or(0.0);
+    let opening_cents = to_cents(v.get("opening_balance").and_then(|x| x.as_f64()).unwrap_or(0.0));
 
     let tx_arr = v
         .get("transactions")
         .and_then(|x| x.as_array())
         .ok_or("statement JSON requires 'transactions' array")?;
 
-    let mut running = opening_balance;
-    let mut total_debits = 0.0f64;
-    let mut total_credits = 0.0f64;
+    let mut running_cents = opening_cents;
+    let mut total_debits_cents: i128 = 0;
+    let mut total_credits_cents: i128 = 0;
     let mut rows = Vec::with_capacity(tx_arr.len());
 
     for tx in tx_arr {
         let date = tx.get("date").and_then(|x| x.as_str()).unwrap_or("—");
         let desc = tx.get("description").and_then(|x| x.as_str()).unwrap_or("Transaction");
         let reference = tx.get("reference").and_then(|x| x.as_str()).unwrap_or("—");
-        let debit = tx.get("debit").and_then(|x| x.as_f64()).unwrap_or(0.0).max(0.0);
-        let credit = tx.get("credit").and_then(|x| x.as_f64()).unwrap_or(0.0).max(0.0);
-        total_debits += debit;
-        total_credits += credit;
-        running = running + credit - debit;
-        let debit_s = if debit > 0.0 { format_money(prefix, curr_code, debit) } else { "—".to_string() };
-        let credit_s = if credit > 0.0 { format_money(prefix, curr_code, credit) } else { "—".to_string() };
+        let debit_cents = to_cents(tx.get("debit").and_then(|x| x.as_f64()).unwrap_or(0.0)).max(0);
+        let credit_cents = to_cents(tx.get("credit").and_then(|x| x.as_f64()).unwrap_or(0.0)).max(0);
+        total_debits_cents += debit_cents;
+        total_credits_cents += credit_cents;
+        running_cents = running_cents + credit_cents - debit_cents;
+        let debit_s = if debit_cents > 0 {
+            format_money_cents(prefix, curr_code, debit_cents)
+        } else {
+            "—".to_string()
+        };
+        let credit_s = if credit_cents > 0 {
+            format_money_cents(prefix, curr_code, credit_cents)
+        } else {
+            "—".to_string()
+        };
         rows.push(format!(
             "{} | {} ({}) | {} | {} | {}",
             clean_cell(date),
@@ -474,13 +568,13 @@ pub fn build_statement_from_json(v: &JsonValue) -> Result<ComputedStatement, &'s
             clean_cell(reference),
             debit_s,
             credit_s,
-            format_money(prefix, curr_code, running)
+            format_money_cents(prefix, curr_code, running_cents)
         ));
     }
 
-    let closing_balance = running;
-    let net_change = closing_balance - opening_balance;
-    let net_tone = if net_change >= 0.0 { "up" } else { "down" };
+    let closing_cents = running_cents;
+    let net_change_cents = closing_cents - opening_cents;
+    let net_tone = if net_change_cents >= 0 { "up" } else { "down" };
 
     let mut rdoc = String::with_capacity(2048);
     rdoc.push_str(&format!(
@@ -506,13 +600,22 @@ pub fn build_statement_from_json(v: &JsonValue) -> Result<ComputedStatement, &'s
     ));
 
     rdoc.push_str(":::kpi\n");
-    rdoc.push_str(&format!("Opening Balance | {} | Start of Period | neutral\n", format_money(prefix, curr_code, opening_balance)));
-    rdoc.push_str(&format!("Total Credits | {} | Inflows | up\n", format_money(prefix, curr_code, total_credits)));
-    rdoc.push_str(&format!("Total Debits | {} | Outflows | down\n", format_money(prefix, curr_code, total_debits)));
+    rdoc.push_str(&format!(
+        "Opening Balance | {} | Start of Period | neutral\n",
+        format_money_cents(prefix, curr_code, opening_cents)
+    ));
+    rdoc.push_str(&format!(
+        "Total Credits | {} | Inflows | up\n",
+        format_money_cents(prefix, curr_code, total_credits_cents)
+    ));
+    rdoc.push_str(&format!(
+        "Total Debits | {} | Outflows | down\n",
+        format_money_cents(prefix, curr_code, total_debits_cents)
+    ));
     rdoc.push_str(&format!(
         "Closing Balance | {} | Net {} | {}\n",
-        format_money(prefix, curr_code, closing_balance),
-        format_money(prefix, curr_code, net_change),
+        format_money_cents(prefix, curr_code, closing_cents),
+        format_money_cents(prefix, curr_code, net_change_cents),
         net_tone
     ));
     rdoc.push_str(":::\n\n");
@@ -527,22 +630,290 @@ pub fn build_statement_from_json(v: &JsonValue) -> Result<ComputedStatement, &'s
 
     rdoc.push_str(":::callout info\ntitle: Reconciliation Notice\n");
     rdoc.push_str(&format!(
-        "Deterministic ledger computed across {} posted entries ({}). Closing balance verified as {} ({}).",
+        "Deterministic exact-integer ledger computed across {} posted entries ({}). Closing balance verified as {} ({}).",
         rows.len(),
         clean_cell(period),
-        format_money(prefix, curr_code, closing_balance),
+        format_money_cents(prefix, curr_code, closing_cents),
         curr_code
     ));
     rdoc.push_str("\n:::\n");
 
     Ok(ComputedStatement {
         rdoc,
-        opening_balance,
-        total_debits,
-        total_credits,
-        closing_balance,
+        opening_balance: cents_to_f64(opening_cents),
+        total_debits: cents_to_f64(total_debits_cents),
+        total_credits: cents_to_f64(total_credits_cents),
+        closing_balance: cents_to_f64(closing_cents),
         currency_code: curr_code.to_string(),
         tx_count: rows.len(),
+    })
+}
+
+/// Build a full executive / operational report `.rdoc` directly from structured JSON so AI agents
+/// never have to write custom `.rdoc` syntax unless they want to.
+pub fn build_report_from_json(v: &JsonValue) -> Result<ComputedReport, &'static str> {
+    let title = v
+        .get("title")
+        .and_then(|x| x.as_str())
+        .filter(|s| !s.trim().is_empty())
+        .ok_or("report JSON requires non-empty 'title'")?;
+    let subtitle = v.get("subtitle").and_then(|x| x.as_str()).unwrap_or("");
+    let badge = v.get("badge").and_then(|x| x.as_str()).unwrap_or("");
+    let author = v.get("author").and_then(|x| x.as_str()).unwrap_or("");
+    let date = v.get("date").and_then(|x| x.as_str()).unwrap_or("");
+    let theme = v.get("theme").and_then(|x| x.as_str()).unwrap_or("slate");
+    let page = v.get("page").and_then(|x| x.as_str()).unwrap_or("a4");
+    let watermark = v.get("watermark").and_then(|x| x.as_str()).unwrap_or("");
+    let header = v.get("header").and_then(|x| x.as_str()).unwrap_or(title);
+    let footer = v
+        .get("footer")
+        .and_then(|x| x.as_str())
+        .map(String::from)
+        .unwrap_or_else(|| format!("{} · Page {{page}} of {{pages}}", clean_cell(title)));
+
+    let mut rdoc = String::with_capacity(4096);
+    rdoc.push_str(&format!(
+        "---\nmode: report\npage: {page}\ntheme: {theme}\ntitle: {}\nheader: {}\nfooter: {}\n",
+        clean_cell(title),
+        clean_cell(header),
+        clean_cell(&footer)
+    ));
+    if !watermark.is_empty() {
+        rdoc.push_str(&format!("watermark: {}\n", clean_cell(watermark)));
+    }
+    rdoc.push_str("---\n\n");
+
+    // Cover banner if badge or subtitle provided, else H1
+    if !badge.is_empty() || !subtitle.is_empty() {
+        rdoc.push_str(":::cover\n");
+        if !badge.is_empty() {
+            rdoc.push_str(&format!("badge: {}\n", clean_cell(badge)));
+        }
+        rdoc.push_str(&format!("title: {}\n", clean_cell(title)));
+        if !subtitle.is_empty() {
+            rdoc.push_str(&format!("subtitle: {}\n", clean_cell(subtitle)));
+        }
+        let mut meta_parts = Vec::new();
+        if !author.is_empty() { meta_parts.push(clean_cell(author)); }
+        if !date.is_empty() { meta_parts.push(clean_cell(date)); }
+        if !meta_parts.is_empty() {
+            rdoc.push_str(&format!("meta: {}\n", meta_parts.join(" · ")));
+        }
+        rdoc.push_str(":::\n\n");
+    } else {
+        rdoc.push_str(&format!("# {}\n\n", clean_cell(title)));
+    }
+
+    // Optional top-level KPI row
+    if let Some(kpis) = v.get("kpis").and_then(|x| x.as_array()) {
+        if !kpis.is_empty() {
+            rdoc.push_str(":::kpi\n");
+            for k in kpis.iter().take(4) {
+                let lbl = k.get("label").and_then(|x| x.as_str()).unwrap_or("Metric");
+                let val = k.get("value").and_then(|x| x.as_str()).unwrap_or("0");
+                let delta = k.get("delta").and_then(|x| x.as_str()).unwrap_or("");
+                let tone = k.get("tone").and_then(|x| x.as_str()).unwrap_or("neutral");
+                rdoc.push_str(&format!(
+                    "{} | {} | {} | {}\n",
+                    clean_cell(lbl),
+                    clean_cell(val),
+                    clean_cell(delta),
+                    clean_cell(tone)
+                ));
+            }
+            rdoc.push_str(":::\n\n");
+        }
+    }
+
+    let mut section_count = 0usize;
+    if let Some(sections) = v.get("sections").and_then(|x| x.as_array()) {
+        for sec in sections {
+            section_count += 1;
+            if let Some(h) = sec.get("heading").and_then(|x| x.as_str()).filter(|s| !s.trim().is_empty()) {
+                rdoc.push_str(&format!("## {}\n\n", clean_cell(h)));
+            }
+            if let Some(body) = sec.get("body").and_then(|x| x.as_str()).filter(|s| !s.trim().is_empty()) {
+                rdoc.push_str(body.trim());
+                rdoc.push_str("\n\n");
+            }
+            if let Some(bullets) = sec.get("bullets").and_then(|x| x.as_array()) {
+                for b in bullets {
+                    if let Some(s) = b.as_str() {
+                        rdoc.push_str(&format!("- {}\n", s.trim()));
+                    }
+                }
+                rdoc.push('\n');
+            }
+            if let Some(tasks) = sec.get("tasks").and_then(|x| x.as_array()) {
+                for t in tasks {
+                    let done = t.get("done").and_then(|x| x.as_bool()).unwrap_or(false);
+                    let txt = t.get("text").and_then(|x| x.as_str()).unwrap_or("");
+                    if !txt.is_empty() {
+                        rdoc.push_str(&format!("- [{}] {}\n", if done { "x" } else { " " }, txt.trim()));
+                    }
+                }
+                rdoc.push('\n');
+            }
+            if let Some(tbl) = sec.get("table") {
+                if let Some(headers) = tbl.get("headers").and_then(|x| x.as_array()) {
+                    if !headers.is_empty() {
+                        rdoc.push_str(":::table\n");
+                        if let Some(align) = tbl.get("align").and_then(|x| x.as_str()) {
+                            rdoc.push_str(&format!("align: {}\n", clean_cell(align)));
+                        }
+                        let hdr_s: Vec<String> = headers
+                            .iter()
+                            .map(|h| clean_cell(h.as_str().unwrap_or("")))
+                            .collect();
+                        rdoc.push_str(&hdr_s.join(" | "));
+                        rdoc.push('\n');
+                        if let Some(rows) = tbl.get("rows").and_then(|x| x.as_array()) {
+                            for row in rows {
+                                if let Some(cells) = row.as_array() {
+                                    let cs: Vec<String> = cells
+                                        .iter()
+                                        .map(|c| {
+                                            if let Some(s) = c.as_str() {
+                                                clean_cell(s)
+                                            } else if let Some(n) = c.as_f64() {
+                                                format_qty(n)
+                                            } else {
+                                                String::new()
+                                            }
+                                        })
+                                        .collect();
+                                    rdoc.push_str(&cs.join(" | "));
+                                    rdoc.push('\n');
+                                }
+                            }
+                        }
+                        rdoc.push_str(":::\n\n");
+                    }
+                }
+            }
+            if let Some(ch) = sec.get("chart") {
+                let kind = ch.get("kind").and_then(|x| x.as_str()).unwrap_or("bar");
+                rdoc.push_str(&format!(":::chart {}\n", clean_cell(kind)));
+                if let Some(ct) = ch.get("title").and_then(|x| x.as_str()) {
+                    rdoc.push_str(&format!("title: {}\n", clean_cell(ct)));
+                }
+                if let Some(u) = ch.get("unit").and_then(|x| x.as_str()) {
+                    rdoc.push_str(&format!("unit: {}\n", clean_cell(u)));
+                }
+                if let Some(items) = ch.get("items").and_then(|x| x.as_array()) {
+                    for it in items {
+                        let lbl = it.get("label").and_then(|x| x.as_str()).unwrap_or("");
+                        let val = it.get("value").and_then(|x| x.as_f64()).unwrap_or(0.0).max(0.0).round() as u64;
+                        if let Some(col) = it.get("color").and_then(|x| x.as_str()).filter(|s| !s.is_empty()) {
+                            rdoc.push_str(&format!("{} | {} | {}\n", clean_cell(lbl), val, clean_cell(col)));
+                        } else {
+                            rdoc.push_str(&format!("{} | {}\n", clean_cell(lbl), val));
+                        }
+                    }
+                }
+                rdoc.push_str(":::\n\n");
+            }
+            if let Some(pr) = sec.get("progress") {
+                rdoc.push_str(":::progress\n");
+                if let Some(pt) = pr.get("title").and_then(|x| x.as_str()) {
+                    rdoc.push_str(&format!("title: {}\n", clean_cell(pt)));
+                }
+                if let Some(items) = pr.get("items").and_then(|x| x.as_array()) {
+                    for it in items {
+                        let lbl = it.get("label").and_then(|x| x.as_str()).unwrap_or("");
+                        let val = it.get("value").and_then(|x| x.as_f64()).unwrap_or(0.0).max(0.0).round() as u64;
+                        let max = it.get("max").and_then(|x| x.as_f64()).unwrap_or(100.0).max(1.0).round() as u64;
+                        let right = it.get("right").and_then(|x| x.as_str()).unwrap_or("");
+                        if !right.is_empty() {
+                            rdoc.push_str(&format!("{} | {} | {} | {}\n", clean_cell(lbl), val, max, clean_cell(right)));
+                        } else {
+                            rdoc.push_str(&format!("{} | {} | {}\n", clean_cell(lbl), val, max));
+                        }
+                    }
+                }
+                rdoc.push_str(":::\n\n");
+            }
+            if let Some(tl) = sec.get("timeline") {
+                rdoc.push_str(":::timeline\n");
+                if let Some(tt) = tl.get("title").and_then(|x| x.as_str()) {
+                    rdoc.push_str(&format!("title: {}\n", clean_cell(tt)));
+                }
+                if let Some(items) = tl.get("items").and_then(|x| x.as_array()) {
+                    for it in items {
+                        let d = it.get("date").and_then(|x| x.as_str()).unwrap_or("");
+                        let t = it.get("title").and_then(|x| x.as_str()).unwrap_or("");
+                        let det = it.get("detail").and_then(|x| x.as_str()).unwrap_or("");
+                        rdoc.push_str(&format!("{} | {} | {}\n", clean_cell(d), clean_cell(t), clean_cell(det)));
+                    }
+                }
+                rdoc.push_str(":::\n\n");
+            }
+            if let Some(co) = sec.get("callout") {
+                let kind = co.get("kind").and_then(|x| x.as_str()).unwrap_or("info");
+                let ct = co.get("title").and_then(|x| x.as_str()).unwrap_or("");
+                let cb = co.get("body").and_then(|x| x.as_str()).unwrap_or("");
+                rdoc.push_str(&format!(":::callout {}\n", clean_cell(kind)));
+                if !ct.is_empty() {
+                    rdoc.push_str(&format!("title: {}\n", clean_cell(ct)));
+                }
+                rdoc.push_str(cb.trim());
+                rdoc.push_str("\n:::\n\n");
+            }
+            if let Some(img) = sec.get("image") {
+                if let Some(src) = img.get("src").and_then(|x| x.as_str()).filter(|s| !s.is_empty()) {
+                    rdoc.push_str(":::image\n");
+                    rdoc.push_str(&format!("src: {src}\n"));
+                    if let Some(w) = img.get("width").and_then(|x| x.as_f64()) {
+                        rdoc.push_str(&format!("width: {}\n", w.round() as u32));
+                    }
+                    if let Some(h) = img.get("height").and_then(|x| x.as_f64()) {
+                        rdoc.push_str(&format!("height: {}\n", h.round() as u32));
+                    }
+                    if let Some(al) = img.get("align").and_then(|x| x.as_str()) {
+                        rdoc.push_str(&format!("align: {}\n", clean_cell(al)));
+                    }
+                    if let Some(cap) = img.get("caption").and_then(|x| x.as_str()) {
+                        rdoc.push_str(&format!("caption: {}\n", clean_cell(cap)));
+                    }
+                    rdoc.push_str(":::\n\n");
+                }
+            }
+            if let Some(qr) = sec.get("qr") {
+                if let Some(data) = qr.get("data").and_then(|x| x.as_str()).filter(|s| !s.is_empty()) {
+                    rdoc.push_str(":::qr\n");
+                    rdoc.push_str(&format!("data: {data}\n"));
+                    if let Some(sz) = qr.get("size").and_then(|x| x.as_f64()) {
+                        rdoc.push_str(&format!("size: {}\n", sz.round() as u32));
+                    }
+                    if let Some(al) = qr.get("align").and_then(|x| x.as_str()) {
+                        rdoc.push_str(&format!("align: {}\n", clean_cell(al)));
+                    }
+                    if let Some(cap) = qr.get("caption").and_then(|x| x.as_str()) {
+                        rdoc.push_str(&format!("caption: {}\n", clean_cell(cap)));
+                    }
+                    rdoc.push_str(":::\n\n");
+                }
+            }
+        }
+    }
+
+    if let Some(sigs) = v.get("signatories").and_then(|x| x.as_array()) {
+        if !sigs.is_empty() {
+            rdoc.push_str(":::signature\n");
+            for s in sigs.iter().take(2) {
+                let n = s.get("name").and_then(|x| x.as_str()).unwrap_or("");
+                let r = s.get("role").and_then(|x| x.as_str()).unwrap_or("");
+                let d = s.get("date").and_then(|x| x.as_str()).unwrap_or(date);
+                rdoc.push_str(&format!("{} | {} | {}\n", clean_cell(n), clean_cell(r), clean_cell(d)));
+            }
+            rdoc.push_str(":::\n");
+        }
+    }
+
+    Ok(ComputedReport {
+        rdoc,
+        title: title.to_string(),
+        section_count,
     })
 }
 
@@ -566,15 +937,53 @@ mod tests {
         )
         .unwrap();
         let inv = build_invoice_from_json(&j).unwrap();
-        assert!((inv.subtotal - 135000.0).abs() < 0.01);
-        assert!((inv.discount_amount - 6750.0).abs() < 0.01);
-        assert!((inv.tax_amount - 23085.0).abs() < 0.01);
-        assert!((inv.total - 151335.0).abs() < 0.01);
+        assert!(!inv.is_credit_note);
+        assert!((inv.subtotal - 135000.0).abs() < 0.001);
+        assert!((inv.discount_amount - 6750.0).abs() < 0.001);
+        assert!((inv.tax_amount - 23085.0).abs() < 0.001);
+        assert!((inv.total - 151335.0).abs() < 0.001);
         assert!(inv.rdoc.contains("₹1,51,335.00"));
         assert!(inv.rdoc.contains("CGST (9.0%)"));
         assert!(inv.rdoc.contains("SGST (9.0%)"));
         assert!(inv.rdoc.contains(":::qr"));
         assert!(inv.rdoc.contains("One Lakh Fifty One Thousand Three Hundred Thirty Five Only"));
+    }
+
+    #[test]
+    fn negative_credit_note_preserves_signed_totals_and_skips_upi_qr() {
+        let j = parse_json(
+            r#"{
+              "invoice_number":"CN-2026-042","currency":"USD","tax_pct":10,"upi_id":"pay@co",
+              "items":[
+                {"description":"SLA Credit Refund","qty":1,"unit_price":-500.00},
+                {"description":"Pro-rata Adjustment","qty":1,"unit_price":100.00}
+              ]
+            }"#,
+        )
+        .unwrap();
+        let inv = build_invoice_from_json(&j).unwrap();
+        assert!(inv.is_credit_note);
+        assert!((inv.subtotal - (-400.0)).abs() < 0.001);
+        assert!((inv.tax_amount - (-40.0)).abs() < 0.001);
+        assert!((inv.total - (-440.0)).abs() < 0.001);
+        assert!(inv.rdoc.contains("CREDIT NOTE"));
+        assert!(inv.rdoc.contains("-$440.00"));
+        assert!(!inv.rdoc.contains(":::qr"));
+    }
+
+    #[test]
+    fn exact_i128_prevents_floating_point_penny_drift() {
+        // 0.1 + 0.2 repeated 100 times in naive f64 drifts; i128 stays exact 30.00
+        let mut items = Vec::new();
+        for _ in 0..100 {
+            items.push(r#"{"description":"Micro-fee","qty":1,"unit_price":0.10}"#);
+            items.push(r#"{"description":"Micro-fee 2","qty":1,"unit_price":0.20}"#);
+        }
+        let payload = format!(r#"{{"currency":"USD","items":[{}]}}"#, items.join(","));
+        let j = parse_json(&payload).unwrap();
+        let inv = build_invoice_from_json(&j).unwrap();
+        assert_eq!(inv.total, 30.0);
+        assert!(inv.rdoc.contains("$30.00"));
     }
 
     #[test]
@@ -590,7 +999,28 @@ mod tests {
         )
         .unwrap();
         let st = build_statement_from_json(&j).unwrap();
-        assert!((st.closing_balance - 387500.0).abs() < 0.01);
+        assert!((st.closing_balance - 387500.0).abs() < 0.001);
         assert!(st.rdoc.contains("₹3,87,500.00"));
+    }
+
+    #[test]
+    fn report_json_compiles_charts_tables_and_tasks() {
+        let j = parse_json(
+            r#"{
+              "title":"Q4 Engineering Review","badge":"BOARD PACK","subtitle":"Reliability & Latency",
+              "kpis":[{"label":"p99 Latency","value":"4.1 ms","delta":"-89%","tone":"up"}],
+              "sections":[{
+                "heading":"Throughput Trend",
+                "chart":{"kind":"line","title":"PDFs/sec","items":[{"label":"Q1","value":400},{"label":"Q4","value":1800}]},
+                "tasks":[{"done":true,"text":"TTF subsetting"},{"done":false,"text":"WASM build"}]
+              }]
+            }"#,
+        )
+        .unwrap();
+        let rep = build_report_from_json(&j).unwrap();
+        assert_eq!(rep.section_count, 1);
+        assert!(rep.rdoc.contains(":::chart line"));
+        assert!(rep.rdoc.contains("- [x] TTF subsetting"));
+        assert!(rep.rdoc.contains("- [ ] WASM build"));
     }
 }

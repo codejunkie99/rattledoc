@@ -1,8 +1,10 @@
 //! RattleDoc — Single-Binary PDF 1.4, Retina PNG, OOXML PPTX, REST API & MCP Engine
 //! Core parser & layout authored in Anthropic Rattle (.rt) · Native O3 cross-platform build (zero deps).
 
-use rattledoc::invoice::{build_invoice_from_json, build_statement_from_json};
-use rattledoc::json::parse_json;
+use rattledoc::invoice::{
+    build_invoice_from_json, build_report_from_json, build_statement_from_json,
+};
+use rattledoc::json::{escape_json, parse_json, JsonValue};
 use rattledoc::mcp::{print_mcp_config, run_mcp_stdio};
 use rattledoc::media::BrandKit;
 use rattledoc::pptx::render_pptx_native;
@@ -11,6 +13,8 @@ use rattledoc::templates::{find_template, TEMPLATES};
 use rattledoc::zip::{build_zip, ZipEntry};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Instant;
 
 fn read_input(path: &str) -> Result<(String, Option<PathBuf>), String> {
     if path == "-" {
@@ -64,7 +68,7 @@ fn parse_brand_flags(extra: &[String], base_dir: Option<PathBuf>) -> BrandKit {
 
 fn print_help() {
     println!(
-        r#"RattleDoc 2.1.0 — Embedded TrueType Unicode PDF 1.4, Retina PNG, OOXML PPTX, REST API & MCP Engine
+        r#"RattleDoc 2.2.0 — Subsetting TrueType Unicode PDF 1.4, Retina PNG, OOXML PPTX, REST API & MCP Engine
 Core authored in Anthropic Rattle (.rt) · Zero external dependencies · Native O3 binary
 
 USAGE:
@@ -76,16 +80,23 @@ USAGE:
 
   rattledoc serve [--host 127.0.0.1] [--port 18420] [--open] [--allow-quit]
       Start the multi-threaded REST API (/v1/render/pdf, /v1/render/invoice, /v1/render/statement,
-      /v1/render/pptx, /v1/render/png, /v1/render/zip, /v1/openapi.json, /v1/health)
+      /v1/render/report, /v1/render/batch, /v1/render/pptx, /v1/render/png, /v1/render/zip, /v1/openapi.json)
 
   rattledoc --pdf <in.rdoc|template:ID|-> <out.pdf|-> [--font F.ttf] [--watermark TEXT] [--theme T] [--page P]
-      Render TrueType Unicode PDF 1.4 (native ₹/€/£/¥, custom .ttf, inline PNG/JPEG, vector QR, watermarks)
+      Render subsetted TrueType Unicode PDF 1.4 (GFM tables/quotes/tasks, line/pie/bar charts, ₹/€/£/¥,
+      Arabic/Hebrew RTL, Devanagari, CJK, PNG/CMYK JPEG, vector QR v1-v20, auto-fit watermarks)
 
   rattledoc --invoice-json <in.json|-> <out.pdf|-> [--font F.ttf] [--watermark TEXT]
-      Deterministically calculate GST/tax (CGST+SGST / IGST), HSN/SAC, amount in words & UPI QR invoice PDF
+      Exact i128 GST/international invoice & Credit Note PDF (CGST+SGST/IGST, HSN/SAC, words, UPI QR)
 
   rattledoc --statement-json <in.json|-> <out.pdf|-> [--font F.ttf] [--watermark TEXT]
-      Deterministically compute running ledger balances & render account/billing statement PDF
+      Exact i128 running-balance Account / Billing Statement PDF
+
+  rattledoc --report-json <in.json|-> <out.pdf|-> [--font F.ttf] [--watermark TEXT]
+      Structured JSON Executive Report PDF (KPIs, tables, bar/hbar/line/pie charts, progress, timeline)
+
+  rattledoc --batch-invoices <in.ndjson|in.json|-> <out_dir> [--font F.ttf] [--watermark TEXT]
+      Multi-threaded bulk invoice/credit-note generator (processes NDJSON or JSON array across all CPU cores)
 
   rattledoc --pptx <in.rdoc|template:ID|-> <out.pptx|-> [--theme T] [--page P]
       Render PowerPoint / Google Slides OOXML .pptx deck
@@ -120,7 +131,7 @@ fn main() {
     match args[1].as_str() {
         "--help" | "-h" | "help" => print_help(),
         "--version" | "-V" => {
-            println!("rattledoc 2.1.0 (Rattle .rt core transpiled to native O3 + TrueType Unicode/PNG/JPEG/QR/MCP)");
+            println!("rattledoc 2.2.0 (Rattle .rt core + TTF subsetting + RTL/CJK + i128 billing + batch + MCP)");
         }
         "mcp" => {
             if let Err(e) = run_mcp_stdio() {
@@ -228,6 +239,116 @@ fn main() {
                     Err(e) => { eprintln!("error: {}", e); std::process::exit(1); }
                 },
                 Err(e) => { eprintln!("error: {}", e); std::process::exit(1); }
+            }
+        }
+        "--report-json" if args.len() >= 4 => {
+            match read_input(&args[2]) {
+                Ok((raw_json, base_dir)) => match parse_json(&raw_json).and_then(|v| build_report_from_json(&v)) {
+                    Ok(computed) => {
+                        let kit = parse_brand_flags(&args[4..], base_dir);
+                        let (bytes, _ms) = render_pdf_native(&computed.rdoc, &kit);
+                        if let Err(e) = write_output(&args[3], &bytes) {
+                            eprintln!("error: {}", e);
+                            std::process::exit(1);
+                        }
+                    }
+                    Err(e) => { eprintln!("error: {}", e); std::process::exit(1); }
+                },
+                Err(e) => { eprintln!("error: {}", e); std::process::exit(1); }
+            }
+        }
+        "--batch-invoices" if args.len() >= 4 => {
+            let t0 = Instant::now();
+            let (raw_in, base_dir) = match read_input(&args[2]) {
+                Ok(v) => v,
+                Err(e) => { eprintln!("error: {}", e); std::process::exit(1); }
+            };
+            let kit = parse_brand_flags(&args[4..], base_dir);
+            let out_dir = PathBuf::from(&args[3]);
+            if let Err(e) = std::fs::create_dir_all(&out_dir) {
+                eprintln!("error creating dir '{}': {}", out_dir.display(), e);
+                std::process::exit(1);
+            }
+            // Accept either a JSON array `[...]` or NDJSON (one JSON object per non-empty line)
+            let items: Vec<JsonValue> = if raw_in.trim_start().starts_with('[') {
+                match parse_json(&raw_in) {
+                    Ok(JsonValue::Array(arr)) => arr,
+                    Ok(_) => { eprintln!("error: expected JSON array"); std::process::exit(1); }
+                    Err(e) => { eprintln!("error parsing JSON array: {}", e); std::process::exit(1); }
+                }
+            } else {
+                let mut v = Vec::new();
+                for (ln, line) in raw_in.lines().enumerate() {
+                    let t = line.trim();
+                    if t.is_empty() { continue; }
+                    match parse_json(t) {
+                        Ok(obj) => v.push(obj),
+                        Err(e) => {
+                            eprintln!("error parsing NDJSON line {}: {}", ln + 1, e);
+                            std::process::exit(1);
+                        }
+                    }
+                }
+                v
+            };
+            let count = items.len();
+            let threads = std::thread::available_parallelism()
+                .map(|n| n.get())
+                .unwrap_or(4)
+                .min(count.max(1));
+            let next_idx = AtomicUsize::new(0);
+            let total_bytes = AtomicUsize::new(0);
+            let errors = AtomicUsize::new(0);
+            std::thread::scope(|s| {
+                for _ in 0..threads {
+                    s.spawn(|| loop {
+                        let idx = next_idx.fetch_add(1, Ordering::Relaxed);
+                        if idx >= items.len() { break; }
+                        let inv_json = &items[idx];
+                        match build_invoice_from_json(inv_json) {
+                            Ok(computed) => {
+                                let (pdf, _) = render_pdf_native(&computed.rdoc, &kit);
+                                let raw_num = inv_json
+                                    .get("invoice_number")
+                                    .or_else(|| inv_json.get("number"))
+                                    .and_then(|x| x.as_str())
+                                    .unwrap_or("invoice");
+                                let safe: String = raw_num
+                                    .chars()
+                                    .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' })
+                                    .collect();
+                                let fname = format!("{safe}_{idx:04}.pdf");
+                                total_bytes.fetch_add(pdf.len(), Ordering::Relaxed);
+                                if let Err(e) = std::fs::write(out_dir.join(fname), &pdf) {
+                                    eprintln!("error writing invoice #{idx}: {e}");
+                                    errors.fetch_add(1, Ordering::Relaxed);
+                                }
+                            }
+                            Err(e) => {
+                                eprintln!("error building invoice #{idx}: {e}");
+                                errors.fetch_add(1, Ordering::Relaxed);
+                            }
+                        }
+                    });
+                }
+            });
+            let elapsed_ms = t0.elapsed().as_secs_f64() * 1000.0;
+            let err_cnt = errors.load(Ordering::Relaxed);
+            let ok_cnt = count.saturating_sub(err_cnt);
+            let rate = if elapsed_ms > 0.0 { (ok_cnt as f64) * 1000.0 / elapsed_ms } else { 0.0 };
+            println!(
+                r#"{{"ok":{},"count":{},"errors":{},"threads":{},"elapsed_ms":{:.2},"pdfs_per_sec":{:.1},"total_bytes":{},"out_dir":"{}"}}"#,
+                err_cnt == 0,
+                ok_cnt,
+                err_cnt,
+                threads,
+                elapsed_ms,
+                rate,
+                total_bytes.load(Ordering::Relaxed),
+                escape_json(&args[3])
+            );
+            if err_cnt > 0 {
+                std::process::exit(1);
             }
         }
         "--pptx" if args.len() >= 4 => {

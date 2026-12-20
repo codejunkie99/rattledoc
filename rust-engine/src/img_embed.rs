@@ -1,9 +1,8 @@
 //! Pure-Rust zero-dependency inline PNG + JPEG decoder and rich block preprocessor.
-//! - Decodes PNG (Gray, RGB, Indexed PLTE + tRNS, GrayAlpha, RGBA) via `deflate::zlib_decompress`
-//!   and produces PDF `/FlateDecode` RGB + optional `/SMask` alpha streams AND RGBA pixels for slides.
-//! - Parses JPEG SOF0/SOF2 headers for zero-recompression PDF `/DCTDecode`.
-//! - Rewrites `:::image`, Markdown `![caption](src)`, and `:::qr` blocks into native Rattle
-//!   `:::media` slots so Rattle's layout engine handles pagination, margins, and multi-column flow.
+//! - Decodes ALL standard PNG bit depths (1, 2, 4, 8, 16-bit), ALL color types (Gray, RGB,
+//!   Indexed PLTE + tRNS, GrayAlpha, RGBA), AND both non-interlaced and Adam7 interlaced PNGs!
+//! - Parses Baseline/Progressive Grayscale/RGB/CMYK JPEG headers for zero-recompression PDF `/DCTDecode`.
+//! - Rewrites `:::image`, Markdown `![caption](src)`, and `:::qr` blocks into native Rattle `:::media` slots.
 
 use crate::deflate::{zlib_compress_fast, zlib_decompress};
 use crate::media::{base64_decode, parse_jpeg};
@@ -16,6 +15,7 @@ pub enum DecodedImage {
     Jpeg {
         width: u32,
         height: u32,
+        components: u8,
         raw_jpeg: Vec<u8>,
     },
     Png {
@@ -76,7 +76,122 @@ fn paeth(a: u8, b: u8, c: u8) -> u8 {
     }
 }
 
-/// Decodes a standard 8-bit PNG (non-interlaced; color types 0, 2, 3, 4, 6) into PDF-ready streams + RGBA.
+fn channels_for_color_type(color_type: u8) -> Option<usize> {
+    match color_type {
+        0 => Some(1), // Gray
+        2 => Some(3), // RGB
+        3 => Some(1), // Indexed
+        4 => Some(2), // GrayAlpha
+        6 => Some(4), // RGBA
+        _ => None,
+    }
+}
+
+fn unfilter_pass(
+    raw: &[u8],
+    offset: &mut usize,
+    pass_w: usize,
+    pass_h: usize,
+    bit_depth: u8,
+    channels: usize,
+) -> Option<Vec<u8>> {
+    if pass_w == 0 || pass_h == 0 {
+        return Some(Vec::new());
+    }
+    let bits_per_pixel = (bit_depth as usize) * channels;
+    let stride = (pass_w * bits_per_pixel + 7) / 8;
+    let bpp = (bits_per_pixel + 7) / 8; // filter byte offset (min 1)
+    let needed = pass_h * (stride + 1);
+    if *offset + needed > raw.len() {
+        return None;
+    }
+    let mut out = vec![0u8; pass_h * stride];
+    let mut prev = vec![0u8; stride];
+    let mut cur = vec![0u8; stride];
+    for y in 0..pass_h {
+        let row_off = *offset + y * (stride + 1);
+        let filter = raw[row_off];
+        let src = &raw[row_off + 1..row_off + 1 + stride];
+        for i in 0..stride {
+            let a = if i >= bpp { cur[i - bpp] } else { 0 };
+            let b = prev[i];
+            let c = if i >= bpp { prev[i - bpp] } else { 0 };
+            cur[i] = match filter {
+                0 => src[i],
+                1 => src[i].wrapping_add(a),
+                2 => src[i].wrapping_add(b),
+                3 => src[i].wrapping_add((((a as u16) + (b as u16)) / 2) as u8),
+                4 => src[i].wrapping_add(paeth(a, b, c)),
+                _ => return None,
+            };
+        }
+        out[y * stride..(y + 1) * stride].copy_from_slice(&cur);
+        std::mem::swap(&mut prev, &mut cur);
+    }
+    *offset += needed;
+    Some(out)
+}
+
+fn decode_pixel_from_row(
+    row: &[u8],
+    x: usize,
+    color_type: u8,
+    bit_depth: u8,
+    palette: &[[u8; 3]],
+    trns: &[u8],
+) -> [u8; 4] {
+    match (color_type, bit_depth) {
+        (0, 1 | 2 | 4) => {
+            let bd = bit_depth as usize;
+            let ppb = 8 / bd;
+            let byte = row[x / ppb];
+            let shift = 8 - bd - (x % ppb) * bd;
+            let mask = (1u8 << bd) - 1;
+            let val = (byte >> shift) & mask;
+            let g = ((val as u32) * 255 / (mask as u32)) as u8;
+            [g, g, g, 255]
+        }
+        (0, 8) => {
+            let g = row[x];
+            [g, g, g, 255]
+        }
+        (0, 16) => {
+            let g = row[x * 2];
+            [g, g, g, 255]
+        }
+        (2, 8) => [row[x * 3], row[x * 3 + 1], row[x * 3 + 2], 255],
+        (2, 16) => [row[x * 6], row[x * 6 + 2], row[x * 6 + 4], 255],
+        (3, 1 | 2 | 4) => {
+            let bd = bit_depth as usize;
+            let ppb = 8 / bd;
+            let byte = row[x / ppb];
+            let shift = 8 - bd - (x % ppb) * bd;
+            let idx = ((byte >> shift) & ((1u8 << bd) - 1)) as usize;
+            let c = palette.get(idx).copied().unwrap_or([0, 0, 0]);
+            let a = trns.get(idx).copied().unwrap_or(255);
+            [c[0], c[1], c[2], a]
+        }
+        (3, 8) => {
+            let idx = row[x] as usize;
+            let c = palette.get(idx).copied().unwrap_or([0, 0, 0]);
+            let a = trns.get(idx).copied().unwrap_or(255);
+            [c[0], c[1], c[2], a]
+        }
+        (4, 8) => {
+            let g = row[x * 2];
+            [g, g, g, row[x * 2 + 1]]
+        }
+        (4, 16) => {
+            let g = row[x * 4];
+            [g, g, g, row[x * 4 + 2]]
+        }
+        (6, 8) => [row[x * 4], row[x * 4 + 1], row[x * 4 + 2], row[x * 4 + 3]],
+        (6, 16) => [row[x * 8], row[x * 8 + 2], row[x * 8 + 4], row[x * 8 + 6]],
+        _ => [0, 0, 0, 255],
+    }
+}
+
+/// Decodes ANY standard PNG (bit depths 1/2/4/8/16, color types 0/2/3/4/6, non-interlaced or Adam7 interlaced).
 pub fn decode_png(data: &[u8]) -> Option<DecodedImage> {
     if data.len() < 33 || &data[0..8] != b"\x89PNG\r\n\x1a\n" {
         return None;
@@ -112,116 +227,76 @@ pub fn decode_png(data: &[u8]) -> Option<DecodedImage> {
                     palette.push([rgb[0], rgb[1], rgb[2]]);
                 }
             }
-            b"tRNS" => {
-                trns.extend_from_slice(chunk);
-            }
-            b"IDAT" => {
-                idat.extend_from_slice(chunk);
-            }
+            b"tRNS" => trns.extend_from_slice(chunk),
+            b"IDAT" => idat.extend_from_slice(chunk),
             b"IEND" => break,
             _ => {}
         }
         pos = cstart + len + 4;
     }
 
-    if width == 0 || height == 0 || width > 8192 || height > 8192 || bit_depth != 8 || interlace != 0 {
+    if width == 0 || height == 0 || width > 8192 || height > 8192 || interlace > 1 {
         return None;
     }
-    let bpp: usize = match color_type {
-        0 => 1, // Gray
-        2 => 3, // RGB
-        3 => 1, // Indexed
-        4 => 2, // GrayAlpha
-        6 => 4, // RGBA
-        _ => return None,
-    };
-
+    if !matches!(bit_depth, 1 | 2 | 4 | 8 | 16) {
+        return None;
+    }
+    let channels = channels_for_color_type(color_type)?;
     let raw = zlib_decompress(&idat)?;
-    let stride = (width as usize) * bpp;
-    let expected = (height as usize) * (stride + 1);
-    if raw.len() < expected {
-        return None;
+
+    let w = width as usize;
+    let h = height as usize;
+    let px_count = w * h;
+    let mut rgba = vec![0u8; px_count * 4];
+    let mut off = 0usize;
+
+    if interlace == 0 {
+        let rows = unfilter_pass(&raw, &mut off, w, h, bit_depth, channels)?;
+        let stride = (w * (bit_depth as usize) * channels + 7) / 8;
+        for y in 0..h {
+            let row = &rows[y * stride..(y + 1) * stride];
+            for x in 0..w {
+                let px = decode_pixel_from_row(row, x, color_type, bit_depth, &palette, &trns);
+                let di = (y * w + x) * 4;
+                rgba[di..di + 4].copy_from_slice(&px);
+            }
+        }
+    } else {
+        // Adam7 7-pass interlace decoder
+        const X0: [usize; 7] = [0, 4, 0, 2, 0, 1, 0];
+        const Y0: [usize; 7] = [0, 0, 4, 0, 2, 0, 1];
+        const DX: [usize; 7] = [8, 8, 4, 4, 2, 2, 1];
+        const DY: [usize; 7] = [8, 8, 8, 4, 4, 2, 2];
+        for pass in 0..7 {
+            if w <= X0[pass] || h <= Y0[pass] {
+                continue;
+            }
+            let pw = (w - X0[pass] + DX[pass] - 1) / DX[pass];
+            let ph = (h - Y0[pass] + DY[pass] - 1) / DY[pass];
+            let rows = unfilter_pass(&raw, &mut off, pw, ph, bit_depth, channels)?;
+            let stride = (pw * (bit_depth as usize) * channels + 7) / 8;
+            for py in 0..ph {
+                let row = &rows[py * stride..(py + 1) * stride];
+                let dst_y = Y0[pass] + py * DY[pass];
+                for px_i in 0..pw {
+                    let dst_x = X0[pass] + px_i * DX[pass];
+                    let px = decode_pixel_from_row(row, px_i, color_type, bit_depth, &palette, &trns);
+                    let di = (dst_y * w + dst_x) * 4;
+                    rgba[di..di + 4].copy_from_slice(&px);
+                }
+            }
+        }
     }
 
-    let mut prev = vec![0u8; stride];
-    let mut cur = vec![0u8; stride];
-    let px_count = (width as usize) * (height as usize);
     let mut rgb = Vec::with_capacity(px_count * 3);
     let mut alpha = Vec::with_capacity(px_count);
-    let mut rgba = Vec::with_capacity(px_count * 4);
     let mut has_transparency = false;
-
-    for y in 0..(height as usize) {
-        let row_off = y * (stride + 1);
-        let filter = raw[row_off];
-        let src = &raw[row_off + 1..row_off + 1 + stride];
-        for i in 0..stride {
-            let a = if i >= bpp { cur[i - bpp] } else { 0 };
-            let b = prev[i];
-            let c = if i >= bpp { prev[i - bpp] } else { 0 };
-            cur[i] = match filter {
-                0 => src[i],
-                1 => src[i].wrapping_add(a),
-                2 => src[i].wrapping_add(b),
-                3 => src[i].wrapping_add((((a as u16) + (b as u16)) / 2) as u8),
-                4 => src[i].wrapping_add(paeth(a, b, c)),
-                _ => return None,
-            };
+    for px in rgba.chunks_exact(4) {
+        rgb.extend_from_slice(&px[..3]);
+        alpha.push(px[3]);
+        if px[3] < 255 {
+            has_transparency = true;
         }
-
-        match color_type {
-            0 => {
-                for &g in &cur {
-                    rgb.extend_from_slice(&[g, g, g]);
-                    alpha.push(255);
-                    rgba.extend_from_slice(&[g, g, g, 255]);
-                }
-            }
-            2 => {
-                for px in cur.chunks_exact(3) {
-                    rgb.extend_from_slice(px);
-                    alpha.push(255);
-                    rgba.extend_from_slice(&[px[0], px[1], px[2], 255]);
-                }
-            }
-            3 => {
-                for &idx in &cur {
-                    let c = palette.get(idx as usize).copied().unwrap_or([0, 0, 0]);
-                    let a = trns.get(idx as usize).copied().unwrap_or(255);
-                    if a < 255 {
-                        has_transparency = true;
-                    }
-                    rgb.extend_from_slice(&c);
-                    alpha.push(a);
-                    rgba.extend_from_slice(&[c[0], c[1], c[2], a]);
-                }
-            }
-            4 => {
-                for px in cur.chunks_exact(2) {
-                    let g = px[0];
-                    let a = px[1];
-                    if a < 255 {
-                        has_transparency = true;
-                    }
-                    rgb.extend_from_slice(&[g, g, g]);
-                    alpha.push(a);
-                    rgba.extend_from_slice(&[g, g, g, a]);
-                }
-            }
-            6 => {
-                for px in cur.chunks_exact(4) {
-                    let a = px[3];
-                    if a < 255 {
-                        has_transparency = true;
-                    }
-                    rgb.extend_from_slice(&[px[0], px[1], px[2]]);
-                    alpha.push(a);
-                    rgba.extend_from_slice(px);
-                }
-            }
-            _ => unreachable!(),
-        }
-        std::mem::swap(&mut prev, &mut cur);
     }
 
     let rgb_zlib = zlib_compress_fast(&rgb);
@@ -247,8 +322,9 @@ pub fn decode_image_bytes(bytes: &[u8]) -> Option<DecodedImage> {
     }
     if let Some(j) = parse_jpeg(bytes) {
         return Some(DecodedImage::Jpeg {
-            width: j.width as u32,
-            height: j.height as u32,
+            width: j.width,
+            height: j.height,
+            components: j.components,
             raw_jpeg: j.raw,
         });
     }
@@ -304,12 +380,6 @@ fn emit_media_directive(out: &mut String, id: usize, w_pt: u32, h_pt: u32, align
     out.push_str(":::\n");
 }
 
-/// Preprocesses `.rdoc` to extract:
-/// - Frontmatter `font: /path/to/Font.ttf` and `watermark: ...`
-/// - `:::image` blocks (`src:`, `caption:`, `width:`, `height:`, `align:`)
-/// - Markdown `![caption](path_or_data_uri)` lines
-/// - `:::qr` blocks (`data:`, `caption:`, `size:`, `align:`)
-/// Rewrites every image & QR into a native Rattle `:::media` slot with exact aspect-preserved dimensions.
 pub fn extract_rich_content(
     rdoc: &str,
     base_dir: Option<&Path>,
@@ -334,17 +404,14 @@ pub fn extract_rich_content(
     let mut out = String::with_capacity(rdoc.len() + 256);
     let mut i = 0usize;
     let mut in_frontmatter = false;
-    let mut seen_frontmatter = false;
     let mut in_code = false;
 
     while i < lines.len() {
         let line = lines[i];
         let trimmed = line.trim();
 
-        // Frontmatter scanning (capture `font:` and `watermark:`)
         if i == 0 && trimmed == "---" {
             in_frontmatter = true;
-            seen_frontmatter = true;
             out.push_str(line);
             out.push('\n');
             i += 1;
@@ -382,7 +449,6 @@ pub fn extract_rich_content(
             continue;
         }
 
-        // `:::image` fenced block
         if trimmed.eq_ignore_ascii_case(":::image") || trimmed.to_ascii_lowercase().starts_with(":::image ") {
             let mut src = String::new();
             let mut caption = String::new();
@@ -442,11 +508,12 @@ pub fn extract_rich_content(
                 let slot_id = assets.slots.len();
                 assets.slots.push(MediaSlotAsset::Image(img));
                 emit_media_directive(&mut out, slot_id, w_pt, h_pt, &align, &caption);
+            } else {
+                eprintln!("rattledoc warning: failed to load or decode image '{}'", src);
             }
             continue;
         }
 
-        // `:::qr` fenced block
         if trimmed.eq_ignore_ascii_case(":::qr") || trimmed.to_ascii_lowercase().starts_with(":::qr ") {
             let mut data = String::new();
             let mut caption = String::new();
@@ -490,11 +557,12 @@ pub fn extract_rich_content(
                 let slot_id = assets.slots.len();
                 assets.slots.push(MediaSlotAsset::Qr(qr));
                 emit_media_directive(&mut out, slot_id, size_pt, size_pt, &align, &caption);
+            } else {
+                eprintln!("rattledoc warning: QR payload ({} bytes) exceeded max Version 20 capacity", data.len());
             }
             continue;
         }
 
-        // Markdown `![caption](path_or_data_uri)` standalone line
         if let Some((alt, src)) = parse_markdown_image_line(trimmed) {
             if let Some(img) = load_image_source(&src, base_dir) {
                 let (iw, ih) = img.dims();
@@ -506,6 +574,8 @@ pub fn extract_rich_content(
                 emit_media_directive(&mut out, slot_id, w2, h, "center", &alt);
                 i += 1;
                 continue;
+            } else {
+                eprintln!("rattledoc warning: failed to load or decode image '{}'", src);
             }
         }
 
@@ -514,6 +584,5 @@ pub fn extract_rich_content(
         i += 1;
     }
 
-    let _ = seen_frontmatter;
     (out, assets)
 }

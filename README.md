@@ -1,31 +1,45 @@
-# RattleDoc — Zero-Chrome PDF, Invoice, Statement & Slide Engine for AI Agents
+# RattleDoc v2.2 — Zero-Chrome PDF, Invoice, Statement, Report & Slide Engine for AI Agents
 
-**RattleDoc** is a zero-dependency document, invoice, statement, and slide deck engine (**2.5 MiB single binary**, **~2 ms warm render**, **<5 MB RAM**) built for AI agents (native stdio **MCP**), SaaS billing/fintech backends (multi-threaded **`/v1` REST API**), and desktop authoring (pure native GPU **Rune** studio).
+**RattleDoc** is a zero-dependency document, invoice, statement, report, and slide deck engine (**2.64 MiB single binary**, **`2.2 ms` warm render**, **`3.1 MB` RAM**, **`12.8–34.7 KB` subsetted TrueType PDFs**, **`1,329 PDFs/sec` batch mode**) built for AI agents (native stdio **MCP**, 8 tools), SaaS billing/fintech backends (multi-threaded **`/v1` REST API**), and desktop authoring (pure native GPU **Rune** studio).
 
-- **Core parser, metrics & pagination layout** are authored in Anthropic's **Rattle** (`.rt` in [`crates/`](crates/)), with **86 AnTT mathematical safety theorems** verified in [`verification/`](verification/) and compiled directly into the Linux x86-64 ELF (`bin/rattle-doc`).
-- **Cross-platform production binary (`rattledoc`, macOS/Linux/Windows)** mechanically transpiles the exact `.rt` core to zero-dependency Rust (`tools/rattle_to_rust.py`) and adds embedded **TrueType Unicode PDF 1.4** (built-in Inter 4.1 `₹`/`€`/`£`/`¥`/`–`/`—` + custom `.ttf` for Hindi, Cyrillic, Greek, CJK, Google Fonts), inline **PNG (with alpha `/SMask`) & JPEG** images, pure-Rust **vector QR codes**, **GST invoicing (CGST+SGST / IGST, HSN/SAC, UPI QR)**, **Account Statements**, **OOXML `.pptx`**, **REST API**, and **MCP**.
-
----
-
-## 1. Headline Results
-
-| Metric | RattleDoc | Comparison |
-|---|---|---|
-| **Warm Invoice PDF (Inter TTF + GST + UPI QR)** | **`2.01 ms`** via MCP / **`421.9 PDFs/sec`** concurrent `/v1` API | **~150x–700x faster** than Playwright/Chromium |
-| **Account Statement PDF (Running Ledger)** | **`1.32 ms`** via MCP (`3.55 MB` RSS) | Deterministic arithmetic — zero LLM math errors |
-| **Pure Rattle Linux ELF (`bin/rattle-doc`)** | **`5.07 ms`** p50 A4 PDF (`13.0 MB` RSS, `1.64 MiB` static ELF) | **294.7x faster** than Playwright (`1,494 ms`) |
-| **Cross-Platform CLI/API/MCP Binary** | **`2.51 MiB`** (includes Inter 4.1 Regular + SemiBold TTF, 0 deps) | **192x smaller** than Playwright (`483 MB`) |
-| **Peak Server Memory (100 concurrent PDFs)** | **`4.67 MB`** Peak RSS (`rattledoc serve`) | **30x lower** than Chrome/Playwright (`142 MB`) |
-| **Core Specification Proofs (AnTT)** | **86 theorems / 171 declarations / 0 holes / 0 axioms** | Machine-checked over the Rattle core layout/metrics/PDF specs (`verification/`) |
-| **Standards Compliance** | **100% PASS** | `qpdf --check` (0 warnings), `pdftotext` (lossless Unicode), `pngcheck` |
-
-> **Honest Architecture & Verification Note**: The 86 AnTT proofs in [`verification/`](verification/) verify the mathematical invariants of the Rattle core (metrics, wrapping, clamped page geometry, pagination progress, PDF xref framing, PNG bounds), and `bin/rattle-doc` is compiled from `crates/*.rt` using Rattle's Stage-0 `--unproved` backend. The shipped cross-platform `rattledoc` binary (`rust-engine/`) is compiled with `rustc -O3` from the mechanical 1:1 transpilation of `crates/*.rt` (`tools/rattle_to_rust.py`) plus pure-Rust codecs (`ttf_pdf.rs`, `img_embed.rs`, `qr.rs`, `invoice.rs`, `pptx.rs`, `mcp.rs`, `server.rs`) — it is **not** itself compiled by a proved Rattle backend. We state this explicitly so technical evaluators know exactly what is proved vs. tested.
+- **Core parser, metrics & pagination layout** are authored in Anthropic's **Rattle** (`.rt` in [`crates/`](crates/)), with **86 AnTT mathematical safety theorems** verified in [`verification/`](verification/) and compiled directly into the Linux x86-64 ELF (`bin/rattle-doc`, 0 uncompiled stubs).
+- **Cross-platform production binary (`rattledoc`, macOS/Linux/Windows)** mechanically transpiles the exact `.rt` core to zero-dependency Rust (`tools/rattle_to_rust.py`) and adds:
+  - **Pure-Rust TrueType Glyph Subsetter** (`ttf_subset.rs`): strips unused glyphs and builds `/CIDToGIDMap` streams, cutting 1-line PDFs from 504 KB → **`12.8 KB`** (39x smaller), GST invoices from 514 KB → **`34.7 KB`**, and 6.1 MB Japanese CJK fonts from 5,056 KB → **`34.2 KB`** (148x smaller).
+  - **Multilingual & RTL Shaping** (`shaper.rs`): Arabic contextual joining (Presentation Forms-B + Lam-Alef ligatures) + RTL with LTR formatted numbers, Hebrew RTL, Devanagari short-i (`ि`) visual reordering, and full-width CJK boundary wrapping.
+  - **Standard GFM Markdown + Vector Charts**: GitHub-Flavored Markdown pipe tables (`| a | b |\n|:---|---:|`), `> blockquotes`, vector `- [x]` / `- [ ]` task checkboxes, `***bold italic***`, backslash escaping, multi-page `:::columns` pagination, 12-column wide-table auto-shrink, and `:::chart bar|hbar|line|pie`.
+  - **Full Image & QR Codecs**: 1/2/4/8/16-bit PNGs (RGB, RGBA `/SMask`, Grayscale, Indexed Palette, **Adam7 interlaced**), Grayscale/RGB/**CMYK** Baseline & Progressive JPEGs, and pure-Rust ISO 18004 **QR v1–v20** (up to 666 bytes).
+  - **Exact `i128` Financial Billing + Structured JSON Compilers**: zero-penny-drift GST invoices (CGST+SGST / IGST, HSN/SAC, `₹` lakh grouping, amount in words, auto vector UPI QR), signed **Credit Notes**, running-balance **Account Statements**, **Executive Reports** (`--report-json`), and multi-threaded **`--batch-invoices`** / `/v1/render/batch`.
 
 ---
 
-## 2. Measured Head-to-Head Benchmarks
+## 1. Headline Results (v2.2.0 — Same Indian GST Invoice w/ Inter TTF + UPI QR)
 
-Measured on this Ubuntu 24.04 x86-64 VM (4 vCPUs, 15 GiB RAM) as cold-start subprocess executions via `bench/run_bench.py` (`os.wait4` kernel `ru_maxrss` + `time.perf_counter_ns`), with every generated file validated by `qpdf --check` (PDF) or `pngcheck` (PNG). Full data: [`bench/RESULTS.md`](bench/RESULTS.md) and [`bench/results.json`](bench/results.json).
+Measured head-to-head on this Ubuntu 24.04 x86-64 VM (4 vCPUs, 15 GiB RAM) rendering the **exact same Indian GST Tax Invoice** (Inter Regular + SemiBold TTF, `₹`, CGST+SGST, HSN/SAC, amount in words, vector UPI QR, signatory, diagonal watermark). Every PDF verified by `qpdf --check` + `pdftotext` + 150-DPI visual inspection.
+
+| Engine | Cold Start | Warm p50 | Warm p95 | Peak RSS | PDF Size | Notes |
+|---|---:|---:|---:|---:|---:|---|
+| **RattleDoc v2.2 MCP (persistent stdio)** | **2.87 ms** | **2.20 ms** | **2.33 ms** | **3.09 MB** | **34.7 KB** | **9.6x faster** than warm Playwright · **47x less RAM** |
+| **RattleDoc v2.2 CLI (`--invoice-json`)** | **6.07 ms** | **5.24 ms** | **5.55 ms** | **17.46 MB** | **34.7 KB** | **182x faster** than Chrome CLI · **214x faster** than WeasyPrint |
+| **RattleDoc v2.2 REST API (100 concurrent)** | 22.88 ms | **20.49 ms** | **26.44 ms** | **4.38 MB** | **34.7 KB** | **466.9 PDFs/sec** (100 concurrent PDFs in 0.21s) |
+| **RattleDoc v2.2 Batch CLI (500 GST invoices)** | — | **0.75 ms/PDF** | — | **~12 MB** | **33.6 KB** | **1,329.4 PDFs/sec** on 4 cores (500 invoices in 376 ms) |
+| **Pure Rattle ELF (`bin/rattle-doc`, Stage-0)** | **4.63 ms** | **4.38 ms** | **4.58 ms** | **20.46 MB** | **9.7 KB** | Compiled directly from `crates/*.rt` (0 uncompiled stubs, Type1) |
+| **Playwright Chromium (warm persistent pool)** | 805.94 ms | 21.18 ms | 31.25 ms | 145.00 MB | 32.0 KB | Realistic warm browser reuse (needs 483 MB Chromium + 145 MB RAM) |
+| **Google Chrome Headless (CLI)** | 917.63 ms | 953.42 ms | 1,012.25 ms | 141.79 MB | 50.4 KB | Full browser boot per PDF; larger PDF (50.4 KB) |
+| **WeasyPrint (CLI)** | 1,132.89 ms | 1,119.57 ms | 1,151.98 ms | 57.98 MB | 14.6 KB | Python + Pango + Cairo + HarfBuzz |
+
+- **Minimal 1-line PDF size**: **`12.8 KB`** (down from 504.3 KB in v2.1 — **39.4x smaller**).
+- **Japanese CJK PDF (`ipag.ttf`, 6.1 MB font)**: **`34.2 KB`** (down from 5,056 KB in v2.1 — **147.8x smaller**).
+- **Zero-dependency binary size**: **`2.64 MiB`** (includes embedded Inter 4.1 Regular + SemiBold TTFs, 0 external crates).
+
+> **Honest Architecture, Verification & Scope Note**:
+> - **Formal Verification**: The 86 AnTT proofs in [`verification/`](verification/) verify the mathematical invariants of the Rattle core (metrics, wrapping, clamped page geometry, pagination progress, PDF xref framing, PNG bounds), and `bin/rattle-doc` is compiled directly from `crates/*.rt` using Rattle's Stage-0 `--unproved` backend (0 uncompiled stubs). The cross-platform `rattledoc` binary (`rust-engine/`) is compiled with `rustc -O3` from the mechanical 1:1 transpilation of `crates/*.rt` (`tools/rattle_to_rust.py`) plus pure-Rust codecs (`ttf_subset.rs`, `shaper.rs`, `ttf_pdf.rs`, `img_embed.rs`, `qr.rs`, `invoice.rs`, `pptx.rs`, `mcp.rs`, `server.rs`) — it is **not** itself compiled by a proved Rattle backend.
+> - **Where Chrome / HarfBuzz still wins**: Complex OpenType GSUB/GPOS conjunct ligatures (advanced Indic half-forms, Thai/Khmer word segmentation, Nastaliq), color bitmap emoji (`CBDT`/`COLR`), CFF `.otf` outlines (pass `.ttf` TrueType fonts instead), and arbitrary interactive HTML5/CSS3/JS web-page scraping still belong to Chromium or HarfBuzz. RattleDoc is purpose-built for high-volume transactional documents (invoices, credit notes, statements, reports, decks) and AI agent pipelines.
+
+---
+
+## 2. Historical Stage-0 Baseline vs Playwright / Chrome / WeasyPrint / ReportLab
+
+Original cold-start baseline measured via `bench/run_bench.py` (`os.wait4` kernel `ru_maxrss` + `time.perf_counter_ns`). Full data: [`bench/RESULTS.md`](bench/RESULTS.md) and [`bench/results.json`](bench/results.json).
 
 ### Cold-Start Latency & Peak Memory (`17/17 valid=PASS`)
 
@@ -53,7 +67,8 @@ Measured on this Ubuntu 24.04 x86-64 VM (4 vCPUs, 15 GiB RAM) as cold-start subp
 
 | Engine | Footprint (MB) | Runtime Dependencies |
 |---|---:|---|
-| **`rattle-doc`** | **`1.64`** | None — single static-PIE x86-64 ELF (`0` `DT_NEEDED`, no libc, embedded font atlas) |
+| **`rattle-doc` (Stage-0 ELF)** | **`2.0`** | None — single static-PIE x86-64 ELF (`0` `DT_NEEDED`, no libc) |
+| **`rattledoc` (Cross-platform CLI/API/MCP)** | **`2.64`** | None — 0 external crates, includes Inter 4.1 Regular + SemiBold TTFs |
 | `reportlab` | `8.1` | + Python 3.12 runtime |
 | `weasyprint` | `14.5` | + Pango, Cairo, HarfBuzz, fontTools, Python 3.12 |
 | `chrome-headless` | `458.3` | Full Chromium browser + system fonts/libs |
@@ -89,15 +104,17 @@ Download **`RattleDoc-macOS-Universal.dmg`** from [**GitHub Releases (Latest)**]
 
 - **Pure Native GPU Desktop Studio (`rune-app/`)**: Written in Rust with [`anomalyco/rune`](https://github.com/anomalyco/rune) (Metal on macOS, Vulkan/DX12 on Linux/Windows) — Emil Kowalski + macOS Tahoe Liquid Glass styling. **Zero `WKWebView`, zero HTML/JS, zero `localhost`, zero Docker.**
 - **AI Agent & Backend Pipeline (`rattledoc` CLI / MCP / `/v1` API)**:
-  - `rattledoc mcp` — zero-dep stdio JSON-RPC 2.0 MCP server (7 tools: `list_templates`, `get_template`, `render_pdf`, `render_slides`, `render_invoice`, `render_statement`, `open_in_studio`)
-  - `rattledoc --invoice-json in.json out.pdf` — deterministic Indian GST (CGST+SGST / IGST, HSN/SAC, `₹`, amount in words, automatic vector UPI QR, signatory, watermark) & international invoices
-  - `rattledoc --statement-json in.json out.pdf` — deterministic running-balance Account / Billing Statements
-  - `rattledoc --pdf in.rdoc out.pdf --font FreeSans.ttf --watermark PAID` — custom TrueType web/non-Latin fonts, inline PNG (with alpha `/SMask`) & JPEG images, vector QR codes, `:::progress`, `:::timeline`, `:::signature`
+  - `rattledoc mcp` — zero-dep stdio JSON-RPC 2.0 MCP server (8 tools: `list_templates`, `get_template`, `render_pdf`, `render_slides`, `render_invoice`, `render_statement`, `render_report`, `open_in_studio`) + MCP resources (`rattledoc://syntax`, `rattledoc://templates/*`) + inline PNG previews (`preview: true`)
+  - `rattledoc --invoice-json in.json out.pdf` — exact `i128` Indian GST (CGST+SGST / IGST, HSN/SAC, `₹`, amount in words, auto vector UPI QR) & signed Credit Notes
+  - `rattledoc --statement-json in.json out.pdf` — exact `i128` running-balance Account / Billing Statements
+  - `rattledoc --report-json in.json out.pdf` — structured JSON Executive Reports (KPIs, tables, bar/hbar/line/pie charts, task lists, progress, timeline, signatures)
+  - `rattledoc --batch-invoices invoices.ndjson out_dir/` — multi-threaded bulk invoice generator (**1,329 PDFs/sec** on 4 cores)
+  - `rattledoc --pdf in.rdoc out.pdf --font DejaVuSans.ttf --watermark PAID` — subsetted TrueType Unicode (Arabic/Hebrew RTL, Devanagari, CJK), GFM Markdown, PNG (1–16 bit + Adam7) & RGB/CMYK JPEG, QR v1–v20
 - **Custom Blue App Icon & Native Menus**: Includes `File → Open / Save / Export PDF (⌘E) / Export Slides ZIP (⇧⌘E)` and drag-and-drop for `.rdoc` documents and PNG/JPG company logos.
 
 ### Windows & Linux Prebuilt Binaries
 
-Download **`rattledoc-windows-x64.exe`** or **`rattledoc-linux-x64`** from [**GitHub Releases**](https://github.com/codejunkie99/rattledoc/releases/latest) — single ~880 KB zero-dependency executable (compiles PDFs in ~3 ms, compressed PNG decks in ~85 ms).
+Download **`rattledoc-windows-x64.exe`** or **`rattledoc-linux-x64`** from [**GitHub Releases**](https://github.com/codejunkie99/rattledoc/releases/latest) — single 2.64 MiB zero-dependency executable (subsetted TrueType PDFs in ~2–5 ms, multi-threaded batch >1,300 PDFs/sec).
 
 ### Build from Source (Optional, for Developers)
 

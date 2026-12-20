@@ -70,10 +70,18 @@ pub fn afm_width(font: FontId, byte: u8) -> u32
         return 0;
     }
     match font {
-        FontId::Mono => COURIER_WIDTH,
+        FontId::Mono => {
+            if (byte >= 0xE3 && byte <= 0xE9) || byte == 0xEF {
+                1000
+            } else {
+                COURIER_WIDTH
+            }
+        }
         FontId::SansBold => {
             if byte >= 32 && byte <= 126 {
                 HELVETICA_BOLD_WIDTHS[(byte - 32) as usize] as u32
+            } else if (byte >= 0xE3 && byte <= 0xE9) || byte == 0xEF {
+                1000
             } else if byte >= 0xE0 {
                 740
             } else if byte >= 0xC0 {
@@ -85,6 +93,8 @@ pub fn afm_width(font: FontId, byte: u8) -> u32
         _ => {
             if byte >= 32 && byte <= 126 {
                 HELVETICA_WIDTHS[(byte - 32) as usize] as u32
+            } else if (byte >= 0xE3 && byte <= 0xE9) || byte == 0xEF {
+                1000
             } else if byte >= 0xE0 {
                 720
             } else if byte >= 0xC0 {
@@ -170,6 +180,9 @@ pub fn next_wrap_end(
             return pos;
         }
         if b == b' ' {
+            last_space = pos;
+            has_space = true;
+        } else if pos > start && ((b >= 0xE3 && b <= 0xE9) || b == 0xEF) {
             last_space = pos;
             has_space = true;
         }

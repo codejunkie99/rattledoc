@@ -160,14 +160,67 @@ pub fn find_byte_from(bytes: &[u8], from: usize, target: u8) -> usize {
     bytes.len()
 }
 
+pub fn find_unescaped_byte(bytes: &[u8], from: usize, target: u8) -> usize {
+    let len = bytes.len();
+    let mut i = from;
+    while i < len {
+        if bytes[i] == b'\\' && i + 1 < len {
+            i += 2;
+        } else if bytes[i] == target {
+            return i;
+        } else {
+            i += 1;
+        }
+    }
+    len
+}
+
+pub fn find_pipe_outside_code(bytes: &[u8], from: usize) -> usize {
+    let len = bytes.len();
+    let mut i = from;
+    let mut in_code = false;
+    while i < len {
+        let b = bytes[i];
+        if b == b'\\' && !in_code && i + 1 < len {
+            i += 2;
+        } else if b == b'`' {
+            in_code = !in_code;
+            i += 1;
+        } else if b == b'|' && !in_code {
+            return i;
+        } else {
+            i += 1;
+        }
+    }
+    len
+}
+
 pub fn find_double_star(bytes: &[u8], from: usize) -> usize {
     let len = bytes.len();
     let mut i = from;
     while i + 1 < len {
-        if bytes[i] == b'*' && bytes[i + 1] == b'*' {
+        if bytes[i] == b'\\' && i + 1 < len {
+            i += 2;
+        } else if bytes[i] == b'*' && bytes[i + 1] == b'*' {
             return i;
+        } else {
+            i += 1;
         }
-        i += 1;
+    }
+    len
+}
+
+pub fn find_triple_star(bytes: &[u8], from: usize) -> usize {
+    let len = bytes.len();
+    let mut i = from;
+    while i + 2 < len {
+        if bytes[i] == b'\\' && i + 1 < len {
+            i += 2;
+        } else if bytes[i] == b'*' && bytes[i + 1] == b'*' && bytes[i + 2] == b'*' {
+            return i;
+        } else {
+            i += 1;
+        }
     }
     len
 }
@@ -343,6 +396,12 @@ pub fn is_block_start(t: &[u8]) -> bool {
         return true;
     }
     if starts_with(t, b"- ") || starts_with(t, b"* ") || numbered_item_offset(t) > 0 {
+        return true;
+    }
+    if starts_with(t, b"> ") || eq_bytes(t, b">") {
+        return true;
+    }
+    if t.len() >= 3 && t[0] == b'|' && find_byte_from(t, 1, b'|') < t.len() {
         return true;
     }
     if starts_with(t, b"```") || starts_with(t, b":::") {

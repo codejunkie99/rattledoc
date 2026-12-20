@@ -1,7 +1,11 @@
 // AUTO-GENERATED from Rattle .rt source by tools/rattle_to_rust.py
 
 use crate::rt_core::model::{Document, FontId, InlineSpan, SpanRange};
-use crate::rt_core::parser::util::{find_byte_from, find_double_star};
+use crate::rt_core::parser::util::{find_byte_from, find_double_star, find_triple_star, find_unescaped_byte};
+
+fn is_escapable_md(b: u8) -> bool {
+    b == b'*' || b == b'`' || b == b'\\' || b == b'|' || b == b'_' || b == b'[' || b == b']'
+}
 
 fn push_span(
     doc: &mut Document,
@@ -24,7 +28,8 @@ fn push_span(
     }
 }
 
-/// Linear O(N) inline scanner for `**bold**`, `*italic*`, and `` `code` ``.
+/// Linear O(N) inline scanner for `***bold italic***`, `**bold**`, `*italic*`, `` `code` ``,
+/// and backslash escapes (`\*`, `` \` ``, `\\`, `\|`).
 /// Unmatched delimiters are emitted verbatim as literal text.
 pub fn parse_inline_spans(doc: &mut Document, raw: &[u8], base_font: FontId) -> SpanRange {
     let start_span = doc.spans.len() as u32;
@@ -32,12 +37,18 @@ pub fn parse_inline_spans(doc: &mut Document, raw: &[u8], base_font: FontId) -> 
     let mut pos: usize = 0;
     let mut plain_start: usize = 0;
     let mut no_tick = false;
+    let mut no_triple = false;
     let mut no_double = false;
     let mut no_single = false;
 
     while pos < len {
         let b = raw[pos];
-        if b == b'`' && !no_tick {
+        if b == b'\\' && pos + 1 < len && is_escapable_md(raw[pos + 1]) {
+            push_span(doc, raw, plain_start, pos, base_font, false);
+            push_span(doc, raw, pos + 1, pos + 2, base_font, false);
+            pos += 2;
+            plain_start = pos;
+        } else if b == b'`' && !no_tick {
             let close = find_byte_from(raw, pos + 1, b'`');
             if close < len {
                 if close > pos + 1 {
@@ -50,6 +61,26 @@ pub fn parse_inline_spans(doc: &mut Document, raw: &[u8], base_font: FontId) -> 
                 }
             } else {
                 no_tick = true;
+                pos += 1;
+            }
+        } else if b == b'*'
+            && pos + 2 < len
+            && raw[pos + 1] == b'*'
+            && raw[pos + 2] == b'*'
+            && !no_triple
+        {
+            let close = find_triple_star(raw, pos + 3);
+            if close < len {
+                if close > pos + 3 {
+                    push_span(doc, raw, plain_start, pos, base_font, false);
+                    push_span(doc, raw, pos + 3, close, FontId::SansBold, false);
+                    pos = close + 3;
+                    plain_start = pos;
+                } else {
+                    pos += 1;
+                }
+            } else {
+                no_triple = true;
                 pos += 1;
             }
         } else if b == b'*' && pos + 1 < len && raw[pos + 1] == b'*' && !no_double {
@@ -73,7 +104,7 @@ pub fn parse_inline_spans(doc: &mut Document, raw: &[u8], base_font: FontId) -> 
             && raw[pos + 1] != b'*'
             && !no_single
         {
-            let close = find_byte_from(raw, pos + 1, b'*');
+            let close = find_unescaped_byte(raw, pos + 1, b'*');
             if close < len {
                 if close > pos + 1 {
                     push_span(doc, raw, plain_start, pos, base_font, false);

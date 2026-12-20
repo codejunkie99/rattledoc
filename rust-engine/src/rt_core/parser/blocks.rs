@@ -3,14 +3,15 @@
 use std::vec::Vec;
 use crate::rt_core::model::{Block, ChartKind, ColSpec, Document, FontId};
 use crate::rt_core::parser::fenced::{
-    emit_block, parse_callout, parse_callout_kind, parse_chart, parse_code_block, parse_cover,
-    parse_invoice, parse_kpi, parse_media_slot, parse_progress, parse_signature, parse_table,
-    parse_timeline, parse_totals,
+    emit_block, is_md_sep_row, parse_blockquote, parse_callout, parse_callout_kind, parse_chart,
+    parse_code_block, parse_cover, parse_gfm_table, parse_invoice, parse_kpi, parse_media_slot,
+    parse_progress, parse_signature, parse_table, parse_timeline, parse_totals,
 };
 use crate::rt_core::parser::inline::parse_inline_spans;
 use crate::rt_core::parser::util::{
-    LineStep, append_bytes, clamp_col_count, eq_bytes, eq_ci, is_block_start, next_line,
-    numbered_item_offset, parse_u32_strict, starts_with, starts_with_ci, trim_slice,
+    LineStep, append_bytes, clamp_col_count, eq_bytes, eq_ci, find_pipe_outside_code,
+    is_block_start, next_line, numbered_item_offset, parse_u32_strict, starts_with, starts_with_ci,
+    trim_slice,
 };
 
 fn parse_heading(doc: &mut Document, t: &[u8], to_col: bool) {
@@ -167,6 +168,10 @@ fn parse_fenced_directive(
         };
         let kind = if eq_ci(arg, b"hbar") {
             ChartKind::HBar
+        } else if eq_ci(arg, b"line") {
+            ChartKind::Line
+        } else if eq_ci(arg, b"pie") || eq_ci(arg, b"donut") {
+            ChartKind::Pie
         } else {
             ChartKind::Bar
         };
@@ -223,6 +228,16 @@ fn parse_leaf_block(doc: &mut Document, input: &[u8], pos: usize, to_col: bool) 
     }
     if numbered_item_offset(t) > 0 {
         return parse_numbered_list(doc, input, pos, to_col);
+    }
+    if starts_with(t, b"> ") || eq_bytes(t, b">") {
+        return parse_blockquote(doc, input, pos, to_col);
+    }
+    if find_pipe_outside_code(t, 0) < t.len() && ls.next < input.len() {
+        let ls2 = next_line(input, ls.next);
+        let t2 = trim_slice(&input[ls2.start..ls2.end]);
+        if is_md_sep_row(t2) {
+            return parse_gfm_table(doc, input, pos, to_col);
+        }
     }
     if starts_with(t, b"```") {
         return parse_code_block(doc, input, ls.next, &t[3..t.len()], to_col);

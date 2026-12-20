@@ -178,6 +178,27 @@ def main() -> None:
             ],
         )
         assert b"/GSW" in open(f"{work}/invoice_gst.pdf", "rb").read(), "Watermark ExtGState /GSW missing"
+        inv_kb = os.path.getsize(f"{work}/invoice_gst.pdf") / 1024.0
+        assert inv_kb < 45.0, f"TTF subsetting regression: invoice PDF was {inv_kb:.1f} KB (expected < 45 KB)"
+
+        # Negative Credit Note (exact i128 math, no clamping to $0.00, skips UPI QR)
+        cn_payload = {
+            "invoice_number": "CN-2026-042",
+            "currency": "USD",
+            "tax_pct": 8.875,
+            "upi_id": "refund@acme.dev",
+            "items": [
+                {"description": "Fractional Unit (3 x 0.3333)", "qty": 3, "unit_price": 0.3333},
+                {"description": "Classic 0.1 + 0.2", "qty": 1, "unit_price": 0.1},
+                {"description": "Classic 0.2", "qty": 1, "unit_price": 0.2},
+                {"description": "SLA Credit Refund", "qty": 1, "unit_price": -50.0},
+            ],
+        }
+        cn_path = f"{work}/credit_note.json"
+        with open(cn_path, "w") as f:
+            json.dump(cn_payload, f)
+        subprocess.run([BIN, "--invoice-json", cn_path, f"{work}/credit_note.pdf"], check=True)
+        check_pdf(f"{work}/credit_note.pdf", ["CREDIT NOTE", "-$48.70", "-$4.32", "-$53.02"])
 
         # Deterministic Account Statement
         stmt_payload = {
@@ -206,7 +227,69 @@ def main() -> None:
             ["Monthly Treasury Statement", "2026-12-01 – 2026-12-31", "₹5,07,635.00"],
         )
 
-        print(f"  PASS: CLI --pdf ({cli_pdf_ms:.2f} ms), --pptx ({cli_pptx_ms:.2f} ms), --invoice-json GST+UPI QR ({cli_inv_ms:.2f} ms), --statement-json")
+        # Structured Executive Report JSON (--report-json)
+        report_payload = {
+            "title": "Q4 Infrastructure & Throughput Review",
+            "badge": "BOARD PACK",
+            "subtitle": "Subsetting TrueType PDF Engine · Zero Chrome Fleet",
+            "author": "Platform Engineering",
+            "date": "2026-12-20",
+            "kpis": [
+                {"label": "Warm Latency", "value": "3.8 ms", "delta": "-84%", "tone": "up"},
+                {"label": "PDF Size", "value": "33 KB", "delta": "-93%", "tone": "up"},
+            ],
+            "sections": [
+                {
+                    "heading": "Throughput Trend",
+                    "body": "Multi-threaded batch mode clears 1,300+ GST invoices/sec on 4 cores.",
+                    "chart": {
+                        "kind": "line",
+                        "title": "Invoices / sec",
+                        "items": [{"label": "v2.0", "value": 180}, {"label": "v2.1", "value": 435}, {"label": "v2.2", "value": 1320}],
+                    },
+                    "tasks": [
+                        {"done": True, "text": "TrueType glyph subsetting"},
+                        {"done": True, "text": "Exact i128 invoice arithmetic"},
+                    ],
+                },
+                {
+                    "heading": "Vertical Mix",
+                    "chart": {
+                        "kind": "pie",
+                        "title": "ARR Share ($M)",
+                        "unit": "$",
+                        "items": [{"label": "Billing", "value": 48}, {"label": "GST", "value": 34}, {"label": "Agents", "value": 28}],
+                    },
+                },
+            ],
+        }
+        rep_json_path = f"{work}/report.json"
+        with open(rep_json_path, "w") as f:
+            json.dump(report_payload, f)
+        subprocess.run([BIN, "--report-json", rep_json_path, f"{work}/report.pdf"], check=True)
+        check_pdf(f"{work}/report.pdf", ["Q4 Infrastructure & Throughput Review", "TrueType glyph subsetting", "ARR Share"])
+
+        # Multi-threaded --batch-invoices (100 invoices NDJSON)
+        batch_ndjson = f"{work}/batch.ndjson"
+        with open(batch_ndjson, "w") as f:
+            for idx in range(100):
+                p = dict(inv_payload)
+                p["invoice_number"] = f"INV-BATCH-{idx:04d}"
+                f.write(json.dumps(p) + "\n")
+        batch_res = subprocess.run(
+            [BIN, "--batch-invoices", batch_ndjson, f"{work}/batch_pdfs"],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        batch_meta = json.loads(batch_res.stdout.strip())
+        assert batch_meta["ok"] and batch_meta["count"] == 100 and batch_meta["errors"] == 0
+
+        print(
+            f"  PASS: CLI --pdf ({cli_pdf_ms:.2f} ms), --pptx ({cli_pptx_ms:.2f} ms), "
+            f"--invoice-json ({cli_inv_ms:.2f} ms, {inv_kb:.1f} KB subsetted!), Credit Note, "
+            f"--statement-json, --report-json, --batch-invoices ({batch_meta['pdfs_per_sec']:.0f} PDFs/s)"
+        )
 
         # 2. Rich Features: Custom Non-Latin TTF (Hindi/Cyrillic/Greek/En-dash) + Inline PNG(alpha)/JPEG + Progress/Timeline/Signature
         print("\n[2/5] Testing custom non-Latin TTF, inline PNG(alpha)+JPEG images, vector QR, :::progress, :::timeline, :::signature...")
@@ -348,7 +431,7 @@ footer: Custom TTF Embedding · Page {page} of {pages}
         tool_names = [t["name"] for t in tools_res["result"]["tools"]]
         assert set(tool_names) >= {
             "list_templates", "get_template", "render_pdf", "render_slides",
-            "render_invoice", "render_statement", "open_in_studio",
+            "render_invoice", "render_statement", "render_report", "open_in_studio",
         }
 
         mcp_inv_args = dict(inv_payload)
@@ -371,6 +454,12 @@ footer: Custom TTF Embedding · Page {page} of {pages}
         assert abs(stmt_meta["closing_balance"] - 507635.0) < 0.01
         check_pdf(f"{work}/mcp_stmt.pdf", ["₹5,07,635.00", "Monthly Treasury Statement"])
 
+        mcp_rep_args = dict(report_payload)
+        mcp_rep_args["output_path"] = f"{work}/mcp_report.pdf"
+        rep_res = mcp_call({"jsonrpc": "2.0", "id": 6, "method": "tools/call", "params": {"name": "render_report", "arguments": mcp_rep_args}})
+        assert not rep_res["result"]["isError"], rep_res
+        check_pdf(f"{work}/mcp_report.pdf", ["Q4 Infrastructure & Throughput Review", "ARR Share"])
+
         # Warm second call without preview to measure pure PDF latency (Inter TTF cached)
         mcp_inv_fast = dict(inv_payload)
         mcp_inv_fast["output_path"] = f"{work}/mcp_invoice2.pdf"
@@ -382,13 +471,13 @@ footer: Custom TTF Embedding · Page {page} of {pages}
         mcp_proc.wait(timeout=5)
         assert mcp_proc.returncode == 0
         print(
-            f"  PASS: MCP 7 tools verified | cold invoice: {inv_meta['elapsed_ms']:.2f} ms | "
-            f"warm invoice (Inter TTF+UPI QR): {inv_meta2['elapsed_ms']:.2f} ms | "
+            f"  PASS: MCP 8 tools verified | cold invoice: {inv_meta['elapsed_ms']:.2f} ms | "
+            f"warm invoice (subsetted Inter TTF+UPI QR): {inv_meta2['elapsed_ms']:.2f} ms | "
             f"statement: {stmt_meta['elapsed_ms']:.2f} ms | MCP RSS: {mcp_rss:.2f} MB"
         )
 
-        # 4. Live REST API + 100-Request Concurrent Throughput Benchmark
-        print("\n[4/5] Testing /v1 REST API (auth, /v1/render/invoice, /v1/render/statement, 100-req load test)...")
+        # 4. Live REST API + /v1/render/report + /v1/render/batch + 100-Request Concurrent Benchmark
+        print("\n[4/5] Testing /v1 REST API (auth, invoice, statement, report, batch ZIP, 100-req load test)...")
         port = free_port()
         env = os.environ.copy()
         env["RATTLEDOC_API_KEYS"] = "rdoc_live_secret_test"
@@ -422,6 +511,26 @@ footer: Custom TTF Embedding · Page {page} of {pages}
                 assert r.headers["Content-Type"] == "application/pdf"
                 assert r.headers["X-Closing-Balance"] == "507635.00"
                 assert r.read().startswith(b"%PDF-1.4")
+
+            req_rep = urllib.request.Request(
+                f"{base}/v1/render/report",
+                data=json.dumps(report_payload).encode(),
+                headers=auth_headers,
+            )
+            with urllib.request.urlopen(req_rep, timeout=5) as r:
+                assert r.headers["Content-Type"] == "application/pdf"
+                assert r.read().startswith(b"%PDF-1.4")
+
+            req_batch = urllib.request.Request(
+                f"{base}/v1/render/batch",
+                data=json.dumps({"invoices": [inv_payload, cn_payload, inv_payload]}).encode(),
+                headers=auth_headers,
+            )
+            with urllib.request.urlopen(req_batch, timeout=10) as r:
+                assert r.headers["Content-Type"] == "application/zip"
+                assert r.headers["X-Batch-Count"] == "3"
+                zbytes = r.read()
+                assert zbytes.startswith(b"PK\x03\x04")
 
             # 100 concurrent GST + UPI QR invoice PDFs
             payload_bytes = json.dumps(inv_payload).encode()
