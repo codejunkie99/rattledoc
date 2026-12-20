@@ -1,0 +1,38 @@
+export interface RattleDocOptions {
+  binary?: string;
+  baseUrl?: string;
+  apiKey?: string;
+}
+
+export interface RenderOptions {
+  data?: Record<string, unknown>;
+  font?: string;
+  watermark?: string;
+  outputPath?: string;
+}
+
+export interface BatchResult {
+  ok: boolean;
+  count: number;
+  threads: number;
+  elapsed_ms: number;
+  pdfs_per_sec: number;
+  out_dir: string;
+}
+
+export class RattleDoc {
+  constructor(options?: RattleDocOptions);
+  static http(baseUrl: string, apiKey?: string): RattleDoc;
+  renderPdf(rdoc: string, opts?: RenderOptions): Promise<Buffer>;
+  renderHtml(html: string, opts?: RenderOptions): Promise<Buffer>;
+  renderInvoice(invoice: Record<string, unknown>, opts?: RenderOptions): Promise<Buffer>;
+  renderStatement(statement: Record<string, unknown>, opts?: RenderOptions): Promise<Buffer>;
+  renderReport(report: Record<string, unknown>, opts?: RenderOptions): Promise<Buffer>;
+  batchInvoices(
+    invoices: Record<string, unknown>[],
+    outDir: string,
+    opts?: { font?: string }
+  ): BatchResult;
+}
+
+export default RattleDoc;

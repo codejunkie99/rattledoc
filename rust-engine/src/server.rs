@@ -861,6 +861,52 @@ fn dispatch_request(
             return;
         }
 
+        // 80/20 HTML + CSS (+ optional {{mustache}} data JSON) -> Vector PDF endpoint
+        if path == "/api/render/html" || path == "/v1/render/html" {
+            let trimmed_b = body_str.trim_start();
+            let (html_src, kit) = if trimmed_b.starts_with('{') {
+                let parsed = match parse_json(&body_str) {
+                    Ok(v) => v,
+                    Err(e) => {
+                        send_json(&mut stream, 400, &format!(r#"{{"error":"Invalid JSON: {}"}}"#, escape_json(e)));
+                        return;
+                    }
+                };
+                let raw_html = parsed.get("html").and_then(|v| v.as_str()).unwrap_or("");
+                if raw_html.trim().is_empty() {
+                    send_json(&mut stream, 400, r#"{"error":"Missing 'html' field"}"#);
+                    return;
+                }
+                let rendered_html = if let Some(data) = parsed.get("data") {
+                    crate::template_engine::render_template(raw_html, data)
+                } else {
+                    raw_html.to_string()
+                };
+                (rendered_html, brand_kit_from_json(&parsed))
+            } else {
+                (body_str.to_string(), BrandKit::default())
+            };
+            let rdoc = crate::html_css::html_to_rdoc(&html_src);
+            let (pdf_bytes, ms) = render_pdf_native(&rdoc, &kit);
+            let ms_str = format!("{:.2}", ms);
+            if query.contains("json=1") {
+                let j = format!(
+                    r#"{{"ok":true,"elapsed_ms":{:.2},"size_bytes":{},"pdf_base64":"{}"}}"#,
+                    ms,
+                    pdf_bytes.len(),
+                    base64_encode(&pdf_bytes)
+                );
+                send_json(&mut stream, 200, &j);
+            } else {
+                let extra = [
+                    ("X-Render-Time-Ms", ms_str.as_str()),
+                    ("Content-Disposition", "inline; filename=\"document.pdf\""),
+                ];
+                send_response(&mut stream, 200, "OK", "application/pdf", &pdf_bytes, &extra);
+            }
+            return;
+        }
+
         // Multi-threaded bulk invoice / credit note batch endpoint -> ZIP of PDFs
         if path == "/api/render/batch" || path == "/v1/render/batch" {
             let t0 = Instant::now();

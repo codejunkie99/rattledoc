@@ -15,7 +15,7 @@ use std::path::Path;
 use std::process::Command;
 
 const SERVER_NAME: &str = "rattledoc";
-const SERVER_VERSION: &str = "2.2.1";
+const SERVER_VERSION: &str = "2.3.0";
 const PROTOCOL_VERSION: &str = "2024-11-05";
 
 const TOOLS_SCHEMA_JSON: &str = r#"[
@@ -229,6 +229,23 @@ const TOOLS_SCHEMA_JSON: &str = r#"[
         "file_path": { "type": "string", "description": "Path to save the .rdoc file" }
       },
       "required": ["rdoc", "file_path"]
+    }
+  },
+  {
+    "name": "render_html",
+    "description": "Compile an 80/20 HTML+CSS transactional document (with optional {{mustache}} data JSON, flex columns, repeating-header tables, inline vector <svg>, and HarfBuzz OpenType shaping) directly to a compact PDF in ~2 ms with zero Chrome.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "html": { "type": "string", "description": "HTML+CSS document or fragment (supports {{var}}, {{#each}}, {{#if}}, @page, display:flex, tables, inline <svg>, <img>)." },
+        "data": { "type": "object", "description": "Optional JSON context for {{mustache}} template interpolation." },
+        "output_path": { "type": "string", "description": "Optional path to write the PDF; omit to return pdf_base64." },
+        "font": { "type": "string", "description": "Optional font path or comma-separated fallback chain (.ttf, .ttc, .otf)." },
+        "watermark": { "type": "string", "description": "Optional diagonal translucent watermark text." },
+        "base_dir": { "type": "string", "description": "Optional base directory for resolving relative <img> paths." },
+        "preview": { "type": "boolean", "description": "If true, also return page 1 as an inline PNG image." }
+      },
+      "required": ["html"]
     }
   }
 ]"#;
@@ -608,6 +625,41 @@ fn call_tool(name: &str, args: &JsonValue) -> String {
                 r#"{{"ok":true,"file_path":"{}","opened":true}}"#,
                 escape_json(path)
             ))
+        }
+        "render_html" => {
+            let raw_html = args.get("html").and_then(|v| v.as_str()).unwrap_or("");
+            if raw_html.trim().is_empty() {
+                return tool_err("Missing required 'html' string");
+            }
+            let html = if let Some(data) = args.get("data") {
+                crate::template_engine::render_template(raw_html, data)
+            } else {
+                raw_html.to_string()
+            };
+            let rdoc = crate::html_css::html_to_rdoc(&html);
+            let kit = extract_brand_kit(args);
+            let want_preview = args.get("preview").and_then(|v| v.as_bool()).unwrap_or(false);
+            let (pdf_bytes, ms) = render_pdf_native(&rdoc, &kit);
+            if let Some(path) = args.get("output_path").and_then(|v| v.as_str()).filter(|s| !s.is_empty()) {
+                if let Err(e) = write_file_creating_dirs(path, &pdf_bytes) {
+                    return tool_err(&e);
+                }
+                let meta = format!(
+                    r#"{{"ok":true,"output_path":"{}","size_bytes":{},"elapsed_ms":{:.2},"engine":"rattledoc-2.3"}}"#,
+                    escape_json(path),
+                    pdf_bytes.len(),
+                    ms
+                );
+                tool_ok_with_preview(&meta, &rdoc, &kit, want_preview)
+            } else {
+                let meta = format!(
+                    r#"{{"ok":true,"size_bytes":{},"elapsed_ms":{:.2},"engine":"rattledoc-2.3","pdf_base64":"{}"}}"#,
+                    pdf_bytes.len(),
+                    ms,
+                    base64_encode(&pdf_bytes)
+                );
+                tool_ok_with_preview(&meta, &rdoc, &kit, want_preview)
+            }
         }
         other => tool_err(&format!("Unknown MCP tool '{other}'")),
     }

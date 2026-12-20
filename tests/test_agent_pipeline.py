@@ -431,7 +431,7 @@ footer: Custom TTF Embedding · Page {page} of {pages}
         tool_names = [t["name"] for t in tools_res["result"]["tools"]]
         assert set(tool_names) >= {
             "list_templates", "get_template", "render_pdf", "render_slides",
-            "render_invoice", "render_statement", "render_report", "open_in_studio",
+            "render_invoice", "render_statement", "render_report", "render_html", "open_in_studio",
         }
 
         mcp_inv_args = dict(inv_payload)

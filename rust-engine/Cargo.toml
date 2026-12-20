@@ -1,13 +1,14 @@
 [package]
 name = "rattledoc"
-version = "2.2.1"
+version = "2.3.0"
 edition = "2021"
-description = "Zero-Chrome TrueType Unicode PDF 1.4, Retina PNG, OOXML PPTX, GST Invoice, Account Statement, REST API & MCP engine (Rattle .rt layout core compiled to native O3 Rust)"
+description = "Zero-Chrome HarfBuzz OpenType PDF 1.4, HTML/CSS, SVG, Retina PNG, OOXML PPTX, GST Invoice, Account Statement, REST API & MCP engine (Rattle .rt layout core compiled to native O3 Rust)"
 license = "Apache-2.0"
 
 [dependencies]
-# Zero external dependencies: compiles offline in seconds into a single ~1 MB static binary
-# for macOS (Apple Silicon & Intel), Windows, and Linux.
+# Pure-Rust zero-C-dependency OpenType GSUB/GPOS shaping (HarfBuzz port) & UAX #9 BiDi
+rustybuzz = "0.20"
+unicode-bidi = "0.3"
 
 [profile.release]
 opt-level = 3

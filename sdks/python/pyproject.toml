@@ -1,0 +1,20 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "rattledoc"
+version = "2.3.0"
+description = "Zero-Chrome HarfBuzz OpenType PDF, HTML/CSS, GST Invoice, Statement, Report & Slide SDK for Python"
+readme = "../../README.md"
+license = { text = "Apache-2.0" }
+requires-python = ">=3.9"
+dependencies = []
+keywords = ["pdf", "invoice", "gst", "html-to-pdf", "mcp", "typst", "weasyprint", "playwright"]
+
+[project.urls]
+Homepage = "https://github.com/codejunkie99/rattledoc"
+Repository = "https://github.com/codejunkie99/rattledoc"
+
+[tool.setuptools.packages.find]
+where = ["."]

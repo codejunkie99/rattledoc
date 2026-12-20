@@ -122,14 +122,39 @@ pub fn char_width_cpt(font: FontId, byte: u8, font_size_cpt: u32) -> u32
     afm_to_cpt(afm_width(font, byte), font_size_cpt)
 }
 
-/// Sums exact AFM widths across `bytes` (clamped at 65,536 bytes for overflow safety).
+/// Sums exact AFM widths across `bytes` (clamped at 65,536 bytes for overflow safety),
+/// accounting for Devanagari combining marks/virama (`E0 A4/A5 ...`) so inline Hindi spans align cleanly.
 pub fn sum_afm_widths(font: FontId, bytes: &[u8]) -> u64 {
     let limit = if bytes.len() < 65536 { bytes.len() } else { 65536 };
     let mut sum: u64 = 0;
     let mut i: usize = 0;
     while i < limit {
-        sum += afm_width(font, bytes[i]) as u64;
-        i += 1;
+        let b = bytes[i];
+        if b == 0xE0 && i + 2 < limit && (bytes[i + 1] == 0xA4 || bytes[i + 1] == 0xA5) {
+            let b1 = bytes[i + 1];
+            let b2 = bytes[i + 2];
+            if (b1 == 0xA5 && b2 >= 0x80 && b2 <= 0x8D) || (b1 == 0xA4 && b2 <= 0x83) {
+                // Zero-width marks, vowel signs (u/oo/e/ai/o/au), halant/virama
+                if b1 == 0xA5 && (b2 == 0x8B || b2 == 0x8C || b2 == 0x89) {
+                    sum += 280;
+                } else if b1 == 0xA5 && b2 == 0x8D {
+                    // Halant/virama collapses into conjunct
+                    sum += 0;
+                } else {
+                    sum += 70;
+                }
+            } else if b1 == 0xA4 && (b2 == 0xBE || b2 == 0xBF) || (b1 == 0xA5 && b2 == 0x80) {
+                // Spacing aa / i / ii matras
+                sum += 300;
+            } else {
+                // Devanagari consonant / independent vowel
+                sum += 650;
+            }
+            i += 3;
+        } else {
+            sum += afm_width(font, b) as u64;
+            i += 1;
+        }
     }
     sum
 }

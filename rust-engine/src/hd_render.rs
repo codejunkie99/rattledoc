@@ -570,6 +570,10 @@ pub fn render_scene_hd_rich(
                         crate::img_embed::MediaSlotAsset::Qr(qr) => {
                             draw_qr_px(c, x0, y0, pw, ph, qr);
                         }
+                        crate::img_embed::MediaSlotAsset::Svg(_) => {
+                            c.fill_rect_px(x0, y0, pw, ph, Rgb::new(0xF8, 0xFA, 0xFC), 255);
+                            draw_stroke_rect_px(c, x0, y0, pw, ph, 1, Rgb::new(0xCB, 0xD5, 0xE1));
+                        }
                     }
                 } else {
                     draw_stroke_rect_px(c, x0, y0, pw, ph, 1, Rgb::new(0xCB, 0xD5, 0xE1));

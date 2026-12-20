@@ -1,6 +1,7 @@
 //! RattleDoc — Single-Binary PDF 1.4, Retina PNG, OOXML PPTX, REST API & MCP Engine
 //! Core parser & layout authored in Anthropic Rattle (.rt) · Native O3 cross-platform build (zero deps).
 
+use rattledoc::html_css::html_to_rdoc;
 use rattledoc::invoice::{
     build_invoice_from_json, build_report_from_json, build_statement_from_json,
 };
@@ -9,6 +10,7 @@ use rattledoc::mcp::{print_mcp_config, run_mcp_stdio};
 use rattledoc::media::BrandKit;
 use rattledoc::pptx::render_pptx_native;
 use rattledoc::server::{self, render_pdf_native, render_pngs_compressed, run_server, ServerConfig};
+use rattledoc::template_engine::render_template;
 use rattledoc::templates::{find_template, TEMPLATES};
 use rattledoc::zip::{build_zip, ZipEntry};
 use std::io::{Read, Write};
@@ -66,28 +68,45 @@ fn parse_brand_flags(extra: &[String], base_dir: Option<PathBuf>) -> BrandKit {
     kit
 }
 
+fn apply_optional_data_flag(source: String, extra: &[String]) -> Result<String, String> {
+    let mut i = 0usize;
+    while i < extra.len() {
+        if extra[i] == "--data" && i + 1 < extra.len() {
+            let raw = std::fs::read_to_string(&extra[i + 1])
+                .map_err(|e| format!("Failed to read --data '{}': {}", extra[i + 1], e))?;
+            let json = parse_json(&raw).map_err(|e| format!("Invalid JSON in --data: {e}"))?;
+            return Ok(render_template(&source, &json));
+        }
+        i += 1;
+    }
+    Ok(source)
+}
+
 fn print_help() {
     println!(
-        r#"RattleDoc 2.2.1 — Subsetting TrueType Unicode PDF 1.4, Retina PNG, OOXML PPTX, REST API & MCP Engine
-Core authored in Anthropic Rattle (.rt) · Zero external dependencies · Native O3 binary
+        r#"RattleDoc 2.3.0 — HarfBuzz OpenType PDF 1.4, HTML/CSS, SVG, Retina PNG, OOXML PPTX, REST API & MCP Engine
+Core authored in Anthropic Rattle (.rt) · Pure-Rust HarfBuzz (rustybuzz) · Zero C/Chrome dependencies
 
 USAGE:
   rattledoc mcp
-      Start the stdio JSON-RPC 2.0 MCP server (Claude Code, Claude Desktop, Cursor, Antigravity)
+      Start the stdio JSON-RPC 2.0 MCP server (9 tools incl. render_html, render_invoice, render_report)
 
   rattledoc mcp-config
       Print copy-pasteable MCP client setup commands & JSON configs
 
   rattledoc serve [--host 127.0.0.1] [--port 18420] [--open] [--allow-quit]
-      Start the multi-threaded REST API (/v1/render/pdf, /v1/render/invoice, /v1/render/statement,
-      /v1/render/report, /v1/render/batch, /v1/render/pptx, /v1/render/png, /v1/render/zip, /v1/openapi.json)
+      Start the multi-threaded keep-alive REST API (/v1/render/pdf, /v1/render/html, /v1/render/invoice,
+      /v1/render/statement, /v1/render/report, /v1/render/batch, /v1/render/pptx, /v1/render/png, /v1/render/zip)
 
-  rattledoc --pdf <in.rdoc|template:ID|-> <out.pdf|-> [--font F.ttf] [--watermark TEXT] [--theme T] [--page P]
-      Render subsetted TrueType Unicode PDF 1.4 (GFM tables/quotes/tasks, line/pie/bar charts, ₹/€/£/¥,
-      Arabic/Hebrew RTL, Devanagari, CJK, PNG/CMYK JPEG, vector QR v1-v20, auto-fit watermarks)
+  rattledoc --pdf <in.rdoc|template:ID|-> <out.pdf|-> [--data data.json] [--font F1.ttf,F2.otf] [--watermark TEXT]
+      Render subsetted OpenType PDF 1.4 (HarfBuzz Hindi/Indic/Arabic/CJK shaping, .ttf/.ttc/.otf,
+      vector SVG, GFM tables with repeating headers, line/pie/bar charts, PNG/CMYK JPEG, QR v1-v20)
 
-  rattledoc --invoice-json <in.json|-> <out.pdf|-> [--font F.ttf] [--watermark TEXT]
-      Exact i128 GST/international invoice & Credit Note PDF (CGST+SGST/IGST, HSN/SAC, words, UPI QR)
+  rattledoc --html <in.html|-> <out.pdf|-> [--data data.json] [--font F1.ttf,F2.otf] [--watermark TEXT]
+      Render 80/20 HTML+CSS transactional template (with optional {{mustache}} --data JSON) to vector PDF
+
+  rattledoc --invoice-json <in.json|-> <out.pdf|-> [--font F1.ttf,F2.ttf] [--watermark TEXT]
+      Exact i128 GST/international invoice & Credit Note PDF (CGST==SGST/IGST, HSN/SAC, words, UPI QR)
 
   rattledoc --statement-json <in.json|-> <out.pdf|-> [--font F.ttf] [--watermark TEXT]
       Exact i128 running-balance Account / Billing Statement PDF
@@ -131,7 +150,7 @@ fn main() {
     match args[1].as_str() {
         "--help" | "-h" | "help" => print_help(),
         "--version" | "-V" => {
-            println!("rattledoc 2.2.1 (Rattle .rt core + TTF/.ttc subsetting + RTL/CJK + i128 billing + keep-alive REST + batch + MCP)");
+            println!("rattledoc 2.3.0 (Rattle .rt core + HarfBuzz rustybuzz + TTF/TTC/OTF + SVG + HTML/CSS + Mustache + keep-alive REST + MCP)");
         }
         "mcp" => {
             if let Err(e) = run_mcp_stdio() {
@@ -198,7 +217,29 @@ fn main() {
         }
         "--pdf" if args.len() >= 4 => {
             match read_input(&args[2]) {
-                Ok((rdoc, base_dir)) => {
+                Ok((raw_rdoc, base_dir)) => {
+                    let rdoc = match apply_optional_data_flag(raw_rdoc, &args[4..]) {
+                        Ok(s) => s,
+                        Err(e) => { eprintln!("error: {}", e); std::process::exit(1); }
+                    };
+                    let kit = parse_brand_flags(&args[4..], base_dir);
+                    let (bytes, _ms) = render_pdf_native(&rdoc, &kit);
+                    if let Err(e) = write_output(&args[3], &bytes) {
+                        eprintln!("error: {}", e);
+                        std::process::exit(1);
+                    }
+                }
+                Err(e) => { eprintln!("error: {}", e); std::process::exit(1); }
+            }
+        }
+        "--html" if args.len() >= 4 => {
+            match read_input(&args[2]) {
+                Ok((raw_html, base_dir)) => {
+                    let html = match apply_optional_data_flag(raw_html, &args[4..]) {
+                        Ok(s) => s,
+                        Err(e) => { eprintln!("error: {}", e); std::process::exit(1); }
+                    };
+                    let rdoc = html_to_rdoc(&html);
                     let kit = parse_brand_flags(&args[4..], base_dir);
                     let (bytes, _ms) = render_pdf_native(&rdoc, &kit);
                     if let Err(e) = write_output(&args[3], &bytes) {

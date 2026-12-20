@@ -7,6 +7,7 @@
 use crate::deflate::{zlib_compress_fast, zlib_decompress};
 use crate::media::{base64_decode, parse_jpeg};
 use crate::qr::{encode_qr, QrMatrix};
+use crate::svg_embed::{parse_svg, VectorSvg};
 use std::path::Path;
 use std::vec::Vec;
 
@@ -40,6 +41,7 @@ impl DecodedImage {
 pub enum MediaSlotAsset {
     Image(DecodedImage),
     Qr(QrMatrix),
+    Svg(VectorSvg),
 }
 
 #[derive(Default, Clone)]
@@ -352,6 +354,39 @@ pub fn load_image_source(src: &str, base_dir: Option<&Path>) -> Option<DecodedIm
     decode_image_bytes(&bytes)
 }
 
+/// Loads a vector SVG from a `.svg` file, `data:image/svg+xml`, or raw `<svg>` markup.
+pub fn load_svg_source(src: &str, base_dir: Option<&Path>) -> Option<VectorSvg> {
+    let trimmed = src.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if trimmed.contains("<svg") {
+        return parse_svg(trimmed);
+    }
+    if trimmed.starts_with("data:image/svg+xml") {
+        if trimmed.contains("base64,") {
+            let raw = base64_decode(trimmed)?;
+            let xml = String::from_utf8(raw).ok()?;
+            return parse_svg(&xml);
+        } else if let Some((_, payload)) = trimmed.split_once(',') {
+            return parse_svg(payload);
+        }
+    }
+    if trimmed.to_ascii_lowercase().ends_with(".svg") {
+        let path = Path::new(trimmed);
+        let bytes = if path.is_absolute() {
+            std::fs::read(path).ok()?
+        } else if let Some(dir) = base_dir {
+            std::fs::read(dir.join(path)).or_else(|_| std::fs::read(path)).ok()?
+        } else {
+            std::fs::read(path).ok()?
+        };
+        let xml = String::from_utf8(bytes).ok()?;
+        return parse_svg(&xml);
+    }
+    None
+}
+
 fn parse_markdown_image_line(trimmed: &str) -> Option<(String, String)> {
     if !trimmed.starts_with("![") {
         return None;
@@ -449,6 +484,80 @@ pub fn extract_rich_content(
             continue;
         }
 
+        // Inline raw `<svg ...>...</svg>` block directly in .rdoc or compiled from HTML
+        if trimmed.starts_with("<svg") {
+            let mut svg_buf = String::from(trimmed);
+            i += 1;
+            while !svg_buf.contains("</svg>") && i < lines.len() {
+                svg_buf.push('\n');
+                svg_buf.push_str(lines[i]);
+                i += 1;
+            }
+            if let Some(svg) = parse_svg(&svg_buf) {
+                let w_pt = (svg.vb_w.round() as u32).clamp(32, 420);
+                let h_pt = ((w_pt as f64 * svg.vb_h / svg.vb_w.max(1.0)).round() as u32).clamp(24, 280);
+                let slot_id = assets.slots.len();
+                assets.slots.push(MediaSlotAsset::Svg(svg));
+                emit_media_directive(&mut out, slot_id, w_pt, h_pt, "left", "");
+            }
+            continue;
+        }
+
+        if trimmed.eq_ignore_ascii_case(":::svg") || trimmed.to_ascii_lowercase().starts_with(":::svg ") {
+            let mut width_opt: Option<u32> = None;
+            let mut height_opt: Option<u32> = None;
+            let mut align = "center".to_string();
+            let mut caption = String::new();
+            let mut svg_buf = String::new();
+            i += 1;
+            while i < lines.len() {
+                let lt = lines[i].trim();
+                if lt == ":::" {
+                    i += 1;
+                    break;
+                }
+                if svg_buf.is_empty() && !lt.starts_with('<') {
+                    if let Some((k, v)) = lt.split_once(':') {
+                        let kl = k.trim().to_ascii_lowercase();
+                        let val = v.trim();
+                        match kl.as_str() {
+                            "width" => { width_opt = val.trim_end_matches("pt").trim().parse().ok(); }
+                            "height" => { height_opt = val.trim_end_matches("pt").trim().parse().ok(); }
+                            "align" => {
+                                let al = val.to_ascii_lowercase();
+                                if al == "left" || al == "right" || al == "center" { align = al; }
+                            }
+                            "caption" => caption = val.to_string(),
+                            _ => {}
+                        }
+                        i += 1;
+                        continue;
+                    }
+                }
+                svg_buf.push_str(lines[i]);
+                svg_buf.push('\n');
+                i += 1;
+            }
+            if let Some(svg) = parse_svg(&svg_buf) {
+                let iw = svg.vb_w.max(1.0);
+                let ih = svg.vb_h.max(1.0);
+                let (w_pt, h_pt) = match (width_opt, height_opt) {
+                    (Some(w), Some(h)) => (w, h),
+                    (Some(w), None) => (w, ((w as f64 * ih / iw).round() as u32).max(24)),
+                    (None, Some(h)) => (((h as f64 * iw / ih).round() as u32).max(24), h),
+                    (None, None) => {
+                        let w = (iw.round() as u32).clamp(48, 360);
+                        let h = ((w as f64 * ih / iw).round() as u32).clamp(24, 260);
+                        (w, h)
+                    }
+                };
+                let slot_id = assets.slots.len();
+                assets.slots.push(MediaSlotAsset::Svg(svg));
+                emit_media_directive(&mut out, slot_id, w_pt, h_pt, &align, &caption);
+            }
+            continue;
+        }
+
         if trimmed.eq_ignore_ascii_case(":::image") || trimmed.to_ascii_lowercase().starts_with(":::image ") {
             let mut src = String::new();
             let mut caption = String::new();
@@ -492,7 +601,23 @@ pub fn extract_rich_content(
                 }
                 i += 1;
             }
-            if let Some(img) = load_image_source(&src, base_dir) {
+            if let Some(svg) = load_svg_source(&src, base_dir) {
+                let iw = svg.vb_w.max(1.0);
+                let ih = svg.vb_h.max(1.0);
+                let (w_pt, h_pt) = match (width_opt, height_opt) {
+                    (Some(w), Some(h)) => (w, h),
+                    (Some(w), None) => (w, ((w as f64 * ih / iw).round() as u32).max(24)),
+                    (None, Some(h)) => (((h as f64 * iw / ih).round() as u32).max(24), h),
+                    (None, None) => {
+                        let w = (iw.round() as u32).clamp(48, 340);
+                        let h = ((w as f64 * ih / iw).round() as u32).clamp(24, 260);
+                        (w, h)
+                    }
+                };
+                let slot_id = assets.slots.len();
+                assets.slots.push(MediaSlotAsset::Svg(svg));
+                emit_media_directive(&mut out, slot_id, w_pt, h_pt, &align, &caption);
+            } else if let Some(img) = load_image_source(&src, base_dir) {
                 let (iw, ih) = img.dims();
                 let (w_pt, h_pt) = match (width_opt, height_opt) {
                     (Some(w), Some(h)) => (w, h),
@@ -564,7 +689,15 @@ pub fn extract_rich_content(
         }
 
         if let Some((alt, src)) = parse_markdown_image_line(trimmed) {
-            if let Some(img) = load_image_source(&src, base_dir) {
+            if let Some(svg) = load_svg_source(&src, base_dir) {
+                let w_pt = (svg.vb_w.round() as u32).clamp(48, 360);
+                let h_pt = ((w_pt as f64 * svg.vb_h / svg.vb_w.max(1.0)).round() as u32).clamp(24, 260);
+                let slot_id = assets.slots.len();
+                assets.slots.push(MediaSlotAsset::Svg(svg));
+                emit_media_directive(&mut out, slot_id, w_pt, h_pt, "center", &alt);
+                i += 1;
+                continue;
+            } else if let Some(img) = load_image_source(&src, base_dir) {
                 let (iw, ih) = img.dims();
                 let w = iw.min(360).max(80);
                 let h = ((w as u64 * ih as u64) / iw.max(1) as u64).clamp(40, 260) as u32;

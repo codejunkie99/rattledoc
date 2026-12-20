@@ -28,7 +28,28 @@ pub fn layout_document(doc: &Document) -> DisplayList
     let mut ctx = LayoutCtx::new(doc);
     let mut i: usize = 0;
     while i < doc.blocks.len() {
-        layout_block(&mut ctx, doc, doc.blocks[i]);
+        let blk = doc.blocks[i];
+        // Keep-with-next guard: never orphan a trailing Signature block alone on the final page.
+        // If the immediately following block is a Signature and remaining page height cannot hold
+        // both this closing block and the signature (~115pt), break cleanly before this block.
+        if i + 1 < doc.blocks.len() && !crate::rt_core::layout::cursor::is_deck(ctx.mode) && ctx.cursor_y > ctx.content_top {
+            let next_is_sig = match doc.blocks[i + 1] {
+                crate::rt_core::model::Block::Signature { .. } => true,
+                _ => false,
+            };
+            if next_is_sig {
+                let keep_pair = match blk {
+                    crate::rt_core::model::Block::TotalsBox { .. }
+                    | crate::rt_core::model::Block::Callout { .. }
+                    | crate::rt_core::model::Block::Paragraph { .. } => true,
+                    _ => false,
+                };
+                if keep_pair && ctx.remaining_h() < 11500 {
+                    ctx.break_page();
+                }
+            }
+        }
+        layout_block(&mut ctx, doc, blk);
         i += 1;
     }
     apply_chrome(&mut ctx, doc);

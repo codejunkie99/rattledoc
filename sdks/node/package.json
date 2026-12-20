@@ -1,0 +1,19 @@
+{
+  "name": "@rattledoc/sdk",
+  "version": "2.3.0",
+  "description": "Zero-Chrome HarfBuzz OpenType PDF, HTML/CSS, GST Invoice, Statement & Report SDK for Node.js & TypeScript",
+  "type": "module",
+  "main": "./index.mjs",
+  "types": "./index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./index.d.ts",
+      "import": "./index.mjs"
+    }
+  },
+  "license": "Apache-2.0",
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "keywords": ["pdf", "invoice", "gst", "html-to-pdf", "mcp", "typst", "playwright"]
+}
