@@ -5,6 +5,9 @@ export interface RattleDocOptions {
 }
 
 export interface RenderOptions {
+  toc?: boolean;
+  theme?: string;
+  page?: string;
   data?: Record<string, unknown>;
   font?: string;
   watermark?: string;
@@ -26,6 +29,7 @@ export interface BatchResult {
 export class RattleDoc {
   constructor(options?: RattleDocOptions);
   static http(baseUrl: string, apiKey?: string): RattleDoc;
+  renderMarkdown(markdown: string, opts?: RenderOptions): Promise<Buffer>;
   renderPdf(rdoc: string, opts?: RenderOptions): Promise<Buffer>;
   renderHtml(html: string, opts?: RenderOptions): Promise<Buffer>;
   renderInvoice(invoice: Record<string, unknown>, opts?: RenderOptions): Promise<Buffer>;

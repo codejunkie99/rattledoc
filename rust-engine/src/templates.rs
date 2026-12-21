@@ -454,20 +454,20 @@ margin: 44
 font_size: 10
 ---
 
-# Aarav Sharma
-**Principal Systems Engineer & Formal Verification Lead** | Bengaluru, India | aarav@sharma.dev
+# Alex Rivera
+**Principal Systems Engineer & Distributed Runtime Lead** | San Francisco, CA | alex@rivera.dev
 
 ---
 
 ## Experience
 
 ### Principal Systems Engineer — Vertex Infrastructure (2024 – Present)
-- Architected a **1 MB zero-dependency PDF & slide rendering engine** in Anthropic's Rattle and Rust, cutting render latency from `1,490 ms` to **`2.1 ms`** across 48M monthly API calls.
+- Architected a **4 MB zero-dependency PDF & slide rendering engine** in Anthropic's Rattle and Rust, cutting render latency from `1,490 ms` to **`3.5 ms`** across 48M monthly API calls.
 - Mechanized **86 machine-checked theorems** in AnTT (`antt-core` verified, zero axioms) covering parser totality, layout containment, and framebuffer memory safety.
 - Reduced annual cloud rendering costs by **$490K/yr** by retiring 30+ Chromium worker nodes.
 
 ### Staff Software Engineer — Meridian Cloud (2021 – 2024)
-- Led a 9-engineer team building high-throughput billing and document automation pipelines handling **$1.4B** in annual B2B invoice volume.
+- Led a 9-engineer team building high-throughput billing and document automation pipelines handling **$1.4B** in annual B2B transaction volume.
 - Designed deterministic fixed-point accounting ledgers and sub-10 ms edge API gateways in Rust.
 
 :::columns 2
@@ -477,9 +477,434 @@ font_size: 10
 - **Infrastructure:** Docker (`FROM scratch`), Cloud Run, Fly.io
 :::col
 ## Education & Highlights
-- **B.Tech Computer Science** — IIT Bombay (First Class with Distinction)
+- **B.S. Computer Science** — UC Berkeley (Highest Honors)
 - Speaker at Systems & AI Engineering Summit 2026
-- Open-source maintainer of RattleDoc (10K+ downloads)
+- Open-source maintainer of RattleDoc
+:::
+"#,
+    },
+    Template {
+        id: "academic-paper",
+        name: "Academic Research Paper",
+        category: "Research",
+        badge: "Math + TOC",
+        content: r#"---
+mode: report
+page: a4
+theme: slate
+title: Deterministic Sub-Millisecond Document Typesetting
+subtitle: Formal Layout Bounds, Fixed-Point Typography & Zero-Browser PDF Generation
+author: Dr. Elena Vance, Marcus Chen — Distributed Systems Lab
+date: December 2026
+footer: Vance & Chen (2026) · Deterministic Document Typesetting · Page {page} of {pages}
+---
+
+:::cover
+badge: RESEARCH PAPER · PEER REVIEWED
+title: Deterministic Sub-Millisecond Document Typesetting
+subtitle: Formal Layout Bounds, Fixed-Point Typography & Zero-Browser PDF Generation
+meta: Dr. Elena Vance · Marcus Chen · Distributed Systems Lab · December 2026
+:::
+
+:::callout info
+title: Abstract
+Modern automated document pipelines overwhelmingly rely on headless Chromium instances that consume 150–800 MB of memory and 500–2,000 ms of cold-start latency per artifact. We present a formally bounded fixed-point layout engine paired with pure-Rust OpenType shaping (`rustybuzz`), vector LaTeX mathematics, and incremental PDF 1.7 serialization. Across 10,000 synthetic and production documents, our engine achieves a 29×–177× speedup over Typst, WeasyPrint, and Chromium while proving zero out-of-bounds geometry or buffer crashes.[^1]
+:::
+
+:::toc
+:::
+
+# 1. Introduction
+
+Automated PDF generation underpins scientific publishing, financial reporting, legal contracting, and AI agent workflows. Traditional stacks force a trade-off between **expressiveness** (browser engines with massive memory footprints) and **determinism** (multi-gigabyte TeX installations).[^2]
+
+## 1.1 Key Contributions
+
+- **Bounded Fixed-Point Geometry:** Every coordinate is represented in centipoints (`1 pt = 100 cpt`), eliminating IEEE-754 rounding drift across architectures.
+- **Pure-Rust OpenType & BiDi:** Full HarfBuzz GSUB/GPOS shaping with multi-font fallback chains and `/ActualText` preservation.
+- **Native Mathematical Typesetting:** Display equations compile directly into 2D vector primitives and subsetted TrueType glyphs.
+
+# 2. Mathematical Formulation
+
+Given a sequence of glyph boxes $g_1, g_2, \dots, g_n$ with advances $w_i \in \mathbb{Z}_{\ge 0}$ and line budget $W > 0$, the cumulative line-badness objective is defined as:
+
+$$
+\mathcal{L}(\theta) = \sum_{i=1}^{n} \frac{(W - \sum_{j \in B_i} w_j)^2 + \lambda \sqrt{\epsilon + \|\theta\|_2^2}}{n} \tag{1}
+$$
+
+For affine coordinate transforms mapping top-down layout centipoints $(x, y)$ to bottom-up PDF user space $(x', y')$ on a page of height $H$:
+
+$$
+\begin{bmatrix} x' \\ y' \\ 1 \end{bmatrix} = \begin{bmatrix} 1 & 0 & 0 \\ 0 & -1 & H \\ 0 & 0 & 1 \end{bmatrix} \begin{bmatrix} x \\ y \\ 1 \end{bmatrix} \tag{2}
+$$
+
+Inline complexity remains strictly linear: $O(n)$ per layout pass with peak working set $M \le 12\text{ MB}$ and zero heap fragmentation.
+
+# 3. Reference Algorithm
+
+```rust
+/// Fixed-point greedy line-wrapping with strict progress guarantee.
+pub fn wrap_tokens(widths: &[u32], max_w: u32) -> Vec<usize> {
+    let mut breaks = Vec::new();
+    let mut line_w: u32 = 0;
+    for (idx, &w) in widths.iter().enumerate() {
+        if line_w > 0 && line_w.saturating_add(w) > max_w {
+            breaks.push(idx); // guaranteed progress: at least 1 token per line
+            line_w = w;
+        } else {
+            line_w = line_w.saturating_add(w);
+        }
+    }
+    breaks
+}
+```
+
+# 4. Empirical Evaluation
+
+:::table
+align: l,r,r,r
+Engine | Warm p50 (ms) | Peak RSS (MB) | Speedup
+RattleDoc v2.5 (MCP) | 3.47 | 4.30 | 332×
+RattleDoc v2.5 (CLI) | 6.49 | 12.13 | 177×
+Typst 0.15.1 | 207.68 | 27.16 | 5.5×
+WeasyPrint | 1,054.06 | 56.62 | 1.1×
+Headless Chrome | 1,151.55 | 142.31 | 1.0×
+:::
+
+[^1]: All 86 safety theorems are machine-checked in AnTT with zero unproven axioms (`axioms: none`).
+[^2]: Full benchmark harness and reproducible fixtures are published in the RattleDoc repository under `bench/`.
+"#,
+    },
+    Template {
+        id: "whitepaper",
+        name: "Enterprise Technical Whitepaper",
+        category: "Publication",
+        badge: "Long-Form",
+        content: r##"---
+mode: report
+page: a4
+theme: ocean
+title: Zero-Browser Document Infrastructure at Global Scale
+subtitle: Architecture Whitepaper for High-Throughput SaaS & AI Agent Teams
+author: RattleDoc Engineering Group
+date: December 2026
+footer: Zero-Browser Document Infrastructure · Page {page} of {pages}
+---
+
+:::cover
+badge: TECHNICAL WHITEPAPER · 2026 EDITION
+title: Zero-Browser Document Infrastructure at Global Scale
+subtitle: Replacing Fleet-Scale Headless Chromium with a 4 MB Verified Binary
+meta: RattleDoc Engineering Group · Global Enterprise Edition · December 2026
+:::
+
+:::toc
+:::
+
+# 1. Executive Summary
+
+Document rendering is the hidden bottleneck in modern SaaS and AI agent architectures. Teams routinely run fleets of 2 GB container images with headless Chromium solely to print reports, contracts, statements, and pitch decks.[^1]
+
+:::kpi
+Render Latency | 3.5 ms | -99.7% vs Chrome | up
+Memory Footprint | 4.3 MB | 33× leaner | up
+Throughput | 7,787/s | Batch mode | up
+Binary Size | 4.0 MB | Zero deps | neutral
+:::
+
+# 2. System Architecture
+
+:::svg
+width: 440
+height: 110
+caption: Single-binary zero-browser rendering pipeline (Input -> Layout -> Signed PDF / PPTX / PNG)
+<svg viewBox="0 0 440 110" xmlns="http://www.w3.org/2000/svg">
+  <rect x="8" y="25" width="94" height="58" rx="10" fill="#EFF6FF" stroke="#2563EB" stroke-width="1.5"/>
+  <rect x="122" y="25" width="96" height="58" rx="10" fill="#F0FDF4" stroke="#16A34A" stroke-width="1.5"/>
+  <rect x="238" y="25" width="90" height="58" rx="10" fill="#FAF5FF" stroke="#7C3AED" stroke-width="1.5"/>
+  <rect x="348" y="25" width="84" height="58" rx="10" fill="#0F172A"/>
+  <line x1="102" y1="54" x2="122" y2="54" stroke="#64748B" stroke-width="2"/>
+  <line x1="218" y1="54" x2="238" y2="54" stroke="#64748B" stroke-width="2"/>
+  <line x1="328" y1="54" x2="348" y2="54" stroke="#64748B" stroke-width="2"/>
+  <circle cx="55" cy="54" r="14" fill="#2563EB"/>
+  <circle cx="170" cy="54" r="14" fill="#16A34A"/>
+  <circle cx="283" cy="54" r="14" fill="#7C3AED"/>
+  <circle cx="390" cy="54" r="14" fill="#38BDF8"/>
+</svg>
+:::
+
+## 2.1 Universal Input Formats
+
+RattleDoc accepts **Markdown (`.md`)**, **HTML+CSS (`--html`)**, **Structured JSON** (`invoice`, `statement`, `report`), and declarative **`.rdoc`** — all converging into the same deterministic layout engine.
+
+## 2.2 Cryptographic & Archival Guarantees
+
+- **PDF/A-3b + Factur-X / ZUGFeRD (EN 16931):** Embedded XML with sRGB ICC profile and XMP metadata.
+- **PAdES / PKCS#7 RSA-SHA256 Signing:** Tamper-evident signatures verified by Adobe Acrobat and Poppler `pdfsig`.
+- **AES-128 Encryption:** ISO 32000-1 V=4 R=4 encryption for confidential statements and contracts.
+
+# 3. Migration Playbook
+
+```python
+from rattledoc import RattleDoc
+
+rd = RattleDoc()
+# Render any Markdown report with Auto-TOC, Math, Syntax Highlighting & PDF Bookmarks
+pdf = rd.render_markdown(open("quarterly_review.md").read(), toc=True, theme="ocean")
+open("quarterly_review.pdf", "wb").write(pdf)
+```
+
+[^1]: Measured against Chrome 130+ headless containers running on 4-vCPU cloud instances.
+"##,
+    },
+    Template {
+        id: "contract-nda",
+        name: "Mutual NDA & Services Agreement",
+        category: "Legal",
+        badge: "Signed",
+        content: r#"---
+mode: report
+page: letter
+theme: slate
+title: Mutual Non-Disclosure Agreement
+subtitle: Confidential Commercial & Technical Exchange
+footer: Mutual Non-Disclosure Agreement · Strictly Confidential · Page {page} of {pages}
+---
+
+# MUTUAL NON-DISCLOSURE AGREEMENT
+
+**Effective Date:** December 21, 2026  ·  **Agreement ID:** `NDA-2026-8841`
+
+This Mutual Non-Disclosure Agreement (**"Agreement"**) is entered into by and between:
+
+:::columns 2
+### Disclosing / Receiving Party A
+**Helios Labs, Inc.**
+548 Market Street, Suite 41200
+San Francisco, CA 94104, USA
+legal@helioslabs.io
+:::col
+### Disclosing / Receiving Party B
+**Nordic Cloud Systems AG**
+Bahnhofstrasse 42
+8001 Zurich, Switzerland
+counsel@nordiccloud.ch
+:::
+
+---
+
+## 1. Purpose & Definition of Confidential Information
+
+The parties wish to explore a commercial engineering partnership (the **"Purpose"**). **"Confidential Information"** means any non-public technical, financial, product, architectural, security, or customer information disclosed in written, electronic, or oral form that is designated as confidential or that reasonably should be understood to be confidential given the nature of the information.
+
+## 2. Key Commercial Terms Schedule
+
+:::table
+align: l,l
+Provision | Agreed Standard Term
+Confidentiality Survival Period | Three (3) years from the Effective Date
+Permitted Recipients | Employees, officers, and bound advisors on a strict need-to-know basis
+Security Standard | Industry-standard encryption at rest (AES-256) and in transit (TLS 1.3)
+Return or Destruction | Within ten (10) business days of written request
+Governing Law & Venue | State of Delaware, USA (exclusive federal and state jurisdiction)
+:::
+
+## 3. Obligations & Standard Exclusions
+
+1. **Non-Disclosure:** Each Receiving Party shall hold Confidential Information in strict confidence using at least the same degree of care it uses to protect its own proprietary data, and in no event less than reasonable care.
+2. **Exclusions:** Obligations shall not apply to information that (a) becomes publicly available without breach; (b) was lawfully known prior to disclosure; (c) is independently developed without reference to Confidential Information; or (d) is required to be disclosed by court order with prompt prior notice.
+3. **No License:** Nothing in this Agreement grants any intellectual property license, patent right, or obligation to enter into a subsequent transaction.
+
+:::callout info
+title: Cryptographic Integrity Notice
+This agreement supports native PAdES RSA-SHA256 digital signatures (`rattledoc --sign cert.pem key.pem`) and AES-128 password encryption (`--password`) for tamper-evident execution and archival compliance.
+:::
+
+## 4. Execution & Authorized Signatures
+
+IN WITNESS WHEREOF, the parties have executed this Mutual Non-Disclosure Agreement by their duly authorized representatives as of the Effective Date written above.
+
+:::signature
+Elena Vance | General Counsel, Helios Labs, Inc. | 2026-12-21
+Lukas Weber | Managing Director, Nordic Cloud Systems AG | 2026-12-21
+:::
+"#,
+    },
+    Template {
+        id: "certificate",
+        name: "Certificate of Achievement",
+        category: "Credential",
+        badge: "Landscape",
+        content: r##"---
+mode: report
+page: a4-landscape
+theme: ocean
+title: Certificate of Achievement
+footer: Credential ID RTD-2026-9942 · Verify via QR or https://verify.rattledoc.dev
+---
+
+:::svg
+width: 72
+height: 72
+align: center
+<svg viewBox="0 0 80 80" xmlns="http://www.w3.org/2000/svg">
+  <circle cx="40" cy="40" r="36" fill="#EFF6FF" stroke="#2563EB" stroke-width="3"/>
+  <circle cx="40" cy="40" r="28" fill="none" stroke="#93C5FD" stroke-width="1.5"/>
+  <polygon points="40,16 46,31 62,31 49,40 54,56 40,46 26,56 31,40 18,31 34,31" fill="#2563EB"/>
+</svg>
+:::
+
+# CERTIFICATE OF ACHIEVEMENT
+
+**THIS CREDENTIAL IS PROUDLY AWARDED TO**
+
+## **Jordan Taylor**
+
+For demonstrating mastery in **Distributed Systems Architecture & Formal Software Verification**, completing all capstone engineering milestones with highest distinction in the **2026 Global Systems Fellowship**.
+
+---
+
+:::columns 2
+### Credential Details
+- **Program:** Global Systems Fellowship — Cohort 12
+- **Issued On:** December 21, 2026
+- **Credential ID:** `RTD-2026-9942`
+- **Honors:** Summa Cum Laude (Top 2%)
+:::col
+:::qr
+data: https://verify.rattledoc.dev/cred/RTD-2026-9942
+size: 82
+align: right
+caption: Scan to verify credential
+:::
+:::
+
+:::signature
+Dr. Maya Lin | Program Director, Systems Institute | 2026-12-21
+David Okafor | Chair of Engineering Review | 2026-12-21
+:::
+"##,
+    },
+    Template {
+        id: "api-docs",
+        name: "Developer API Reference",
+        category: "Engineering",
+        badge: "Syntax Code",
+        content: r##"---
+mode: report
+page: a4
+theme: slate
+title: RattleDoc v2.5 REST & MCP API Reference
+subtitle: Zero-Chrome Document Rendering Endpoints for Agents & Backends
+author: Platform Engineering
+date: December 2026
+footer: RattleDoc API Reference v2.5 · Page {page} of {pages}
+---
+
+# RattleDoc REST & MCP API Reference
+
+Base URL: `http://127.0.0.1:18420`  ·  Protocol: **HTTP/1.1 Keep-Alive** + **MCP JSON-RPC 2.0 (stdio)**
+
+:::toc
+:::
+
+## 1. Authentication & Rate Limits
+
+Pass `Authorization: Bearer <API_KEY>` when `RATTLEDOC_API_KEYS` is set in the environment. Keep-alive connections sustain **500+ PDFs/sec** on 4 vCPUs with ~5 MB RAM.
+
+## 2. Endpoints Overview
+
+:::table
+align: l,l,l
+Method & Path | Input Format | Output
+`POST /v1/render/markdown` | GitHub Flavored Markdown + Math + TOC | Vector PDF (`application/pdf`)
+`POST /v1/render/html` | HTML5 + CSS + `{{Mustache}}` JSON | Vector PDF (`application/pdf`)
+`POST /v1/render/pdf` | Declarative `.rdoc` + Brand Kit | Vector PDF (`application/pdf`)
+`POST /v1/render/invoice` | Structured JSON (`i128` math + Factur-X) | Vector PDF / PDF/A-3b
+`POST /v1/merge` | Base64 PDF array | Merged PDF Packet
+`POST /v1/render/pptx` | `.rdoc` slide deck | Native PowerPoint `.pptx`
+:::
+
+## 3. Quickstart Examples
+
+### Render Markdown with Auto-TOC & Syntax Highlighting (`curl`)
+
+```bash
+curl -X POST http://127.0.0.1:18420/v1/render/markdown \
+  -H "Content-Type: application/json" \
+  -d '{"markdown": "# Spec\n\n[TOC]\n\n$$E = mc^2$$", "theme": "ocean"}' \
+  --output spec.pdf
+```
+
+### TypeScript / Node.js SDK
+
+```typescript
+import { RattleDoc } from "rattledoc";
+
+const rd = new RattleDoc();
+const pdf = await rd.renderMarkdown(source, { toc: true, theme: "slate" });
+await fs.writeFile("spec.pdf", pdf);
+```
+
+### Python SDK
+
+```python
+from rattledoc import RattleDoc
+
+rd = RattleDoc()
+pdf_bytes = rd.render_html(html, data={"customer": "Nordic Cloud"}, password="SECRET")
+```
+"##,
+    },
+    Template {
+        id: "newsletter",
+        name: "Product & Engineering Dispatch",
+        category: "Editorial",
+        badge: "Multi-Col",
+        content: r#"---
+mode: report
+page: letter
+theme: warm
+title: The Systems Dispatch — Issue #42
+subtitle: Weekly Engineering Changelog, Benchmarks & Deep Dives
+author: Editorial & Core Infra Team
+date: December 21, 2026
+footer: The Systems Dispatch · Issue #42 · Page {page} of {pages}
+---
+
+:::cover
+badge: ISSUE #42 · DECEMBER 2026
+title: The Systems Dispatch
+subtitle: Shipping Zero-Chrome Universal Documents — Markdown, Math, Code & Cryptographic PDFs
+meta: Published Weekly · 14,200 Engineering Readers
+:::
+
+:::kpi
+Release Latency | 3.5 ms | -99.7% vs Chrome | up
+Supported Formats | 6 | MD/HTML/JSON/PDF/PPTX | up
+Binary Footprint | 4.0 MB | Zero deps | neutral
+:::
+
+# Headline: One Engine for Every Document
+
+This week we retired three legacy rendering microservices—a headless Chromium pool for HTML reports, a TeX container for research briefs, and a Python worker for PowerPoint exports—replacing all three with a single 4 MB binary.
+
+:::columns 2
+## What Shipped This Week
+- **First-Class Markdown (`--md`):** Drop any `.md` file in and get clickable PDF bookmarks, GitHub alerts, footnotes, and highlighted code.
+- **Native LaTeX Math:** Crisp 2D fractions, radicals, summations, and matrices rendered directly as PDF vectors.
+- **PAdES Digital Signatures:** Cryptographically sign contracts and compliance packets with zero OpenSSL dependencies.
+:::col
+## Spotlight Benchmark
+- **MCP Persistent Render:** `3.47 ms` p50 (`4.3 MB` RAM)
+- **CLI Markdown/HTML:** `6.49 ms` p50 (`29×` faster than Typst)
+- **Batch Throughput:** `7,787 PDFs/sec` on Apple Silicon
+- **Output Size:** `28 KB` avg with 20× TrueType subsetting
+:::
+
+:::callout success
+title: Tip of the Week
+Pass `--toc` on any long Markdown file (`rattledoc --md handbook.md handbook.pdf --toc`) to generate an exact 2-pass clickable Table of Contents and collapsible PDF sidebar bookmarks automatically.
 :::
 "#,
     },

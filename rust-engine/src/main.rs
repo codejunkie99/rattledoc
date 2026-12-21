@@ -148,52 +148,41 @@ fn apply_optional_data_flag(source: String, extra: &[String]) -> Result<String, 
 
 fn print_help() {
     println!(
-        r#"RattleDoc 2.4.0 — HarfBuzz OpenType PDF, PDF/A-3b Factur-X/ZUGFeRD, AES-128, PAdES Signing, HTML/CSS, SVG, Merge & MCP
-Core authored in Anthropic Rattle (.rt) · Pure-Rust HarfBuzz (rustybuzz) + RustCrypto · Zero C/Chrome dependencies
+        r#"RattleDoc 2.5.0 — The Universal Zero-Chrome Document Engine (Markdown, HTML/CSS, LaTeX Math, Syntax Code, Bookmarks/TOC, PDF/A-3b, PAdES, AES-128, PPTX & MCP)
+Core authored in Anthropic Rattle (.rt) · Pure-Rust HarfBuzz (rustybuzz) + RustCrypto · Zero C/Chrome/TeXLive dependencies
 
 USAGE:
-  rattledoc mcp
-      Start the stdio JSON-RPC 2.0 MCP server (9 tools incl. render_html, render_invoice, render_report)
+  rattledoc <in.md|in.html|in.rdoc|template:ID> <out.pdf|out.pptx> [--toc] [FLAGS]
+      Universal zero-flag compile (auto-detects Markdown, HTML+CSS, or .rdoc input and PDF/PPTX output)
 
-  rattledoc mcp-config
-      Print copy-pasteable MCP client setup commands & JSON configs
-
-  rattledoc serve [--host 127.0.0.1] [--port 18420] [--open] [--allow-quit]
-      Start the multi-threaded keep-alive REST API (/v1/render/pdf, /v1/render/html, /v1/render/invoice,
-      /v1/render/statement, /v1/render/report, /v1/render/batch, /v1/merge, /v1/render/pptx, /v1/render/png)
-
-  rattledoc --pdf <in.rdoc|template:ID|-> <out.pdf|-> [FLAGS]
-      Render subsetted OpenType PDF (HarfBuzz multilingual shaping, .ttf/.ttc/.otf, vector SVG, charts)
+  rattledoc --md <in.md|-> <out.pdf|-> [--toc] [--data data.json] [FLAGS]
+      First-class GitHub Flavored Markdown -> PDF (Auto-TOC, PDF /Outlines bookmarks, LaTeX math,
+      syntax-highlighted code blocks, GitHub Alerts, footnotes, tables, task lists)
 
   rattledoc --html <in.html|-> <out.pdf|-> [--data data.json] [FLAGS]
-      Render 80/20 HTML+CSS transactional template (with optional {{mustache}} --data JSON) to vector PDF
+      HTML5+CSS print compiler (@page headers/footers, Flexbox/Grid, cards, vector <svg>, {{Mustache}})
+
+  rattledoc --pdf <in.rdoc|in.md|template:ID|-> <out.pdf|-> [FLAGS]
+      Render subsetted OpenType PDF (HarfBuzz global scripts, .ttf/.ttc/.otf, charts, SVG, math, code)
 
   rattledoc --invoice-json <in.json|-> <out.pdf|-> [--facturx] [FLAGS]
-      Exact i128 Global Invoice & Credit Note PDF (USD/EUR/GBP/JPY/INR, VAT/Sales Tax/GST, EU Factur-X PDF/A-3b)
-
   rattledoc --statement-json <in.json|-> <out.pdf|-> [FLAGS]
-      Exact i128 running-balance Account / Billing Statement PDF (supports --password AES-128 encryption)
-
   rattledoc --report-json <in.json|-> <out.pdf|-> [FLAGS]
-      Structured JSON Executive Report PDF (KPIs, tables, bar/hbar/line/pie charts, progress, timeline)
-
   rattledoc --batch-invoices <in.ndjson|in.json|-> <out_dir> [FLAGS]
-      Multi-threaded bulk invoice/credit-note generator across all CPU cores
-
   rattledoc --merge <in1.pdf> <in2.pdf> [...] <out.pdf>
-      Pure-Rust ISO 32000-1 PDF Packet Merger (bundle invoice + terms + attachments into 1 PDF)
+  rattledoc --pptx / --png / --zip / --both / templates / mcp / mcp-config / serve
 
-  rattledoc --pptx / --png / --zip / --both / templates / --version / --help
-
-COMPLIANCE & SECURITY FLAGS (work on --pdf, --html, --invoice-json, --statement-json, --report-json):
+FLAGS (work across --md, --html, --pdf, --invoice-json, --statement-json, --report-json):
+  --toc                     Auto-generate clickable Table of Contents (2-pass exact page numbers)
+  --theme NAME              slate | ocean | forest | warm | dark
+  --page PRESET             a4 | a4-landscape | letter | letter-landscape | 16x9 | square
   --font F1.ttf,F2.otf      Custom font or comma-separated fallback chain (.ttf, .ttc, .otf)
   --watermark TEXT          Diagonal translucent watermark
-  --pdfa3                   Emit PDF/A-3b XMP metadata + sRGB ICC OutputIntent + /ID
-  --facturx                 Embed EN 16931 Factur-X/ZUGFeRD factur-x.xml inside PDF/A-3b (--invoice-json)
+  --pdfa3 | --facturx       Emit PDF/A-3b archival PDF (+ EN 16931 Factur-X XML for invoices)
   --attach FILE             Embed any XML/JSON/CSV file inside PDF/A-3b (/EmbeddedFiles + /AF)
-  --password USER_PW        Encrypt PDF with ISO 32000-1 AES-128 (V=4, R=4, CFM=/AESV2)
-  --owner-password OWN_PW   Optional owner password for encrypted PDFs
+  --password USER_PW        Encrypt PDF with ISO 32000-1 AES-128 (optional --owner-password PW)
   --sign CERT.pem KEY.pem   Sign PDF with PAdES / PKCS#7 RSA-SHA256 detached signature (pdfsig verified)
+  --data DATA.json          Interpolate {{Mustache}} variables & loops before rendering
 
 ENV VARS (for `serve` production API):
   RATTLEDOC_API_KEYS    Comma-separated Bearer tokens to protect /v1/render/*
@@ -211,7 +200,7 @@ fn main() {
     match args[1].as_str() {
         "--help" | "-h" | "help" => print_help(),
         "--version" | "-V" => {
-            println!("rattledoc 2.4.0 (Rattle .rt core + HarfBuzz + PDF/A-3b Factur-X + AES-128 + PAdES + HTML/CSS + SVG + Merge + MCP)");
+            println!("rattledoc 2.5.0 (Universal Zero-Chrome Doc Engine: Markdown + Math + Syntax Code + Bookmarks/TOC + HTML/CSS + HarfBuzz + PDF/A-3b + AES-128 + PAdES + PPTX + MCP)");
         }
         "mcp" => {
             if let Err(e) = run_mcp_stdio() {
@@ -222,7 +211,7 @@ fn main() {
         "mcp-config" => print_mcp_config(),
         "templates" => {
             for t in TEMPLATES {
-                println!("{:<18} {:<26} [{}] {}", t.id, t.name, t.category, t.badge);
+                println!("{:<18} {:<30} [{}] {}", t.id, t.name, t.category, t.badge);
             }
         }
         "--asset" if args.len() >= 3 => {
@@ -278,11 +267,40 @@ fn main() {
         }
         "--pdf" if args.len() >= 4 => {
             match read_input(&args[2]) {
-                Ok((raw_rdoc, base_dir)) => {
-                    let rdoc = match apply_optional_data_flag(raw_rdoc, &args[4..]) {
+                Ok((raw_src, base_dir)) => {
+                    let interp = match apply_optional_data_flag(raw_src, &args[4..]) {
                         Ok(s) => s,
                         Err(e) => { eprintln!("error: {}", e); std::process::exit(1); }
                     };
+                    let force_toc = args[4..].iter().any(|f| f == "--toc");
+                    let rdoc = if rattledoc::markdown::is_markdown_path(&args[2]) {
+                        rattledoc::markdown::markdown_to_rdoc(&interp, force_toc)
+                    } else if args[2].to_ascii_lowercase().ends_with(".html")
+                        || args[2].to_ascii_lowercase().ends_with(".htm")
+                    {
+                        html_to_rdoc(&interp)
+                    } else {
+                        interp
+                    };
+                    let kit = parse_brand_flags(&args[4..], base_dir);
+                    let (bytes, _ms) = render_pdf_native(&rdoc, &kit);
+                    if let Err(e) = write_output(&args[3], &bytes) {
+                        eprintln!("error: {}", e);
+                        std::process::exit(1);
+                    }
+                }
+                Err(e) => { eprintln!("error: {}", e); std::process::exit(1); }
+            }
+        }
+        "--md" | "--markdown" if args.len() >= 4 => {
+            match read_input(&args[2]) {
+                Ok((raw_md, base_dir)) => {
+                    let md = match apply_optional_data_flag(raw_md, &args[4..]) {
+                        Ok(s) => s,
+                        Err(e) => { eprintln!("error: {}", e); std::process::exit(1); }
+                    };
+                    let force_toc = args[4..].iter().any(|f| f == "--toc");
+                    let rdoc = rattledoc::markdown::markdown_to_rdoc(&md, force_toc);
                     let kit = parse_brand_flags(&args[4..], base_dir);
                     let (bytes, _ms) = render_pdf_native(&rdoc, &kit);
                     if let Err(e) = write_output(&args[3], &bytes) {
@@ -570,6 +588,38 @@ fn main() {
                             eprintln!("error writing '{}': {}", out.display(), e);
                             std::process::exit(1);
                         }
+                    }
+                }
+                Err(e) => { eprintln!("error: {}", e); std::process::exit(1); }
+            }
+        }
+        in_arg if !in_arg.starts_with('-') && args.len() >= 3 => {
+            let out_arg = &args[2];
+            let extra = &args[3..];
+            match read_input(in_arg) {
+                Ok((raw_src, base_dir)) => {
+                    let interp = match apply_optional_data_flag(raw_src, extra) {
+                        Ok(s) => s,
+                        Err(e) => { eprintln!("error: {}", e); std::process::exit(1); }
+                    };
+                    let force_toc = extra.iter().any(|f| f == "--toc");
+                    let lower_in = in_arg.to_ascii_lowercase();
+                    let rdoc = if rattledoc::markdown::is_markdown_path(in_arg) {
+                        rattledoc::markdown::markdown_to_rdoc(&interp, force_toc)
+                    } else if lower_in.ends_with(".html") || lower_in.ends_with(".htm") {
+                        html_to_rdoc(&interp)
+                    } else {
+                        interp
+                    };
+                    let kit = parse_brand_flags(extra, base_dir);
+                    let bytes = if out_arg.to_ascii_lowercase().ends_with(".pptx") {
+                        render_pptx_native(&rdoc, &kit).0
+                    } else {
+                        render_pdf_native(&rdoc, &kit).0
+                    };
+                    if let Err(e) = write_output(out_arg, &bytes) {
+                        eprintln!("error: {}", e);
+                        std::process::exit(1);
                     }
                 }
                 Err(e) => { eprintln!("error: {}", e); std::process::exit(1); }

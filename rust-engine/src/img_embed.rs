@@ -42,6 +42,7 @@ pub enum MediaSlotAsset {
     Image(DecodedImage),
     Qr(QrMatrix),
     Svg(VectorSvg),
+    Math(crate::math_render::MathLayout),
 }
 
 #[derive(Default, Clone)]
@@ -56,6 +57,9 @@ pub struct RichDocAssets {
     pub attachments: Vec<crate::pdfa_facturx::PdfAttachment>,
     pub encrypt: Option<crate::pdf_crypto::PdfEncryptOptions>,
     pub sign: Option<crate::pdf_crypto::PdfSignOptions>,
+    pub outlines: Vec<crate::doc_features::DocHeading>,
+    pub internal_links: Vec<crate::doc_features::InternalLink>,
+    pub code_blocks: Vec<(String, Vec<String>)>,
 }
 
 fn read_be_u32(b: &[u8], off: usize) -> u32 {
@@ -559,6 +563,54 @@ pub fn extract_rich_content(
                 let slot_id = assets.slots.len();
                 assets.slots.push(MediaSlotAsset::Svg(svg));
                 emit_media_directive(&mut out, slot_id, w_pt, h_pt, &align, &caption);
+            }
+            continue;
+        }
+
+        if trimmed.eq_ignore_ascii_case(":::math") || trimmed.to_ascii_lowercase().starts_with(":::math ") {
+            let mut expr_lines = Vec::new();
+            let mut caption = String::new();
+            let mut tag_opt: Option<String> = None;
+            let mut base_sz = 13.0_f64;
+            let inline_tag = trimmed[7..].trim();
+            if !inline_tag.is_empty() {
+                tag_opt = Some(inline_tag.to_string());
+            }
+            i += 1;
+            while i < lines.len() {
+                let lt = lines[i].trim();
+                if lt == ":::" {
+                    i += 1;
+                    break;
+                }
+                if lt.starts_with(":::") {
+                    break;
+                }
+                if expr_lines.is_empty() {
+                    if let Some((k, v)) = lt.split_once(':') {
+                        let kl = k.trim().to_ascii_lowercase();
+                        let val = v.trim();
+                        match kl.as_str() {
+                            "tag" | "number" | "label" => { tag_opt = Some(val.to_string()); i += 1; continue; }
+                            "caption" => { caption = val.to_string(); i += 1; continue; }
+                            "size" => { if let Ok(s) = val.trim_end_matches("pt").trim().parse::<f64>() { base_sz = s.clamp(9.0, 24.0); } i += 1; continue; }
+                            _ => {}
+                        }
+                    }
+                }
+                if !lt.is_empty() {
+                    expr_lines.push(lt);
+                }
+                i += 1;
+            }
+            let latex = expr_lines.join(" ");
+            if !latex.is_empty() {
+                let layout = crate::math_render::layout_display_math(&latex, base_sz, tag_opt.as_deref());
+                let w_pt = (layout.width_pt.ceil() as u32 + if layout.tag.is_some() { 56 } else { 16 }).clamp(160, 480);
+                let h_pt = (layout.height_pt.ceil() as u32 + 12).clamp(32, 240);
+                let slot_id = assets.slots.len();
+                assets.slots.push(MediaSlotAsset::Math(layout));
+                emit_media_directive(&mut out, slot_id, w_pt, h_pt, "center", &caption);
             }
             continue;
         }

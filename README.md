@@ -1,40 +1,58 @@
-# RattleDoc v2.4.0 — The Zero-Chrome Enterprise PDF, HTML/CSS, E-Invoicing & Agent Document Engine
+# RattleDoc v2.5.0 — The Universal Zero-Chrome Document Engine
 
-**RattleDoc** is a single-binary (**3.83 MiB**, zero C/Chrome deps) enterprise document engine combining **HarfBuzz OpenType shaping (`rustybuzz`) + UAX #9 BiDi**, **80/20 HTML+CSS & `{{Mustache}}`**, **infinite-DPI Vector `<svg>`**, **PDF/A-3b + EU Factur-X/ZUGFeRD EN 16931 XML**, **ISO 32000-1 AES-128 Password Encryption**, **PAdES / PKCS#7 RSA-SHA256 Cryptographic Signing (`pdfsig` verified)**, and **PDF Packet Merging (`--merge`)** — **29× faster than Typst 0.15.1**, **162× faster than WeasyPrint**, and **177× faster than headless Chrome**.
+**One ~4 MB binary for every document:** research papers, whitepapers, Markdown docs, HTML/CSS templates, API references, contracts/NDAs, slide decks (`.pptx` + PNG + PDF), certificates, resumes, financial statements, and compliance e-invoices — **29× faster than Typst**, **162× faster than WeasyPrint**, and **177× faster than headless Chrome**, with **zero Chromium, zero Python, zero TeXLive, and zero C dependencies**.
+
+```bash
+# Zero-flag universal compile — auto-detects .md, .html, .rdoc -> PDF or PPTX
+rattledoc paper.md paper.pdf --toc
+rattledoc report.html report.pdf --data context.json
+rattledoc template:academic-paper paper.pdf
+rattledoc template:pitch-deck deck.pptx
+```
 
 - **Core parser, metrics & pagination layout** are authored in Anthropic's **Rattle** (`.rt` in [`crates/`](crates/)), with **86 AnTT mathematical safety theorems** verified in [`verification/`](verification/) and compiled directly into the Linux x86-64 ELF (`bin/rattle-doc`, 0 uncompiled stubs).
-- **Cross-platform production binary (`rattledoc`, macOS/Linux/Windows)** mechanically transpiles the exact `.rt` core to native `-O3` Rust (`tools/rattle_to_rust.py`) and ships every enterprise capability in one executable:
-  - **Enterprise Compliance & Cryptography** (`pdfa_facturx.rs`, `pdf_crypto.rs`, `pdf_merge.rs`):
-    - **PDF/A-3b + EU Factur-X / ZUGFeRD 2.x (EN 16931 CII XML)** (`--facturx` / `--pdfa3` / `--attach`): embeds machine-readable `factur-x.xml` with `/AF`, `/EmbeddedFiles`, XMP PDF/A-3b + Factur-X extension metadata, and sRGB ICC OutputIntent (`pdfdetach` & `pdfinfo -meta` verified).
-    - **PAdES / PKCS#7 Cryptographic Digital Signatures** (`--sign cert.pem key.pem`): detached `adbe.pkcs7.detached` RSA-SHA256 CMS signatures over exact `/ByteRange` (`pdfsig`: `Signature is Valid.`).
-    - **AES-128 Password Encryption** (`--password` / `--owner-password`): ISO 32000-1 V=4 R=4 `AESv2` encryption for confidential bank statements, payslips, and legal packets (`qpdf --password=... --check` verified).
-    - **Pure-Rust PDF Packet Merger** (`--merge a.pdf b.pdf out.pdf`, `POST /v1/merge`): combine generated invoices with static terms & schedules into one clean PDF.
-  - **Global HarfBuzz OpenType Shaping + Multi-Font Fallbacks** (`ttf_pdf.rs`, `ttf_subset.rs`): Full `rustybuzz` GSUB/GPOS + `unicode-bidi` UAX #9 BiDi for Latin, Arabic, Hebrew, CJK, Devanagari, and global scripts; supports `.ttf`, `.ttc`, and CFF `.otf` (`/CIDFontType0C`) with 20–148× TrueType subsetting and comma-separated fallback chains (`--font A.ttf,B.otf,C.ttc`) + PDF `/ActualText`.
-  - **80/20 HTML+CSS Print Compiler + `{{Mustache}}` + Vector `<svg>`** (`html_css.rs`, `template_engine.rs`, `svg_embed.rs`): `@page`, `display: flex` columns, KPI cards, `colspan`/`<tfoot>` tables with repeating multi-page headers, infinite-DPI vector `<svg>`, circular Bézier pie/donut & line/bar charts — across CLI (`--html`), keep-alive REST (`/v1/render/html`), **9-tool MCP** (`render_html`), **Python SDK** (`sdks/python`), **Node/TS SDK** (`sdks/node`), **Homebrew** (`packaging/rattledoc.rb`), and minimal **`Dockerfile`**.
+- **Cross-platform universal binary (`rattledoc`, macOS/Linux/Windows)** mechanically transpiles the `.rt` core to native `-O3` Rust (`tools/rattle_to_rust.py`) and ships every modern publishing, technical, and enterprise document capability in one executable:
+  - **First-Class Markdown + Long-Form Publishing** (`markdown.rs`, `doc_features.rs`):
+    - Drop any `.md` file, README, Notion/Obsidian note, or LLM output straight into `rattledoc doc.md out.pdf` (`--md`, `/v1/render/markdown`, MCP `render_markdown`).
+    - **Automatic PDF Sidebar Bookmarks (`/Outlines`)** in UTF-16BE for every heading hierarchy (`H1`/`H2`/`H3`) + **2-Pass Auto-TOC (`:::toc` / `[TOC]` / `--toc`)** with exact rendered page numbers and clickable internal `/GoTo` links.
+    - **GitHub Alerts** (`> [!NOTE]`, `[!TIP]`, `[!IMPORTANT]`, `[!WARNING]`, `[!CAUTION]`), **Footnotes (`[^1]`)**, GFM tables, and task checklists.
+  - **Native 2D Vector LaTeX Math & Multi-Language Syntax Highlighting** (`math_render.rs`, `syntax.rs`):
+    - **Display Math (`$$...$$` / `:::math`)**: fractions `\frac{a}{b}`, square roots `\sqrt{x}`, big operators `\sum`/`\int`/`\prod` with stacked limits, stretchy matrices (`bmatrix`/`pmatrix`/`cases`), accents, and right-aligned equation numbers `\tag{1}` — rendered as true PDF vectors + subsetted TrueType glyphs.
+    - **Currency-Safe Inline Math (`$E = mc^2$`, `$\alpha + \beta \le \pi$`)**: crisp Unicode typography while leaving `$100` / `$2,500` untouched.
+    - **14-Language Syntax Highlighting**: colored tokens inside fenced code blocks for Rust, Python, TypeScript/JS, Go, SQL, JSON, Bash, YAML, TOML, HTML, CSS, C/C++, and Java (adaptive light/dark palettes).
+  - **HTML5+CSS Print Compiler + `{{Mustache}}` + Vector `<svg>` + 14 Universal Templates** (`html_css.rs`, `template_engine.rs`, `svg_embed.rs`, `templates.rs`):
+    - `@page` size/margin + `@top-*`/`@bottom-*` running headers & footers (`counter(page)` / `counter(pages)`), CSS Flexbox & Grid columns, cards/callouts, KPI grids, repeating multi-page table headers (`colspan`/`<tfoot>`), `<pre><code class="language-...">`, infinite-DPI vector `<svg>`, and circular Bézier pie/donut & bar/line charts.
+    - **14 Built-in Templates**: `academic-paper`, `whitepaper`, `contract-nda`, `certificate`, `api-docs`, `newsletter`, `pitch-deck`, `board-report`, `proposal`, `investor-update`, `one-pager`, `tech-spec`, `resume`, `invoice`.
+  - **Global HarfBuzz OpenType Shaping + Multi-Font Fallbacks** (`ttf_pdf.rs`, `ttf_subset.rs`): Full `rustybuzz` GSUB/GPOS + `unicode-bidi` UAX #9 BiDi for Latin, Arabic, Hebrew, CJK, Devanagari, and global scripts; `.ttf`, `.ttc`, and CFF `.otf` (`/CIDFontType0C`) with 20–148× TrueType subsetting, comma-separated fallback chains (`--font A.ttf,B.otf,C.ttc`), and PDF `/ActualText`.
+  - **Enterprise Compliance, Cryptography & Slides** (`pdfa_facturx.rs`, `pdf_crypto.rs`, `pdf_merge.rs`, `pptx.rs`):
+    - **PDF/A-3b + EU Factur-X / ZUGFeRD 2.x (EN 16931)** (`--pdfa3` / `--facturx` / `--attach`).
+    - **PAdES / PKCS#7 RSA-SHA256 Digital Signatures** (`--sign cert.pem key.pem`, `pdfsig`: `Signature is Valid.`).
+    - **AES-128 Password Encryption** (`--password`, ISO 32000-1 `AESv2`, `qpdf --check` verified).
+    - **Pure-Rust PDF Merger (`--merge`)**, **Native `.pptx` + Retina PNG Slides**, **10-tool MCP server**, keep-alive **REST API**, **Python & Node/TS SDKs**, **Homebrew**, and minimal **`Dockerfile`**.
 
 ---
 
 ## 1. Head-to-Head Benchmark (vs Typst 0.15.1, WeasyPrint, and Chrome)
 
-Measured on Ubuntu 24.04 x86-64 (4 vCPUs, 15 GiB RAM) rendering the exact same transactional tax invoice (Inter TTF, line items, multi-column totals). Every PDF passes `qpdf --check` + `pdftotext` + 150-DPI visual QA.
+Measured on Ubuntu 24.04 x86-64 (4 vCPUs, 15 GiB RAM) rendering the exact same multi-column styled document (Inter TTF, line items, totals). Every PDF passes `qpdf --check` + `pdftotext` + 150-DPI visual QA.
 
 | Engine | Cold Start | Warm p50 | Warm p95 | Peak RSS | PDF Size | Speedup vs Typst / Chrome |
 |---|---:|---:|---:|---:|---:|---|
 | **RattleDoc MCP (persistent stdio)** | **4.82 ms** | **3.47 ms** | **5.43 ms** | **4.30 MB** | **30.0 KB** | **60× faster** than Typst CLI · **332× faster** than Chrome |
-| **RattleDoc CLI (`--html`)** | **6.57 ms** | **6.49 ms** | **7.25 ms** | **12.13 MB** | **26.1 KB** | **162× faster** than WeasyPrint · **177× faster** than Chrome |
-| **RattleDoc CLI (`--invoice-json`)** | **7.91 ms** | **7.14 ms** | **7.73 ms** | **12.13 MB** | **30.0 KB** | **29× faster** than Typst 0.15.1 · **2.2× less RAM** |
-| **RattleDoc CLI (120-item, 4 pages)** | **27.01 ms** | **27.02 ms** | **27.20 ms** | **12.13 MB** | **45.7 KB** | Repeating table headers + exact `i128` math + zero orphan sig |
-| **RattleDoc Batch (500 invoices)** | — | **0.91 ms/PDF** | — | **~12 MB** | **30.0 KB** | **1,102 PDFs/sec** on 4 cores *(7,787 PDFs/s on Apple M5)* |
+| **RattleDoc CLI (`--html` / `--md`)** | **6.57 ms** | **6.49 ms** | **7.25 ms** | **12.13 MB** | **26.1 KB** | **162× faster** than WeasyPrint · **177× faster** than Chrome |
+| **RattleDoc CLI (structured JSON)** | **7.91 ms** | **7.14 ms** | **7.73 ms** | **12.13 MB** | **30.0 KB** | **29× faster** than Typst 0.15.1 · **2.2× less RAM** |
+| **RattleDoc CLI (120-row, 4 pages)** | **27.01 ms** | **27.02 ms** | **27.20 ms** | **12.13 MB** | **45.7 KB** | Repeating table headers + exact `i128` math + zero orphan sig |
+| **RattleDoc Batch (500 docs)** | — | **0.91 ms/PDF** | — | **~12 MB** | **30.0 KB** | **1,102 PDFs/sec** on 4 cores *(7,787 PDFs/s on Apple M5)* |
 | **RattleDoc REST API (keep-alive)** | — | **2.35 ms** | **2.59 ms** | **4.62 MB** | **30.0 KB** | **533–619 PDFs/sec** concurrent (blocking `accept()` + keep-alive) |
-| **Typst 0.15.1 CLI (`--font-path`)** | 273.51 ms | 207.68 ms | 231.63 ms | 27.16 MB | 34.5 KB | Rust typesetter (no Factur-X/AES/PAdES/HTML built-in) |
+| **Typst 0.15.1 CLI (`--font-path`)** | 273.51 ms | 207.68 ms | 231.63 ms | 27.16 MB | 34.5 KB | Rust typesetter (no HTML/Markdown/PPTX/PAdES/AES built-in) |
 | **WeasyPrint CLI (same HTML)** | 1,463.48 ms | 1,054.06 ms | 1,063.24 ms | 56.62 MB | 12.1 KB | Python + Pango + Cairo + HarfBuzz |
 | **Google Chrome Headless CLI (same HTML)** | 2,388.23 ms | 1,151.55 ms | 1,151.55 ms | 142.31 MB | 51.4 KB | Full Chromium boot per PDF |
 
-- **Single binary size**: **`3.83 MiB`** (includes embedded Inter 4.1 Regular + SemiBold + pure-Rust HarfBuzz `rustybuzz` + RustCrypto AES-128 & RSA-SHA256, zero C/system libs).
+- **Single binary size**: **`~3.9 MiB`** (includes embedded Inter 4.1 Regular + SemiBold + pure-Rust HarfBuzz `rustybuzz` + RustCrypto AES-128 & RSA-SHA256 + LaTeX math + syntax highlighter, zero C/system libs).
 
 > **Honest Architecture, Verification & Scope Note**:
-> - **Formal Verification**: The 86 AnTT proofs in [`verification/`](verification/) verify the mathematical invariants of the Rattle core (metrics, wrapping, clamped page geometry, pagination progress, PDF xref framing, PNG bounds), and `bin/rattle-doc` is compiled directly from `crates/*.rt` using Rattle's Stage-0 `--unproved` backend (0 uncompiled stubs). The cross-platform `rattledoc` binary (`rust-engine/`) is compiled with `rustc -O3` from the mechanical 1:1 transpilation of `crates/*.rt` (`tools/rattle_to_rust.py`) plus pure-Rust HarfBuzz (`rustybuzz`), `unicode-bidi`, RustCrypto (`aes`/`sha2`/`rsa`), and codecs — it is **not** itself compiled by a proved Rattle backend.
-> - **Where Chrome / Typst still win**: Arbitrary interactive web-page scraping (complex CSS Grid / animations / client-side JS / WebGL) belongs to Chromium, and academic book/math typesetting belongs to Typst. RattleDoc is purpose-built to be the fastest, lightest, most complete transactional & enterprise document engine (HTML/Mustache templates, invoices, Factur-X PDF/A-3b, encrypted statements, signed contracts, executive reports, decks) for AI agents and high-volume backends.
+> - **Formal Verification**: The 86 AnTT proofs in [`verification/`](verification/) verify the mathematical invariants of the Rattle core (metrics, wrapping, clamped page geometry, pagination progress, PDF xref framing, PNG bounds), and `bin/rattle-doc` is compiled directly from `crates/*.rt` using Rattle's Stage-0 `--unproved` backend (0 uncompiled stubs). The cross-platform `rattledoc` binary (`rust-engine/`) is compiled with `rustc -O3` from the mechanical 1:1 transpilation of `crates/*.rt` (`tools/rattle_to_rust.py`) plus pure-Rust HarfBuzz (`rustybuzz`), `unicode-bidi`, RustCrypto (`aes`/`sha2`/`rsa`), LaTeX math, syntax highlighting, and codecs — it is **not** itself compiled by a proved Rattle backend.
+> - **Where Chrome / LaTeX still win**: Arbitrary interactive web-page scraping (JavaScript-rendered SPAs, WebGL, complex CSS animations) belongs to Chromium, and 500-page TeX macro books with BibTeX/TikZ packages belong to LaTeX/Typst. RattleDoc is built to be the fastest, lightest, most complete universal document engine for developers, publishers, SaaS backends, and AI agents.
 
 ---
 

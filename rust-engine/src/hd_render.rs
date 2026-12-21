@@ -574,6 +574,39 @@ pub fn render_scene_hd_rich(
                             c.fill_rect_px(x0, y0, pw, ph, Rgb::new(0xF8, 0xFA, 0xFC), 255);
                             draw_stroke_rect_px(c, x0, y0, pw, ph, 1, Rgb::new(0xCB, 0xD5, 0xE1));
                         }
+                        crate::img_embed::MediaSlotAsset::Math(math) => {
+                            c.fill_rect_px(x0, y0, pw, ph, Rgb::new(0xF8, 0xFA, 0xFC), 255);
+                            draw_stroke_rect_px(c, x0, y0, pw, ph, 1, Rgb::new(0xE2, 0xE8, 0xF0));
+                            let box_w_pt = w as f64 / 100.0;
+                            let box_h_pt = h as f64 / 100.0;
+                            let scale = (box_w_pt / math.width_pt.max(1.0))
+                                .min(box_h_pt / math.height_pt.max(1.0))
+                                .min(1.0);
+                            let ox_cpt = x + (((box_w_pt - math.width_pt * scale).max(0.0) * 50.0) as u32);
+                            let oy_cpt = y + (((box_h_pt - math.height_pt * scale).max(0.0) * 50.0) as u32);
+                            for g in &math.glyphs {
+                                let gx_cpt = ox_cpt + (g.x_pt * scale * 100.0) as u32;
+                                let gy_cpt = oy_cpt + (g.y_pt * scale * 100.0) as u32;
+                                let sz = ((g.size_pt * scale * 100.0) as u32).max(700);
+                                let fid = if g.bold {
+                                    FontId::SansBold
+                                } else if g.italic {
+                                    FontId::SansItalic
+                                } else {
+                                    FontId::Sans
+                                };
+                                draw_text_run_hd(
+                                    c,
+                                    s,
+                                    gx_cpt,
+                                    gy_cpt,
+                                    fid,
+                                    sz,
+                                    Rgb::new(0x0F, 0x17, 0x2A),
+                                    g.text.as_bytes(),
+                                );
+                            }
+                        }
                     }
                 } else {
                     draw_stroke_rect_px(c, x0, y0, pw, ph, 1, Rgb::new(0xCB, 0xD5, 0xE1));

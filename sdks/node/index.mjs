@@ -57,8 +57,14 @@ export class RattleDoc {
         writeFileSync(dataFile, JSON.stringify(opts.data), "utf8");
         args.push("--data", dataFile);
       }
+      if (opts.toc) args.push("--toc");
+      if (opts.theme) args.push("--theme", opts.theme);
+      if (opts.page) args.push("--page", opts.page);
       if (opts.font) args.push("--font", opts.font);
       if (opts.watermark) args.push("--watermark", opts.watermark);
+      if (opts.password) args.push("--password", opts.password);
+      if (opts.pdfa3) args.push("--pdfa3");
+      if (opts.facturx) args.push("--facturx");
       const stdout = execFileSync(this.binary, args, {
         input: Buffer.from(inputText, "utf8"),
         maxBuffer: 64 * 1024 * 1024,
@@ -69,12 +75,33 @@ export class RattleDoc {
     }
   }
 
+  async renderMarkdown(markdown, opts = {}) {
+    if (this.baseUrl) {
+      const pdf = await this._httpPost("/v1/render/markdown", {
+        markdown,
+        toc: opts.toc,
+        data: opts.data,
+        theme: opts.theme,
+        page: opts.page,
+        font: opts.font,
+        watermark: opts.watermark,
+        password: opts.password,
+      });
+      if (opts.outputPath) writeFileSync(opts.outputPath, pdf);
+      return pdf;
+    }
+    return this._runCli("--md", markdown, opts);
+  }
+
   async renderPdf(rdoc, opts = {}) {
     if (this.baseUrl) {
       const pdf = await this._httpPost("/v1/render/pdf", {
         rdoc,
+        theme: opts.theme,
+        page: opts.page,
         font: opts.font,
         watermark: opts.watermark,
+        password: opts.password,
       });
       if (opts.outputPath) writeFileSync(opts.outputPath, pdf);
       return pdf;
@@ -87,8 +114,11 @@ export class RattleDoc {
       const pdf = await this._httpPost("/v1/render/html", {
         html,
         data: opts.data,
+        theme: opts.theme,
+        page: opts.page,
         font: opts.font,
         watermark: opts.watermark,
+        password: opts.password,
       });
       if (opts.outputPath) writeFileSync(opts.outputPath, pdf);
       return pdf;

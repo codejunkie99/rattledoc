@@ -1471,15 +1471,31 @@ pub fn emit_rich_pdf(dl: &DisplayList, assets: &RichDocAssets, doc_watermark: Op
     let pages: Vec<&PageScene> = dl.pages.iter().collect();
     let num_pages = pages.len().max(1);
     let mut page_streams: Vec<(u32, u32, Vec<u8>, Vec<u32>)> = Vec::with_capacity(num_pages);
+    let mut page_heights_cpt: Vec<u32> = Vec::with_capacity(num_pages);
+    // (src_page_idx, x0, y0, x1, y1, target_page_idx, target_y_cpt)
+    let mut pending_gotos: Vec<(usize, f64, f64, f64, f64, usize, u32)> = Vec::new();
+    let mut matched_gotos = vec![false; assets.internal_links.len()];
+
+    // Flatten code block lines with their language tag for exact sequential syntax-highlight matching
+    let mut code_line_langs: Vec<(&str, &str)> = Vec::new();
+    for (lang, lines) in &assets.code_blocks {
+        for l in lines {
+            code_line_langs.push((l.as_str(), lang.as_str()));
+        }
+    }
+    let mut code_cursor = 0usize;
 
     if pages.is_empty() {
         let mut st = Vec::new();
         emit_bg_fill(&mut st, A4_WIDTH_CPT, A4_HEIGHT_CPT, Rgb::WHITE);
         page_streams.push((A4_WIDTH_CPT, A4_HEIGHT_CPT, st, Vec::new()));
+        page_heights_cpt.push(A4_HEIGHT_CPT);
     } else {
         for (p_idx, page) in pages.iter().enumerate() {
             let pw = if page.width > 0 { page.width } else { A4_WIDTH_CPT };
             let ph = if page.height > 0 { page.height } else { A4_HEIGHT_CPT };
+            page_heights_cpt.push(ph);
+            let is_dark_page = (page.bg.r as u32 + page.bg.g as u32 + page.bg.b as u32) < 300;
             let mut st = Vec::with_capacity(page.ops.len() * 64 + 256);
             let mut annot_ids: Vec<u32> = Vec::new();
 
@@ -1525,9 +1541,52 @@ pub fn emit_rich_pdf(dl: &DisplayList, assets: &RichDocAssets, doc_watermark: Op
                     }
                     DisplayOp::DrawText { x, baseline_y, font, font_size_cpt, color, text } => {
                         let bytes = dl.text.slice(text);
-                        fonts.emit_unicode_text(&faces, &mut st, ph, x, baseline_y, font, font_size_cpt, color, bytes);
-                        if !assets.links.is_empty() {
-                            if let Ok(s) = std::str::from_utf8(bytes) {
+                        let mut drew_highlighted = false;
+                        if matches!(font, FontId::Mono) && !code_line_langs.is_empty() {
+                            if let Ok(line_s) = std::str::from_utf8(bytes) {
+                                // Match this mono line against upcoming code block lines (supports wrapped lines too)
+                                let mut matched_lang: Option<&str> = None;
+                                for idx in code_cursor..code_line_langs.len().min(code_cursor + 12) {
+                                    let (cl, lg) = code_line_langs[idx];
+                                    if cl == line_s || (!line_s.trim().is_empty() && cl.contains(line_s.trim())) {
+                                        matched_lang = Some(lg);
+                                        if cl == line_s {
+                                            code_cursor = idx + 1;
+                                        }
+                                        break;
+                                    }
+                                }
+                                if let Some(lang) = matched_lang {
+                                    let spans = crate::syntax::highlight_line(line_s, lang, is_dark_page);
+                                    let pdf_y = flip_y_point(ph, baseline_y);
+                                    let char_w_cpt = (font_size_cpt as f64) * 0.60;
+                                    let mut cur_x_cpt = x as f64;
+                                    for sp in &spans {
+                                        let sp_bytes = sp.text.as_bytes();
+                                        let mut buf = [0u8; 160];
+                                        let mut p = copy_tag(&mut buf, 0, b"BT ");
+                                        p = fmt_rgb_into(&mut buf, p, sp.color);
+                                        p = copy_tag(&mut buf, p, b" rg /F4 ");
+                                        p = fmt_cpt_into(&mut buf, p, font_size_cpt);
+                                        p = copy_tag(&mut buf, p, b" Tf ");
+                                        p = fmt_cpt_into(&mut buf, p, cur_x_cpt.round() as u32);
+                                        p = copy_tag(&mut buf, p, b" ");
+                                        p = fmt_cpt_into(&mut buf, p, pdf_y);
+                                        p = copy_tag(&mut buf, p, b" Td (");
+                                        st.extend_from_slice(&buf[..p]);
+                                        push_pdf_escaped(&mut st, sp_bytes);
+                                        st.extend_from_slice(b") Tj ET\n");
+                                        cur_x_cpt += (sp.text.chars().count() as f64) * char_w_cpt;
+                                    }
+                                    drew_highlighted = true;
+                                }
+                            }
+                        }
+                        if !drew_highlighted {
+                            fonts.emit_unicode_text(&faces, &mut st, ph, x, baseline_y, font, font_size_cpt, color, bytes);
+                        }
+                        if let Ok(s) = std::str::from_utf8(bytes) {
+                            if !assets.links.is_empty() {
                                 for (label, url) in &assets.links {
                                     if !label.is_empty() && s.contains(label.as_str()) {
                                         let aid = next_id;
@@ -1546,6 +1605,29 @@ pub fn emit_rich_pdf(dl: &DisplayList, assets: &RichDocAssets, doc_watermark: Op
                                         );
                                         objs.push(PdfObj { id: aid, body: abody.into_bytes() });
                                         annot_ids.push(aid);
+                                    }
+                                }
+                            }
+                            // Match TOC entries to internal /GoTo destinations
+                            if !assets.internal_links.is_empty() && font_size_cpt <= 1150 {
+                                let st_trim = s.trim();
+                                for (li, ilink) in assets.internal_links.iter().enumerate() {
+                                    if !matched_gotos[li] && !ilink.match_text.is_empty() && st_trim == ilink.match_text {
+                                        matched_gotos[li] = true;
+                                        let x0 = x as f64 / 100.0;
+                                        let x1 = ((pw as f64 / 100.0) - 40.0).max(x0 + 180.0);
+                                        let y0 = flip_y_point(ph, baseline_y) as f64 / 100.0 - 3.0;
+                                        let y1 = y0 + (font_size_cpt as f64 / 100.0) * 1.25;
+                                        pending_gotos.push((
+                                            p_idx,
+                                            x0,
+                                            y0,
+                                            x1,
+                                            y1,
+                                            ilink.target_page_idx,
+                                            ilink.target_y_cpt,
+                                        ));
+                                        break;
                                     }
                                 }
                             }
@@ -1572,6 +1654,109 @@ pub fn emit_rich_pdf(dl: &DisplayList, assets: &RichDocAssets, doc_watermark: Op
                                 }
                                 MediaSlotAsset::Svg(svg) => {
                                     svg.emit_pdf(&mut st, ph, x, y, w, h);
+                                }
+                                MediaSlotAsset::Math(math) => {
+                                    // Subtle equation framing + crisp vector fraction/sqrt/matrix rules + TrueType glyphs
+                                    let bg_col = if is_dark_page {
+                                        Rgb { r: 30, g: 41, b: 59 }
+                                    } else {
+                                        Rgb { r: 248, g: 250, b: 252 }
+                                    };
+                                    let border_col = if is_dark_page {
+                                        Rgb { r: 51, g: 65, b: 85 }
+                                    } else {
+                                        Rgb { r: 226, g: 232, b: 240 }
+                                    };
+                                    let ink_col = if is_dark_page {
+                                        Rgb { r: 241, g: 245, b: 249 }
+                                    } else {
+                                        Rgb { r: 15, g: 23, b: 42 }
+                                    };
+                                    let muted_col = if is_dark_page {
+                                        Rgb { r: 148, g: 163, b: 184 }
+                                    } else {
+                                        Rgb { r: 100, g: 116, b: 139 }
+                                    };
+                                    emit_fill_rounded(&mut st, ph, page.bg, x, y, w, h, 600, bg_col, 255);
+                                    emit_stroke_rounded(&mut st, ph, x, y, w, h, 600, 60, border_col);
+
+                                    let box_w_pt = w as f64 / 100.0;
+                                    let box_h_pt = h as f64 / 100.0;
+                                    let tag_reserve = if math.tag.is_some() { 34.0 } else { 0.0 };
+                                    let avail_w = (box_w_pt - tag_reserve - 8.0).max(24.0);
+                                    let scale = (avail_w / math.width_pt.max(1.0))
+                                        .min((box_h_pt - 4.0) / math.height_pt.max(1.0))
+                                        .min(1.0);
+                                    let ox_pt = (x as f64 / 100.0) + (avail_w - math.width_pt * scale).max(0.0) * 0.5 + 4.0;
+                                    let oy_pt = (y as f64 / 100.0) + (box_h_pt - math.height_pt * scale).max(0.0) * 0.5;
+
+                                    // Vector fraction bars, radical hooks, stretchy brackets
+                                    if !math.lines.is_empty() {
+                                        st.extend_from_slice(
+                                            format!(
+                                                "q {:.3} {:.3} {:.3} RG 1 J 1 j\n",
+                                                ink_col.r as f64 / 255.0,
+                                                ink_col.g as f64 / 255.0,
+                                                ink_col.b as f64 / 255.0
+                                            )
+                                            .as_bytes(),
+                                        );
+                                        let ph_pt = ph as f64 / 100.0;
+                                        for ln in &math.lines {
+                                            let x1 = ox_pt + ln.x1_pt * scale;
+                                            let y1 = ph_pt - (oy_pt + ln.y1_pt * scale);
+                                            let x2 = ox_pt + ln.x2_pt * scale;
+                                            let y2 = ph_pt - (oy_pt + ln.y2_pt * scale);
+                                            let sw = (ln.stroke_pt * scale).max(0.45);
+                                            st.extend_from_slice(
+                                                format!("{sw:.2} w {x1:.2} {y1:.2} m {x2:.2} {y2:.2} l S\n").as_bytes(),
+                                            );
+                                        }
+                                        st.extend_from_slice(b"Q\n");
+                                    }
+
+                                    // TrueType / HarfBuzz math glyphs
+                                    for g in &math.glyphs {
+                                        let gx_cpt = ((ox_pt + g.x_pt * scale) * 100.0).round() as u32;
+                                        let gy_cpt = ((oy_pt + g.y_pt * scale) * 100.0).round() as u32;
+                                        let sz_cpt = ((g.size_pt * scale * 100.0).round() as u32).max(550);
+                                        let fid = if g.bold {
+                                            FontId::SansBold
+                                        } else if g.italic {
+                                            FontId::SansItalic
+                                        } else {
+                                            FontId::Sans
+                                        };
+                                        fonts.emit_unicode_text(
+                                            &faces,
+                                            &mut st,
+                                            ph,
+                                            gx_cpt,
+                                            gy_cpt,
+                                            fid,
+                                            sz_cpt,
+                                            ink_col,
+                                            g.text.as_bytes(),
+                                        );
+                                    }
+
+                                    // Right-aligned equation number `(1)`
+                                    if let Some(ref tag) = math.tag {
+                                        let tag_txt = format!("({tag})");
+                                        let tx_cpt = (x + w).saturating_sub((tag_txt.len() as u32 * 520) + 1000);
+                                        let ty_cpt = y + (h / 2) + 320;
+                                        fonts.emit_unicode_text(
+                                            &faces,
+                                            &mut st,
+                                            ph,
+                                            tx_cpt,
+                                            ty_cpt,
+                                            FontId::Sans,
+                                            950,
+                                            muted_col,
+                                            tag_txt.as_bytes(),
+                                        );
+                                    }
                                 }
                             }
                         }
@@ -1622,7 +1807,30 @@ pub fn emit_rich_pdf(dl: &DisplayList, assets: &RichDocAssets, doc_watermark: Op
         None
     };
 
+    // Pre-allocate page object IDs so internal /GoTo TOC links can target exact page IDs
     let mut page_ids = Vec::with_capacity(page_streams.len());
+    for _ in 0..page_streams.len() {
+        page_ids.push(next_id);
+        next_id += 1;
+    }
+
+    // Emit internal /GoTo link annotations for clickable Table of Contents rows
+    for (src_p, x0, y0, x1, y1, dst_p, dst_y_cpt) in pending_gotos {
+        if src_p < page_streams.len() && dst_p < page_ids.len() {
+            let target_pid = page_ids[dst_p];
+            let dst_ph = page_heights_cpt.get(dst_p).copied().unwrap_or(A4_HEIGHT_CPT);
+            let dst_y_pt = ((dst_ph.saturating_sub(dst_y_cpt)) as f64 / 100.0 + 20.0).min(dst_ph as f64 / 100.0);
+            let aid = next_id;
+            next_id += 1;
+            let abody = format!(
+                "<< /Type /Annot /Subtype /Link /Rect [{x0:.2} {y0:.2} {x1:.2} {y1:.2}] \
+                 /Border [0 0 0] /Dest [{target_pid} 0 R /XYZ 0 {dst_y_pt:.2} 0] >>"
+            );
+            objs.push(PdfObj { id: aid, body: abody.into_bytes() });
+            page_streams[src_p].3.push(aid);
+        }
+    }
+
     for (p_idx, (pw, ph, raw_stream, mut annot_ids)) in page_streams.into_iter().enumerate() {
         let zstream = zlib_compress_fast(&raw_stream);
         let content_id = next_id;
@@ -1635,8 +1843,7 @@ pub fn emit_rich_pdf(dl: &DisplayList, assets: &RichDocAssets, doc_watermark: Op
         cbody.extend_from_slice(b"\nendstream");
         objs.push(PdfObj { id: content_id, body: cbody });
 
-        let page_id = next_id;
-        next_id += 1;
+        let page_id = page_ids[p_idx];
         if p_idx == 0 {
             if let Some((_, sig_widget_id)) = sig_ids {
                 annot_ids.push(sig_widget_id);
@@ -1659,7 +1866,6 @@ pub fn emit_rich_pdf(dl: &DisplayList, assets: &RichDocAssets, doc_watermark: Op
              /Contents {content_id} 0 R{annots_kv} >>"
         );
         objs.push(PdfObj { id: page_id, body: pbody.into_bytes() });
-        page_ids.push(page_id);
     }
 
     // Emit PAdES / PKCS#7 signature widget & placeholder value object
@@ -1785,6 +1991,19 @@ pub fn emit_rich_pdf(dl: &DisplayList, assets: &RichDocAssets, doc_watermark: Op
         catalog_extra.push_str(&format!(
             " /AcroForm << /Fields [{sig_widget_id} 0 R] /SigFlags 3 >>"
         ));
+    }
+
+    // Emit ISO 32000-1 hierarchical PDF /Outlines sidebar bookmarks for all document headings
+    if let Some((outlines_id, outline_objs)) =
+        crate::doc_features::emit_pdf_outlines(&assets.outlines, &page_ids, &page_heights_cpt, &mut next_id)
+    {
+        for (oid, obody) in outline_objs {
+            objs.push(PdfObj { id: oid, body: obody });
+        }
+        catalog_extra.push_str(&format!(" /Outlines {outlines_id} 0 R"));
+        if assets.outlines.len() >= 2 {
+            catalog_extra.push_str(" /PageMode /UseOutlines");
+        }
     }
 
     let kids: Vec<String> = page_ids.iter().map(|id| format!("{id} 0 R")).collect();

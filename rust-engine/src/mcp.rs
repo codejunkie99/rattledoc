@@ -15,13 +15,13 @@ use std::path::Path;
 use std::process::Command;
 
 const SERVER_NAME: &str = "rattledoc";
-const SERVER_VERSION: &str = "2.4.0";
+const SERVER_VERSION: &str = "2.5.0";
 const PROTOCOL_VERSION: &str = "2024-11-05";
 
 const TOOLS_SCHEMA_JSON: &str = r#"[
   {
     "name": "list_templates",
-    "description": "List all 8 built-in executive RattleDoc templates and .rdoc syntax (including :::image, :::qr, :::progress, :::timeline, :::signature, custom TTF fonts, and watermarks).",
+    "description": "List all 14 built-in universal RattleDoc templates (academic papers, whitepapers, NDAs/contracts, certificates, API docs, newsletters, pitch decks, reports, resumes, proposals, and invoices).",
     "inputSchema": {
       "type": "object",
       "properties": {},
@@ -36,7 +36,7 @@ const TOOLS_SCHEMA_JSON: &str = r#"[
       "properties": {
         "template_id": {
           "type": "string",
-          "description": "Template ID: pitch-deck, invoice, board-report, proposal, investor-update, one-pager, rfc, or resume"
+          "description": "Template ID: academic-paper, whitepaper, contract-nda, certificate, api-docs, newsletter, pitch-deck, board-report, proposal, investor-update, one-pager, tech-spec, resume, or invoice"
         }
       },
       "required": ["template_id"]
@@ -233,19 +233,41 @@ const TOOLS_SCHEMA_JSON: &str = r#"[
   },
   {
     "name": "render_html",
-    "description": "Compile an 80/20 HTML+CSS transactional document (with optional {{mustache}} data JSON, flex columns, repeating-header tables, inline vector <svg>, and HarfBuzz OpenType shaping) directly to a compact PDF in ~2 ms with zero Chrome.",
+    "description": "Compile an HTML5+CSS document (with optional {{mustache}} data JSON, @page headers/footers, flex/grid columns, repeating-header tables, inline vector <svg>, syntax-highlighted code, and HarfBuzz OpenType shaping) directly to a compact PDF in ~3 ms with zero Chrome.",
     "inputSchema": {
       "type": "object",
       "properties": {
-        "html": { "type": "string", "description": "HTML+CSS document or fragment (supports {{var}}, {{#each}}, {{#if}}, @page, display:flex, tables, inline <svg>, <img>)." },
+        "html": { "type": "string", "description": "HTML+CSS document or fragment (supports {{var}}, {{#each}}, {{#if}}, @page, display:flex/grid, tables, inline <svg>, <img>)." },
         "data": { "type": "object", "description": "Optional JSON context for {{mustache}} template interpolation." },
         "output_path": { "type": "string", "description": "Optional path to write the PDF; omit to return pdf_base64." },
         "font": { "type": "string", "description": "Optional font path or comma-separated fallback chain (.ttf, .ttc, .otf)." },
         "watermark": { "type": "string", "description": "Optional diagonal translucent watermark text." },
+        "password": { "type": "string", "description": "Optional AES-128 user password to encrypt the PDF." },
         "base_dir": { "type": "string", "description": "Optional base directory for resolving relative <img> paths." },
         "preview": { "type": "boolean", "description": "If true, also return page 1 as an inline PNG image." }
       },
       "required": ["html"]
+    }
+  },
+  {
+    "name": "render_markdown",
+    "description": "Render any GitHub Flavored Markdown document into a publication-grade PDF with automatic PDF /Outlines sidebar bookmarks, clickable 2-pass Table of Contents, native 2D vector LaTeX math ($$...$$ and $...$), multi-language syntax-highlighted code blocks, GitHub Alerts, and footnotes.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "markdown": { "type": "string", "description": "Full GitHub Flavored Markdown source (supports YAML frontmatter, [TOC], $$math$$, ```lang code, > [!NOTE] alerts, [^1] footnotes, tables, and task lists)." },
+        "toc": { "type": "boolean", "description": "If true, auto-insert a clickable 2-pass Table of Contents at the top of the document." },
+        "data": { "type": "object", "description": "Optional JSON context for {{mustache}} template interpolation." },
+        "theme": { "type": "string", "description": "Optional theme: slate, ocean, forest, warm, or dark." },
+        "page": { "type": "string", "description": "Optional page preset: a4, a4-landscape, letter, letter-landscape, 16x9, square." },
+        "font": { "type": "string", "description": "Optional font path or comma-separated fallback chain (.ttf, .ttc, .otf)." },
+        "watermark": { "type": "string", "description": "Optional diagonal translucent watermark text." },
+        "password": { "type": "string", "description": "Optional AES-128 user password to encrypt the PDF." },
+        "output_path": { "type": "string", "description": "Optional path to write the PDF; omit to return pdf_base64." },
+        "base_dir": { "type": "string", "description": "Optional base directory for resolving relative image paths." },
+        "preview": { "type": "boolean", "description": "If true, also return page 1 as an inline PNG image." }
+      },
+      "required": ["markdown"]
     }
   }
 ]"#;
@@ -664,7 +686,7 @@ fn call_tool(name: &str, args: &JsonValue) -> String {
                     return tool_err(&e);
                 }
                 let meta = format!(
-                    r#"{{"ok":true,"output_path":"{}","size_bytes":{},"elapsed_ms":{:.2},"engine":"rattledoc-2.3"}}"#,
+                    r#"{{"ok":true,"output_path":"{}","size_bytes":{},"elapsed_ms":{:.2},"engine":"rattledoc-2.5"}}"#,
                     escape_json(path),
                     pdf_bytes.len(),
                     ms
@@ -672,7 +694,43 @@ fn call_tool(name: &str, args: &JsonValue) -> String {
                 tool_ok_with_preview(&meta, &rdoc, &kit, want_preview)
             } else {
                 let meta = format!(
-                    r#"{{"ok":true,"size_bytes":{},"elapsed_ms":{:.2},"engine":"rattledoc-2.3","pdf_base64":"{}"}}"#,
+                    r#"{{"ok":true,"size_bytes":{},"elapsed_ms":{:.2},"engine":"rattledoc-2.5","pdf_base64":"{}"}}"#,
+                    pdf_bytes.len(),
+                    ms,
+                    base64_encode(&pdf_bytes)
+                );
+                tool_ok_with_preview(&meta, &rdoc, &kit, want_preview)
+            }
+        }
+        "render_markdown" => {
+            let raw_md = args.get("markdown").and_then(|v| v.as_str()).unwrap_or("");
+            if raw_md.trim().is_empty() {
+                return tool_err("Missing required 'markdown' string");
+            }
+            let md = if let Some(data) = args.get("data") {
+                crate::template_engine::render_template(raw_md, data)
+            } else {
+                raw_md.to_string()
+            };
+            let force_toc = args.get("toc").and_then(|v| v.as_bool()).unwrap_or(false);
+            let rdoc = crate::markdown::markdown_to_rdoc(&md, force_toc);
+            let kit = extract_brand_kit(args);
+            let want_preview = args.get("preview").and_then(|v| v.as_bool()).unwrap_or(false);
+            let (pdf_bytes, ms) = render_pdf_native(&rdoc, &kit);
+            if let Some(path) = args.get("output_path").and_then(|v| v.as_str()).filter(|s| !s.is_empty()) {
+                if let Err(e) = write_file_creating_dirs(path, &pdf_bytes) {
+                    return tool_err(&e);
+                }
+                let meta = format!(
+                    r#"{{"ok":true,"output_path":"{}","size_bytes":{},"elapsed_ms":{:.2},"engine":"rattledoc-2.5"}}"#,
+                    escape_json(path),
+                    pdf_bytes.len(),
+                    ms
+                );
+                tool_ok_with_preview(&meta, &rdoc, &kit, want_preview)
+            } else {
+                let meta = format!(
+                    r#"{{"ok":true,"size_bytes":{},"elapsed_ms":{:.2},"engine":"rattledoc-2.5","pdf_base64":"{}"}}"#,
                     pdf_bytes.len(),
                     ms,
                     base64_encode(&pdf_bytes)

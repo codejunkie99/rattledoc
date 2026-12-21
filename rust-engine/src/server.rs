@@ -312,8 +312,30 @@ fn brand_kit_from_json(v: &JsonValue) -> BrandKit {
 
 pub fn render_pdf_native(rdoc: &str, kit: &BrandKit) -> (Vec<u8>, f64) {
     let t0 = Instant::now();
-    let branded = apply_brand_kit(rdoc, kit);
-    let (link_clean, links) = preprocess_markdown_links(&branded);
+    let fn_clean = crate::markdown::preprocess_footnotes(rdoc);
+    let math_clean = crate::markdown::preprocess_math_blocks(&fn_clean);
+    let branded = apply_brand_kit(&math_clean, kit);
+
+    // 2-pass layout when `:::toc` is present so TOC page numbers & internal /GoTo links are 100% exact
+    let (final_source, internal_links) = if crate::doc_features::has_toc_directive(&branded) {
+        let (pass1_src, _) = crate::doc_features::expand_toc_directive(&branded, None);
+        let (p1_links_clean, _) = preprocess_markdown_links(&pass1_src);
+        let (p1_rich, _) = extract_rich_content(
+            &p1_links_clean,
+            kit.base_dir.as_deref(),
+            kit.font_path.as_deref(),
+            kit.watermark.as_deref(),
+            kit.logo_base64.as_deref(),
+        );
+        let p1_doc = parser::parse_document(p1_rich.as_bytes());
+        let p1_dl = layout::layout_document(&p1_doc);
+        let p1_headings = crate::doc_features::resolve_heading_positions(&pass1_src, &p1_dl);
+        crate::doc_features::expand_toc_directive(&branded, Some(&p1_headings))
+    } else {
+        (branded, Vec::new())
+    };
+
+    let (link_clean, links) = preprocess_markdown_links(&final_source);
     let (rich_rdoc, mut assets) = extract_rich_content(
         &link_clean,
         kit.base_dir.as_deref(),
@@ -322,6 +344,8 @@ pub fn render_pdf_native(rdoc: &str, kit: &BrandKit) -> (Vec<u8>, f64) {
         kit.logo_base64.as_deref(),
     );
     assets.links = links;
+    assets.internal_links = internal_links;
+    assets.code_blocks = crate::syntax::extract_code_block_langs(&link_clean);
     assets.pdfa3 = kit.pdfa3;
     assets.attachments = kit.attachments.clone();
     assets.encrypt = kit.encrypt.clone();
@@ -336,6 +360,7 @@ pub fn render_pdf_native(rdoc: &str, kit: &BrandKit) -> (Vec<u8>, f64) {
         None
     };
     let dl = layout::layout_document(&doc);
+    assets.outlines = crate::doc_features::resolve_heading_positions(&link_clean, &dl);
     let pdf_bytes = emit_rich_pdf(&dl, &assets, doc_wm.as_deref());
     let ms = t0.elapsed().as_secs_f64() * 1000.0;
     (pdf_bytes, ms)
@@ -925,6 +950,57 @@ fn dispatch_request(
                 (body_str.to_string(), BrandKit::default())
             };
             let rdoc = crate::html_css::html_to_rdoc(&html_src);
+            let (pdf_bytes, ms) = render_pdf_native(&rdoc, &kit);
+            let ms_str = format!("{:.2}", ms);
+            if query.contains("json=1") {
+                let j = format!(
+                    r#"{{"ok":true,"elapsed_ms":{:.2},"size_bytes":{},"pdf_base64":"{}"}}"#,
+                    ms,
+                    pdf_bytes.len(),
+                    base64_encode(&pdf_bytes)
+                );
+                send_json(&mut stream, 200, &j);
+            } else {
+                let extra = [
+                    ("X-Render-Time-Ms", ms_str.as_str()),
+                    ("Content-Disposition", "inline; filename=\"document.pdf\""),
+                ];
+                send_response(&mut stream, 200, "OK", "application/pdf", &pdf_bytes, &extra);
+            }
+            return;
+        }
+
+        // First-Class GitHub Flavored Markdown -> Vector PDF endpoint (Auto-TOC, Bookmarks, Math, Syntax Code, Footnotes)
+        if path == "/api/render/markdown" || path == "/v1/render/markdown" {
+            let trimmed_b = body_str.trim_start();
+            let (md_src, force_toc, kit) = if trimmed_b.starts_with('{') {
+                let parsed = match parse_json(&body_str) {
+                    Ok(v) => v,
+                    Err(e) => {
+                        send_json(&mut stream, 400, &format!(r#"{{"error":"Invalid JSON: {}"}}"#, escape_json(e)));
+                        return;
+                    }
+                };
+                let raw_md = parsed
+                    .get("markdown")
+                    .or_else(|| parsed.get("md"))
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("");
+                if raw_md.trim().is_empty() {
+                    send_json(&mut stream, 400, r#"{"error":"Missing 'markdown' field"}"#);
+                    return;
+                }
+                let rendered_md = if let Some(data) = parsed.get("data") {
+                    crate::template_engine::render_template(raw_md, data)
+                } else {
+                    raw_md.to_string()
+                };
+                let toc = parsed.get("toc").and_then(|v| v.as_bool()).unwrap_or(false);
+                (rendered_md, toc, brand_kit_from_json(&parsed))
+            } else {
+                (body_str.to_string(), false, BrandKit::default())
+            };
+            let rdoc = crate::markdown::markdown_to_rdoc(&md_src, force_toc);
             let (pdf_bytes, ms) = render_pdf_native(&rdoc, &kit);
             let ms_str = format!("{:.2}", ms);
             if query.contains("json=1") {

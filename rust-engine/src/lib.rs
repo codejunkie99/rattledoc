@@ -3,11 +3,14 @@
 //! Zero external dependencies; shared by the CLI/API/MCP binary (`rattledoc`) and the native GPU Rune desktop app (`RattleDoc`).
 
 pub mod deflate;
+pub mod doc_features;
 pub mod hd_render;
 pub mod html_css;
 pub mod img_embed;
 pub mod invoice;
 pub mod json;
+pub mod markdown;
+pub mod math_render;
 pub mod mcp;
 pub mod media;
 pub mod pdf_crypto;
@@ -19,6 +22,7 @@ pub mod rt_core;
 pub mod server;
 pub mod shaper;
 pub mod svg_embed;
+pub mod syntax;
 pub mod template_engine;
 pub mod templates;
 pub mod ttf_pdf;

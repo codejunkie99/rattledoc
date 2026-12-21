@@ -35,7 +35,10 @@ struct CssRule {
     text_align: Option<String>,
     page_break_before: bool,
     is_callout: bool,
+    is_card: bool,
     is_kpi: bool,
+    is_toc: bool,
+    is_math: bool,
 }
 
 #[derive(Default)]
@@ -43,6 +46,10 @@ struct Sheet {
     page_size: Option<String>,
     page_margin: Option<String>,
     theme: Option<String>,
+    primary: Option<String>,
+    accent: Option<String>,
+    header: Option<String>,
+    footer: Option<String>,
     rules: HashMap<String, CssRule>,
 }
 
@@ -306,6 +313,38 @@ fn parse_css_declarations(decls: &str, rule: &mut CssRule) {
     }
 }
 
+fn parse_page_margin_content(raw: &str) -> Option<String> {
+    let idx = raw.to_ascii_lowercase().find("content:")?;
+    let val = raw[idx + 8..].split(';').next()?.trim();
+    let mut out = String::new();
+    let mut i = 0usize;
+    let bytes = val.as_bytes();
+    while i < bytes.len() {
+        if bytes[i] == b'"' || bytes[i] == b'\'' {
+            let q = bytes[i];
+            i += 1;
+            let start = i;
+            while i < bytes.len() && bytes[i] != q {
+                i += 1;
+            }
+            out.push_str(&val[start..i]);
+            if i < bytes.len() {
+                i += 1;
+            }
+        } else if val[i..].to_ascii_lowercase().starts_with("counter(pages)") {
+            out.push_str("{pages}");
+            i += 14;
+        } else if val[i..].to_ascii_lowercase().starts_with("counter(page)") {
+            out.push_str("{page}");
+            i += 13;
+        } else {
+            i += 1;
+        }
+    }
+    let trimmed = out.trim().to_string();
+    if trimmed.is_empty() { None } else { Some(trimmed) }
+}
+
 fn parse_stylesheet(css: &str, sheet: &mut Sheet) {
     // Strip CSS /* ... */ comments
     let mut clean = String::with_capacity(css.len());
@@ -327,21 +366,63 @@ fn parse_stylesheet(css: &str, sheet: &mut Sheet) {
     while let Some(lb_rel) = clean[pos..].find('{') {
         let lb = pos + lb_rel;
         let sel_raw = clean[pos..lb].trim();
-        let Some(rb_rel) = clean[lb + 1..].find('}') else { break };
-        let rb = lb + 1 + rb_rel;
-        let body = clean[lb + 1..rb].trim();
-        pos = rb + 1;
+        // Match balanced braces so nested `@page { @bottom-center { content: ... } }` parses cleanly
+        let mut depth = 1usize;
+        let mut scan = lb + 1;
+        let cb = clean.as_bytes();
+        while scan < cb.len() && depth > 0 {
+            if cb[scan] == b'{' {
+                depth += 1;
+            } else if cb[scan] == b'}' {
+                depth -= 1;
+                if depth == 0 {
+                    break;
+                }
+            }
+            scan += 1;
+        }
+        if depth != 0 {
+            break;
+        }
+        let body = clean[lb + 1..scan].trim();
+        pos = scan + 1;
 
         if sel_raw.eq_ignore_ascii_case("@page") {
+            // Extract nested @top-* / @bottom-* margin boxes
+            let mut mpos = 0usize;
+            while let Some(at_rel) = body[mpos..].find('@') {
+                let at_abs = mpos + at_rel;
+                let Some(mlb_rel) = body[at_abs..].find('{') else { break };
+                let mlb = at_abs + mlb_rel;
+                let Some(mrb_rel) = body[mlb + 1..].find('}') else { break };
+                let mrb = mlb + 1 + mrb_rel;
+                let mname = body[at_abs..mlb].trim().to_ascii_lowercase();
+                let mbody = &body[mlb + 1..mrb];
+                if let Some(txt) = parse_page_margin_content(mbody) {
+                    if mname.starts_with("@top") {
+                        sheet.header = Some(txt);
+                    } else if mname.starts_with("@bottom") {
+                        sheet.footer = Some(txt);
+                    }
+                }
+                mpos = mrb + 1;
+            }
             for decl in body.split(';') {
+                if decl.contains('{') || decl.contains('}') {
+                    continue;
+                }
                 if let Some((k, v)) = decl.split_once(':') {
                     let kl = k.trim().to_ascii_lowercase();
                     let vl = v.trim().to_ascii_lowercase();
                     if kl == "size" {
-                        if vl.contains("letter") {
+                        if vl.contains("letter") && vl.contains("landscape") {
+                            sheet.page_size = Some("letter-landscape".to_string());
+                        } else if vl.contains("a4") && vl.contains("landscape") {
+                            sheet.page_size = Some("a4-landscape".to_string());
+                        } else if vl.contains("letter") {
                             sheet.page_size = Some("letter".to_string());
                         } else if vl.contains("landscape") {
-                            sheet.page_size = Some("16:9".to_string());
+                            sheet.page_size = Some("16x9".to_string());
                         } else if vl.contains("a4") {
                             sheet.page_size = Some("a4".to_string());
                         }
@@ -360,13 +441,24 @@ fn parse_stylesheet(css: &str, sheet: &mut Sheet) {
         }
 
         if sel_raw.contains(":root") || sel_raw == "body" {
+            for decl in body.split(';') {
+                if let Some((k, v)) = decl.split_once(':') {
+                    let kl = k.trim().to_ascii_lowercase();
+                    let vl = v.trim();
+                    if (kl == "--primary" || kl == "--brand") && vl.starts_with('#') && vl.len() == 7 {
+                        sheet.primary = Some(vl.to_string());
+                    } else if kl == "--accent" && vl.starts_with('#') && vl.len() == 7 {
+                        sheet.accent = Some(vl.to_string());
+                    }
+                }
+            }
             let bl = body.to_ascii_lowercase();
             if bl.contains("#059669") || bl.contains("#10b981") {
-                sheet.theme = Some("emerald".to_string());
-            } else if bl.contains("#7c3aed") || bl.contains("#6366f1") {
-                sheet.theme = Some("indigo".to_string());
-            } else if bl.contains("#dc2626") || bl.contains("#e11d48") {
-                sheet.theme = Some("crimson".to_string());
+                sheet.theme = Some("forest".to_string());
+            } else if bl.contains("#2563eb") || bl.contains("#0ea5e9") {
+                sheet.theme = Some("ocean".to_string());
+            } else if bl.contains("#d97706") || bl.contains("#ea580c") {
+                sheet.theme = Some("warm".to_string());
             }
         }
 
@@ -382,6 +474,9 @@ fn parse_stylesheet(css: &str, sheet: &mut Sheet) {
             }
             if s.contains("callout") || s.contains("notice") || s.contains("alert") {
                 entry.is_callout = true;
+            }
+            if s.contains("card") || s.contains("panel") {
+                entry.is_card = true;
             }
         }
     }
@@ -410,7 +505,7 @@ fn compute_rule(tag: &str, attrs: &[(String, String)], sheet: &Sheet) -> CssRule
     if let Some(cls) = get_attr(attrs, "class") {
         for c in cls.split_whitespace() {
             let cl = c.to_ascii_lowercase();
-            if cl == "flex" || cl == "row" || cl == "columns" || cl == "grid" || cl == "kpi-row" {
+            if cl == "flex" || cl == "row" || cl == "columns" || cl == "grid" || cl == "kpi-row" || cl.starts_with("grid-cols-") {
                 rule.display_flex = true;
             }
             if cl == "page-break" || cl == "pagebreak" {
@@ -419,8 +514,17 @@ fn compute_rule(tag: &str, attrs: &[(String, String)], sheet: &Sheet) -> CssRule
             if cl == "callout" || cl == "alert" || cl == "notice" {
                 rule.is_callout = true;
             }
+            if cl == "card" || cl == "box" || cl == "panel" {
+                rule.is_card = true;
+            }
             if cl == "kpi" || cl == "metric" || cl == "stat" {
                 rule.is_kpi = true;
+            }
+            if cl == "toc" || cl == "table-of-contents" {
+                rule.is_toc = true;
+            }
+            if cl == "math" || cl == "equation" {
+                rule.is_math = true;
             }
             if let Some(r) = sheet.rules.get(&format!(".{cl}")) {
                 merge_rule(&mut rule, r);
@@ -444,7 +548,10 @@ fn merge_rule(dst: &mut CssRule, src: &CssRule) {
     if src.text_align.is_some() { dst.text_align = src.text_align.clone(); }
     if src.page_break_before { dst.page_break_before = true; }
     if src.is_callout { dst.is_callout = true; }
+    if src.is_card { dst.is_card = true; }
     if src.is_kpi { dst.is_kpi = true; }
+    if src.is_toc { dst.is_toc = true; }
+    if src.is_math { dst.is_math = true; }
 }
 
 fn collapse_ws(s: &str) -> String {
@@ -708,12 +815,42 @@ fn emit_blocks(nodes: &[Node], sheet: &Sheet, out: &mut String, depth: usize) {
                         }
                     }
                     "pre" => {
+                        let mut lang = String::new();
+                        for ch in children {
+                            if let Node::Elem { tag: ct, attrs: ca, .. } = ch {
+                                if ct == "code" {
+                                    if let Some(cls) = get_attr(ca, "class") {
+                                        for tok in cls.split_whitespace() {
+                                            if let Some(l) = tok.strip_prefix("language-").or_else(|| tok.strip_prefix("lang-")) {
+                                                lang = l.to_string();
+                                                break;
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
                         let code = extract_plain_text(children);
-                        out.push_str("\n```\n");
+                        out.push_str(&format!("\n```{lang}\n"));
                         out.push_str(code.trim_matches('\n'));
                         out.push_str("\n```\n\n");
                     }
                     "table" => emit_table(children, sheet, out),
+                    "dl" => {
+                        for ch in children {
+                            if let Node::Elem { tag: dt_tag, children: dc, .. } = ch {
+                                let txt = collapse_ws(&render_inline(dc));
+                                if !txt.is_empty() {
+                                    if dt_tag == "dt" {
+                                        out.push_str(&format!("- **{txt}**\n"));
+                                    } else if dt_tag == "dd" {
+                                        out.push_str(&format!("  {txt}\n"));
+                                    }
+                                }
+                            }
+                        }
+                        out.push('\n');
+                    }
                     "ul" | "ol" => {
                         let ordered = tag == "ol";
                         let mut idx = 1usize;
@@ -752,10 +889,26 @@ fn emit_blocks(nodes: &[Node], sheet: &Sheet, out: &mut String, depth: usize) {
                         }
                     }
                     "div" | "section" | "aside" => {
-                        if rule.is_callout {
+                        if rule.is_toc {
+                            out.push_str("\n:::toc\n:::\n\n");
+                            continue;
+                        }
+                        if rule.is_math {
+                            let expr = extract_plain_text(children);
+                            let expr_t = expr.trim();
+                            if !expr_t.is_empty() {
+                                out.push_str(&format!("\n:::math\n{expr_t}\n:::\n\n"));
+                            }
+                            continue;
+                        }
+                        if rule.is_callout || (rule.is_card && depth == 0 && !rule.display_flex) {
                             let txt = collapse_ws(&render_inline(children));
                             if !txt.is_empty() {
-                                out.push_str(&format!("\n> {txt}\n\n"));
+                                if rule.is_callout {
+                                    out.push_str(&format!("\n:::callout info\n{txt}\n:::\n\n"));
+                                } else {
+                                    out.push_str(&format!("\n> {txt}\n\n"));
+                                }
                             }
                             continue;
                         }
@@ -833,7 +986,7 @@ fn emit_blocks(nodes: &[Node], sheet: &Sheet, out: &mut String, depth: usize) {
     }
 }
 
-/// Compiles an HTML+CSS transactional document into RattleDoc `.rdoc` source ready for layout & PDF emission.
+/// Compiles an HTML+CSS document into RattleDoc `.rdoc` source ready for layout & PDF emission.
 pub fn html_to_rdoc(html: &str) -> String {
     let nodes = parse_html_nodes(html);
     let mut sheet = Sheet::default();
@@ -846,7 +999,7 @@ pub fn html_to_rdoc(html: &str) -> String {
         out.push_str(&format!("title: {title}\n"));
     }
     out.push_str(&format!(
-        "size: {}\n",
+        "page: {}\n",
         sheet.page_size.as_deref().unwrap_or("a4")
     ));
     if let Some(m) = &sheet.page_margin {
@@ -854,6 +1007,18 @@ pub fn html_to_rdoc(html: &str) -> String {
     }
     if let Some(th) = &sheet.theme {
         out.push_str(&format!("theme: {th}\n"));
+    }
+    if let Some(p) = &sheet.primary {
+        out.push_str(&format!("primary: {p}\n"));
+    }
+    if let Some(a) = &sheet.accent {
+        out.push_str(&format!("accent: {a}\n"));
+    }
+    if let Some(h) = &sheet.header {
+        out.push_str(&format!("header: {h}\n"));
+    }
+    if let Some(f) = &sheet.footer {
+        out.push_str(&format!("footer: {f}\n"));
     }
     out.push_str("---\n\n");
 

@@ -1,15 +1,16 @@
-"""RattleDoc Python SDK (v2.3.0) — Zero-dependency client for CLI, persistent MCP worker, and REST API.
+"""RattleDoc Python SDK (v2.5.0) — Zero-dependency client for CLI, persistent MCP worker, and REST API.
 
 Usage:
     from rattledoc import RattleDoc
 
     rd = RattleDoc()
-    pdf = rd.render_html("<h1>Hello {{name}}</h1>", data={"name": "Arnav"})
-    pdf = rd.render_invoice({"invoice_number": "INV-1", "currency": "₹", "tax_pct": 18, "items": [...]})
+    pdf = rd.render_markdown("# Spec\\n\\n[TOC]\\n\\n$$E = mc^2$$", toc=True)
+    pdf = rd.render_html("<h1>Hello {{name}}</h1>", data={"name": "World"})
+    pdf = rd.render_invoice({"invoice_number": "INV-1", "currency": "USD", "tax_pct": 8.5, "items": [...]})
 
     # Persistent sub-millisecond worker (keeps binary warm over stdio MCP):
     with RattleDoc.worker() as w:
-        pdf = w.render_invoice(invoice_dict)
+        pdf = w.render_markdown("# Report\\n\\nFast, deterministic PDFs.")
 """
 
 from __future__ import annotations
@@ -24,7 +25,7 @@ import urllib.request
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Union
 
-__version__ = "2.3.0"
+__version__ = "2.5.0"
 __all__ = ["RattleDoc", "RattleDocError", "RattleDocWorker"]
 
 
@@ -152,6 +153,34 @@ class RattleDocWorker:
         if watermark:
             args["watermark"] = watermark
         return self._call_pdf_tool("render_html", args, output_path)
+
+    def render_markdown(
+        self,
+        markdown: str,
+        *,
+        toc: bool = False,
+        data: Optional[Dict[str, Any]] = None,
+        theme: Optional[str] = None,
+        page: Optional[str] = None,
+        font: Optional[str] = None,
+        watermark: Optional[str] = None,
+        password: Optional[str] = None,
+        output_path: Optional[Union[str, Path]] = None,
+    ) -> bytes:
+        args: Dict[str, Any] = {"markdown": markdown, "toc": toc}
+        if data is not None:
+            args["data"] = data
+        if theme:
+            args["theme"] = theme
+        if page:
+            args["page"] = page
+        if font:
+            args["font"] = font
+        if watermark:
+            args["watermark"] = watermark
+        if password:
+            args["password"] = password
+        return self._call_pdf_tool("render_markdown", args, output_path)
 
     def render_invoice(
         self,
@@ -284,6 +313,68 @@ class RattleDoc:
                 Path(output_path).write_bytes(pdf)
             return pdf
         return self._run_cli("--html", html, data=data, font=font, watermark=watermark, output_path=output_path)
+
+    def render_markdown(
+        self,
+        markdown: str,
+        *,
+        toc: bool = False,
+        data: Optional[Dict[str, Any]] = None,
+        theme: Optional[str] = None,
+        page: Optional[str] = None,
+        font: Optional[str] = None,
+        watermark: Optional[str] = None,
+        password: Optional[str] = None,
+        output_path: Optional[Union[str, Path]] = None,
+    ) -> bytes:
+        if self.base_url:
+            body: Dict[str, Any] = {"markdown": markdown, "toc": toc}
+            if data is not None:
+                body["data"] = data
+            if theme:
+                body["theme"] = theme
+            if page:
+                body["page"] = page
+            if font:
+                body["font"] = font
+            if watermark:
+                body["watermark"] = watermark
+            if password:
+                body["password"] = password
+            pdf = self._http_post("/v1/render/markdown", body)
+            if output_path is not None:
+                Path(output_path).write_bytes(pdf)
+            return pdf
+        assert self.binary is not None
+        out_arg = str(output_path) if output_path is not None else "-"
+        cmd = [self.binary, "--md", "-", out_arg]
+        if toc:
+            cmd.append("--toc")
+        if theme:
+            cmd.extend(["--theme", theme])
+        if page:
+            cmd.extend(["--page", page])
+        if font:
+            cmd.extend(["--font", font])
+        if watermark:
+            cmd.extend(["--watermark", watermark])
+        if password:
+            cmd.extend(["--password", password])
+        tmp_data = None
+        try:
+            if data is not None:
+                tf = tempfile.NamedTemporaryFile("w", suffix=".json", delete=False, encoding="utf-8")
+                json.dump(data, tf)
+                tf.close()
+                tmp_data = tf.name
+                cmd.extend(["--data", tmp_data])
+            proc = subprocess.run(cmd, input=markdown.encode("utf-8"), stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            if proc.returncode != 0:
+                raise RattleDocError(proc.stderr.decode("utf-8", errors="replace").strip())
+            return Path(output_path).read_bytes() if output_path is not None else proc.stdout
+        finally:
+            if tmp_data and os.path.exists(tmp_data):
+                os.unlink(tmp_data)
 
     def render_invoice(
         self,
