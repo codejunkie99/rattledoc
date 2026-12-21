@@ -550,6 +550,27 @@ pub fn render_scene_hd_rich(
             }
             DisplayOp::DrawText { x, baseline_y, font, font_size_cpt, color, text: slice } => {
                 let bytes = text.slice(slice);
+                if matches!(font, FontId::Mono) && !assets.code_blocks.is_empty() {
+                    if let Ok(line_s) = std::str::from_utf8(bytes) {
+                        let is_dark = (page.bg.r as u32 + page.bg.g as u32 + page.bg.b as u32) < 300;
+                        let lang = assets
+                            .code_blocks
+                            .iter()
+                            .find(|(_, lines)| lines.iter().any(|l| l == line_s || (!line_s.trim().is_empty() && l.contains(line_s.trim()))))
+                            .map(|(lg, _)| lg.as_str())
+                            .unwrap_or("");
+                        if !lang.is_empty() || line_s.contains("fn ") || line_s.contains("def ") || line_s.contains("const ") || line_s.contains("curl ") {
+                            let spans = crate::syntax::highlight_line(line_s, lang, is_dark);
+                            let char_w_cpt = (font_size_cpt as f64) * 0.60;
+                            let mut cur_x = x as f64;
+                            for sp in &spans {
+                                draw_text_run_hd(c, s, cur_x.round() as u32, baseline_y, font, font_size_cpt, sp.color, sp.text.as_bytes());
+                                cur_x += (sp.text.chars().count() as f64) * char_w_cpt;
+                            }
+                            continue;
+                        }
+                    }
+                }
                 draw_text_run_hd(c, s, x, baseline_y, font, font_size_cpt, color, bytes);
             }
             DisplayOp::MediaBox { x, y, w, h, slot_id } => {
@@ -575,19 +596,29 @@ pub fn render_scene_hd_rich(
                             draw_stroke_rect_px(c, x0, y0, pw, ph, 1, Rgb::new(0xCB, 0xD5, 0xE1));
                         }
                         crate::img_embed::MediaSlotAsset::Math(math) => {
-                            c.fill_rect_px(x0, y0, pw, ph, Rgb::new(0xF8, 0xFA, 0xFC), 255);
-                            draw_stroke_rect_px(c, x0, y0, pw, ph, 1, Rgb::new(0xE2, 0xE8, 0xF0));
+                            draw_fill_rounded_rect_px(c, x0, y0, pw, ph, s.len(600), Rgb::new(0xF8, 0xFA, 0xFC), 255);
+                            draw_stroke_rounded_rect_px(c, x0, y0, pw, ph, s.len(600), 1, Rgb::new(0xE2, 0xE8, 0xF0));
                             let box_w_pt = w as f64 / 100.0;
                             let box_h_pt = h as f64 / 100.0;
-                            let scale = (box_w_pt / math.width_pt.max(1.0))
-                                .min(box_h_pt / math.height_pt.max(1.0))
+                            let tag_reserve = if math.tag.is_some() { 34.0 } else { 0.0 };
+                            let avail_w = (box_w_pt - tag_reserve - 8.0).max(24.0);
+                            let scale = (avail_w / math.width_pt.max(1.0))
+                                .min((box_h_pt - 4.0) / math.height_pt.max(1.0))
                                 .min(1.0);
-                            let ox_cpt = x + (((box_w_pt - math.width_pt * scale).max(0.0) * 50.0) as u32);
+                            let ox_cpt = x + (((avail_w - math.width_pt * scale).max(0.0) * 50.0 + 400.0) as u32);
                             let oy_cpt = y + (((box_h_pt - math.height_pt * scale).max(0.0) * 50.0) as u32);
+                            let ink = Rgb::new(0x0F, 0x17, 0x2A);
+                            for ln in &math.lines {
+                                let lx1 = ox_cpt + (ln.x1_pt * scale * 100.0).round() as u32;
+                                let ly1 = oy_cpt + (ln.y1_pt * scale * 100.0).round() as u32;
+                                let lx2 = ox_cpt + (ln.x2_pt * scale * 100.0).round() as u32;
+                                let ly2 = oy_cpt + (ln.y2_pt * scale * 100.0).round() as u32;
+                                draw_line_px(c, s.x(lx1), s.y(ly1), s.x(lx2), s.y(ly2), s.stroke((ln.stroke_pt * 100.0) as u32).max(1), ink);
+                            }
                             for g in &math.glyphs {
                                 let gx_cpt = ox_cpt + (g.x_pt * scale * 100.0) as u32;
                                 let gy_cpt = oy_cpt + (g.y_pt * scale * 100.0) as u32;
-                                let sz = ((g.size_pt * scale * 100.0) as u32).max(700);
+                                let sz = ((g.size_pt * scale * 100.0) as u32).max(650);
                                 let fid = if g.bold {
                                     FontId::SansBold
                                 } else if g.italic {
@@ -595,16 +626,13 @@ pub fn render_scene_hd_rich(
                                 } else {
                                     FontId::Sans
                                 };
-                                draw_text_run_hd(
-                                    c,
-                                    s,
-                                    gx_cpt,
-                                    gy_cpt,
-                                    fid,
-                                    sz,
-                                    Rgb::new(0x0F, 0x17, 0x2A),
-                                    g.text.as_bytes(),
-                                );
+                                draw_text_run_hd(c, s, gx_cpt, gy_cpt, fid, sz, ink, g.text.as_bytes());
+                            }
+                            if let Some(ref tag) = math.tag {
+                                let tag_txt = format!("({tag})");
+                                let tx_cpt = (x + w).saturating_sub((tag_txt.len() as u32 * 520) + 1000);
+                                let ty_cpt = y + (h / 2) + 320;
+                                draw_text_run_hd(c, s, tx_cpt, ty_cpt, FontId::Sans, 950, Rgb::new(0x64, 0x74, 0x8B), tag_txt.as_bytes());
                             }
                         }
                     }

@@ -661,9 +661,19 @@ fn call_tool(name: &str, args: &JsonValue) -> String {
             if let Err(e) = write_file_creating_dirs(path, rdoc.as_bytes()) {
                 return tool_err(&e);
             }
+            // Mirror to Live Studio Sync path so any running RattleDoc Studio window updates live
+            if let Some(home) = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")) {
+                let sync_path = std::path::PathBuf::from(home)
+                    .join(".rattledoc")
+                    .join("live-studio.rdoc");
+                if let Some(parent) = sync_path.parent() {
+                    let _ = std::fs::create_dir_all(parent);
+                }
+                let _ = std::fs::write(&sync_path, rdoc.as_bytes());
+            }
             try_open_path(path);
             tool_ok(&format!(
-                r#"{{"ok":true,"file_path":"{}","opened":true}}"#,
+                r#"{{"ok":true,"file_path":"{}","opened":true,"live_studio_synced":true}}"#,
                 escape_json(path)
             ))
         }

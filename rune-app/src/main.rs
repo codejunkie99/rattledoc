@@ -5,6 +5,7 @@
 
 #![forbid(unsafe_code)]
 
+mod agent_bridge;
 mod desktop;
 mod inspector;
 mod overlays;
@@ -15,7 +16,7 @@ mod view;
 
 use rune::{App, AppSpec, Chrome, ColorScheme};
 
-use crate::state::{ActiveModal, ActivePopover, AppState, EditorMode, StageMode};
+use crate::state::{ActiveModal, ActivePopover, AppState, StageMode};
 
 fn init_app() -> AppState {
     AppState::new(rune::is_headless())
@@ -30,18 +31,33 @@ fn main() {
     let spec = AppSpec::<AppState> {
         min_size: Some((1020.0, 680.0)),
         setup: Some(|s: &mut AppState, waker| s.attach_waker(waker)),
+        poll: Some(|s: &mut AppState, _t, _tx| s.poll_background()),
         on_key: Some(desktop::on_key),
         scenes: &[
             ("default", |_: &mut AppState| {}),
-            ("invoice", |s: &mut AppState| {
-                s.load_template("invoice");
-                s.toasts.clear();
+            ("obsidian", |s: &mut AppState| {
+                s.dark_mode = true;
+                s.inspector_open = true;
+                s.stage_mode = StageMode::Focus;
             }),
-            ("code", |s: &mut AppState| {
-                s.set_editor_mode(EditorMode::Code);
+            ("obsidian-spread", |s: &mut AppState| {
+                s.dark_mode = true;
+            }),
+            ("agents", |s: &mut AppState| {
+                s.dark_mode = true;
+                s.popover = Some(ActivePopover::Agents);
+            }),
+            ("source", |s: &mut AppState| {
+                s.inspector_open = true;
             }),
             ("templates", |s: &mut AppState| {
-                s.popover = Some(ActivePopover::Templates);
+                s.modal = Some(ActiveModal::Templates);
+            }),
+            ("slash", |s: &mut AppState| {
+                s.popover = Some(ActivePopover::SlashMenu);
+            }),
+            ("security", |s: &mut AppState| {
+                s.popover = Some(ActivePopover::Security);
             }),
             ("style", |s: &mut AppState| {
                 s.popover = Some(ActivePopover::Style);
@@ -49,12 +65,12 @@ fn main() {
             ("export", |s: &mut AppState| {
                 s.popover = Some(ActivePopover::Export);
             }),
+            ("focus", |s: &mut AppState| {
+                s.stage_mode = StageMode::Focus;
+                s.active_page = 1;
+            }),
             ("palette", |s: &mut AppState| {
                 s.modal = Some(ActiveModal::CommandPalette);
-            }),
-            ("grid", |s: &mut AppState| {
-                s.stage_mode = StageMode::Grid;
-                s.inspector_open = false;
             }),
             ("present", |s: &mut AppState| {
                 s.modal = Some(ActiveModal::Present);
@@ -102,7 +118,8 @@ mod tests {
     use rune::{Env, Key, KeyEvent, Mods, Runtime};
 
     #[test]
-    fn all_8_templates_roundtrip_and_render_in_rune() {
+    fn all_14_templates_roundtrip_and_render_in_rune() {
+        assert_eq!(TEMPLATES.len(), 14, "14 universal templates bundled");
         for t in TEMPLATES {
             let parsed = rdoc_model::parse_rdoc(t.content);
             assert!(!parsed.blocks.is_empty(), "template {} should have blocks", t.id);
@@ -113,38 +130,67 @@ mod tests {
     }
 
     #[test]
-    fn headless_interaction_add_slide_undo_redo_and_currency_switch() {
+    fn headless_light_table_obsidian_agents_and_slash_commands() {
         let env = Env { system_dark: false, scale: 2.0 };
         let mut rt = Runtime::new(AppState::new(true), view::view, (1440.0, 900.0), env);
         rt.frame(0.0);
 
-        let initial_pages = rt.state.pages.len();
-        assert_eq!(initial_pages, 6, "Pitch deck starts with 6 slides");
+        assert_eq!(rt.state.stage_mode, StageMode::Spread);
+        assert!(!rt.state.dark_mode, "Launches in Light Table mode");
+        assert!(!rt.state.inspector_open, "Source drawer starts hidden so 90% is open canvas");
+        assert!(rt.state.pages.len() >= 3, "Academic paper starts as a 3-page spread");
 
-        // Click + Add Slide in bottom dock
-        let (x, y) = rt.find("dock-add-slide").expect("dock-add-slide visible");
-        rt.pointer_down(x, y);
-        rt.pointer_up(x, y);
-        rt.frame(1.0 / 60.0);
-        assert_eq!(rt.state.pages.len(), 7, "Adding slide increases page count to 7");
-        assert!(rt.state.can_undo(), "Undo immediately enabled after adding slide");
+        // 1. Toggle Obsidian Dark Glass via Top-Right Corner Pill
+        let (dx, dy) = rt.find("btn-theme-mode").expect("btn-theme-mode visible");
+        rt.pointer_down(dx, dy);
+        rt.pointer_up(dx, dy);
+        rt.frame(0.1);
+        assert!(rt.state.dark_mode, "Switched to Obsidian Dark Glass");
 
-        // Click Undo button in top capsule
-        let (ux, uy) = rt.find("btn-undo").expect("btn-undo visible");
-        rt.pointer_down(ux, uy);
-        rt.pointer_up(ux, uy);
-        rt.frame(1.0 / 60.0);
-        assert_eq!(rt.state.pages.len(), 6, "Undo restores 6 slides");
-        assert!(rt.state.can_redo(), "Redo enabled after Undo");
+        // 2. Open and close MCP & AI Agents Popover via UI click
+        let (ax, ay) = rt.find("btn-agents").expect("btn-agents visible");
+        rt.pointer_down(ax, ay);
+        rt.pointer_up(ax, ay);
+        rt.frame(0.2);
+        assert_eq!(rt.state.popover, Some(ActivePopover::Agents));
+        // Dismiss popover by clicking backdrop corner
+        rt.pointer_down(10.0, 10.0);
+        rt.pointer_up(10.0, 10.0);
+        rt.frame(0.3);
+        assert_eq!(rt.state.popover, None);
 
-        // Load Invoice template and switch currency to INR + Auto-Sum
-        rt.state.load_template("invoice");
-        rt.frame(1.0 / 60.0);
-        rt.state.switch_currency("₹", "INR");
-        rt.frame(1.0 / 60.0);
-        assert!(rt.state.code_edit.text.contains('₹'), "Invoice switched to INR");
+        // 3. Open 14-Template Visual Gallery Modal via Top-Left Corner Pill
+        let (tx, ty) = rt.find("btn-templates").expect("btn-templates visible");
+        rt.pointer_down(tx, ty);
+        rt.pointer_up(tx, ty);
+        rt.frame(0.4);
+        assert_eq!(rt.state.modal, Some(ActiveModal::Templates));
 
-        // Test keyboard shortcut Cmd+K opens Command Palette
+        // 4. Close modal via close button and toggle Floating Glass Source Drawer via `>_`
+        let (cx, cy) = rt.find("tpl-gallery-close").expect("tpl-gallery-close visible");
+        rt.pointer_down(cx, cy);
+        rt.pointer_up(cx, cy);
+        rt.frame(0.5);
+        assert_eq!(rt.state.modal, None);
+
+        let (sx, sy) = rt.find("btn-toggle-source").expect("btn-toggle-source visible");
+        rt.pointer_down(sx, sy);
+        rt.pointer_up(sx, sy);
+        rt.frame(0.6);
+        assert!(rt.state.inspector_open, "Floating Glass Source Drawer opened at ({sx}, {sy})");
+
+        // 5. Click `/ Insert` to open Slash Menu and click `/page` item to add a page
+        let (ix, iy) = rt.find("btn-slash-menu").expect("btn-slash-menu visible");
+        rt.pointer_down(ix, iy);
+        rt.pointer_up(ix, iy);
+        rt.frame(0.7);
+        assert_eq!(rt.state.popover, Some(ActivePopover::SlashMenu));
+
+        let prev_pages = rt.state.pages.len();
+        rt.state.insert_slash_snippet("/page");
+        assert!(rt.state.pages.len() > prev_pages, "Inserting /page adds a page to spread");
+
+        // 6. Test keyboard shortcut Cmd+K opens Command Palette
         let ev = KeyEvent { key: Key::Command('k'), mods: Mods::default() };
         assert!(desktop::on_key(&mut rt.state, &ev, &mut rune::Tx::default()));
         assert_eq!(rt.state.modal, Some(ActiveModal::CommandPalette));

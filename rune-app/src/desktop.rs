@@ -13,10 +13,10 @@ fn with_accel(item: MenuItem<AppState>, accel: &str) -> MenuItem<AppState> {
 
 pub fn open_rdoc_dialog(tx: &mut Tx) {
     let opts = FileDialogOptions {
-        title: "Open RattleDoc Document".into(),
+        title: "Open Document (Markdown, HTML, RattleDoc)".into(),
         ..FileDialogOptions::default()
     }
-    .filter("RattleDoc & Markdown", &["rdoc", "md", "txt"]);
+    .filter("Documents", &["md", "markdown", "html", "htm", "rdoc", "txt"]);
     tx.open_files(opts, |s: &mut AppState, res, _| match res {
         Ok(Some(paths)) => {
             if let Some(p) = paths.into_iter().next() {
@@ -30,10 +30,10 @@ pub fn open_rdoc_dialog(tx: &mut Tx) {
 
 pub fn open_logo_dialog(tx: &mut Tx) {
     let opts = FileDialogOptions {
-        title: "Choose Company Logo (JPEG)".into(),
+        title: "Choose Company Logo (JPEG / PNG)".into(),
         ..FileDialogOptions::default()
     }
-    .filter("JPEG Image", &["jpg", "jpeg"]);
+    .filter("Image", &["jpg", "jpeg", "png"]);
     tx.open_files(opts, |s: &mut AppState, res, _| match res {
         Ok(Some(paths)) => {
             if let Some(p) = paths.into_iter().next() {
@@ -68,6 +68,36 @@ pub fn export_pdf_dialog(s: &AppState, tx: &mut Tx) {
                     );
                 }
                 Err(e) => s.push_toast("PDF export failed", Some(e.to_string()), None),
+            }
+        }
+        Ok(None) => {}
+        Err(e) => s.push_toast("Save dialog unavailable", Some(e.to_string()), None),
+    });
+}
+
+pub fn export_pptx_dialog(s: &AppState, tx: &mut Tx) {
+    let stem = s.safe_filename_stem();
+    let opts = FileDialogOptions {
+        title: "Export PowerPoint Deck (.pptx)".into(),
+        file_name: Some(format!("{stem}.pptx")),
+        ..FileDialogOptions::default()
+    }
+    .filter("PowerPoint Presentation", &["pptx"]);
+    tx.save_file(opts, |s: &mut AppState, res, _| match res {
+        Ok(Some(path)) => {
+            let (bytes, ms) = s.export_pptx_bytes();
+            match std::fs::write(&path, &bytes) {
+                Ok(()) => {
+                    let kb = (bytes.len() as f64) / 1024.0;
+                    let name = path.file_name().and_then(|v| v.to_str()).unwrap_or("deck.pptx");
+                    s.popover = None;
+                    s.push_toast(
+                        format!("Exported {name}"),
+                        Some(format!("{kb:.1} KB · {ms:.1} ms")),
+                        None,
+                    );
+                }
+                Err(e) => s.push_toast("PPTX export failed", Some(e.to_string()), None),
             }
         }
         Ok(None) => {}
@@ -248,11 +278,20 @@ pub fn native_menu_items() -> Vec<MenuItem<AppState>> {
             .id("view-code")
             .menu("View"),
         MenuItem::separator().menu("View"),
-        MenuItem::new("Canvas Stage", |s: &mut AppState, _| s.stage_mode = StageMode::Canvas)
-            .id("view-canvas")
+        MenuItem::new("Light Table Spread", |s: &mut AppState, _| s.stage_mode = StageMode::Spread)
+            .id("view-spread")
             .menu("View"),
-        MenuItem::new("Slide Grid Overview", |s: &mut AppState, _| s.stage_mode = StageMode::Grid)
-            .id("view-grid")
+        MenuItem::new("Focus Single Page", |s: &mut AppState, _| s.stage_mode = StageMode::Focus)
+            .id("view-focus")
+            .menu("View"),
+        with_accel(
+            MenuItem::new("Toggle Obsidian Dark Glass", |s: &mut AppState, _| s.toggle_dark_mode())
+                .id("view-dark-mode")
+                .menu("View"),
+            "mod+shift+d",
+        ),
+        MenuItem::new("MCP & AI Agents…", |s: &mut AppState, _| s.toggle_popover(ActivePopover::Agents))
+            .id("view-agents")
             .menu("View"),
         MenuItem::new("Present Fullscreen", |s: &mut AppState, _| {
             s.popover = None;
@@ -292,6 +331,10 @@ pub fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
             s.popover = None;
             return true;
         }
+        if s.inspector_open {
+            s.inspector_open = false;
+            return true;
+        }
         return false;
     }
 
@@ -327,6 +370,10 @@ pub fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
                 s.palette_query.text.clear();
                 s.palette_selected = 0;
             }
+            return true;
+        }
+        Key::Command('d') if ev.mods.shift => {
+            s.toggle_dark_mode();
             return true;
         }
         Key::Command('\\') => {
@@ -370,9 +417,7 @@ pub fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
             return true;
         }
         Key::Text(ref t) if t == "/" && !tx.text_focused() && s.modal.is_none() => {
-            s.inspector_open = true;
-            s.set_editor_mode(EditorMode::Visual);
-            s.popover = Some(ActivePopover::AddBlock);
+            s.popover = Some(ActivePopover::SlashMenu);
             return true;
         }
         Key::Left if !tx.text_focused() && s.modal.is_none() => {

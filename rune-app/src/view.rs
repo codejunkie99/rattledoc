@@ -1,27 +1,30 @@
-//! Root Emil Kowalski + macOS Tahoe Liquid Glass Studio view for RattleDoc (native GPU Rune UI).
+//! RattleDoc v2.6 — Infinite Light-Table & Obsidian Dark Glass Spatial Canvas Studio.
 //!
-//! Layout hierarchy:
-//! - Luminous light ambient studio canvas with subtle radial depth
-//! - Top dedicated `.window_drag()` titlebar band with macOS traffic-light inset + 3 floating glass capsules
-//! - Main workspace: collapsible floating Liquid Glass Inspector (left) + GPU Retina Live Stage (center)
-//! - Bottom floating Dynamic Dock capsule: mipmapped slide filmstrip + pinned `+`, Canvas|Grid, Zoom, Present
-//! - Root-mounted Popovers, Modals (⌘K, Present, Proofs), and Sonner Toast stack
+//! Layout philosophy:
+//! - Dual flagship aesthetic: Luminous Light Table (#EEF2F7) ↔ Midnight Obsidian Dark Glass (#0B0E14)
+//! - 90%+ open architectural drafting canvas with whisper-thin grid hairlines & ambient cobalt glow
+//! - Only two floating Liquid Glass corner pills at top:
+//!     Left:  Blue R icon + Inline Title + "14 Templates ▾"
+//!     Right: MD · HTML · RDOC + ⚡ Agents + ☾/☀ Theme + Style + Lock + Cobalt Export ⌘E
+//! - Panoramic multi-page Spread Canvas with floating crisp white sheets & editorial pills (`01 / COVER`, ...)
+//! - Floating Raycast-style Glass Composer Bar at bottom center with `>_` Source Drawer, `✨ Ask AI`, `/ Insert`, and live ms pulse.
 
 use rune::{Color, Cx, El, ScrollSpec, SurfaceFit, TextStyle, col, el, icon, row, text};
 use rune_kit::{Kit, TextInput};
 
 use crate::inspector::inspector_panel;
 use crate::overlays::{active_modal_layer, active_popover_layer, toast_stack};
-use crate::state::{ActiveModal, ActivePopover, AppState, EditorMode, StageMode};
+use crate::state::{ActiveModal, ActivePopover, AppState, SourceFormat, StageMode};
 use crate::theme::{
-    G, IC_CHEVRON_LEFT, IC_CHEVRON_RIGHT, IC_CLOSE, IC_CODE, IC_EXPORT, IC_FOLDER, IC_MINUS,
-    IC_PALETTE, IC_PLAY, IC_PLUS, IC_REDO, IC_SEARCH, IC_SIDEBAR, IC_TEMPLATES, IC_UNDO,
-    SPRING_SNAPPY, TY_SMALL_SEMI, TY_TINY, TY_UI, TY_UI_SEMI, glass_capsule, rgb, rgba,
-    studio_kit,
+    IC_CHEVRON_DOWN, IC_CHEVRON_LEFT, IC_CHEVRON_RIGHT, IC_EXPORT, IC_FOCUS, IC_LOCK, IC_MINUS,
+    IC_MOON, IC_PALETTE, IC_PLAY, IC_PLUS, IC_SPARKLE, IC_SPREAD, IC_SUN, IC_TERMINAL,
+    SPRING_SNAPPY, TY_MONO_TINY, TY_SMALL_SEMI, TY_TINY, TY_UI, TY_UI_SEMI, glass_capsule_for,
+    glass_composer_for, palette, rgb, rgba, studio_kit_for,
 };
 
-fn glass_icon_btn(key: &str, ic: &'static rune::Icon, active: bool, disabled: bool, help: &str) -> El {
-    let mut b = row()
+fn glass_icon_btn(key: &str, ic: &'static rune::Icon, active: bool, help: &str, dark: bool) -> El {
+    let p = palette(dark);
+    row()
         .key(key.to_string())
         .size(28.0, 28.0)
         .radius(8.0)
@@ -29,41 +32,15 @@ fn glass_icon_btn(key: &str, ic: &'static rune::Icon, active: bool, disabled: bo
         .role("button")
         .label(help.to_string())
         .help(help.to_string())
-        .fill(if active { G.blue_tint } else { Color::TRANSPARENT });
-    if disabled {
-        b = b.opacity(0.36);
-    } else {
-        b = b
-            .hover(if active { rgba(37, 99, 235, 0.14) } else { G.glass_subtle })
-            .press_scale(0.95)
-            .hit();
-    }
-    b.child(icon(ic, 14.0).color(if active { G.blue } else { G.ink_secondary }))
-}
-
-fn glass_text_btn(key: &str, ic: &'static rune::Icon, label: &str, active: bool) -> El {
-    row()
-        .key(key.to_string())
-        .h(28.0)
-        .px(9.0)
-        .radius(8.0)
-        .center()
-        .gap(5.0)
-        .role("button")
-        .label(label.to_string())
-        .fill(if active { G.blue_tint } else { Color::TRANSPARENT })
-        .hover(if active { rgba(37, 99, 235, 0.14) } else { G.glass_subtle })
-        .press_scale(0.97)
+        .fill(if active { p.blue_tint } else { Color::TRANSPARENT })
+        .border(1.0, if active { p.blue_border } else { Color::TRANSPARENT })
+        .hover(if active { p.blue_tint } else { p.glass_subtle })
+        .press_scale(0.95)
         .hit()
-        .child(icon(ic, 13.0).color(if active { G.blue } else { G.ink_secondary }))
-        .child(
-            text(label.to_string())
-                .font(TY_UI)
-                .color(if active { G.blue } else { G.ink }),
-        )
+        .child(icon(ic, 14.0).color(if active { p.blue } else { p.ink_secondary }))
 }
 
-/// Signature BLUE RattleDoc app icon badge (renders decoded PNG if ready, or crisp electric-blue vector squircle).
+/// Signature Electric Blue RattleDoc app icon badge.
 fn blue_app_badge(s: &AppState) -> El {
     if let Some(ref img) = s.app_icon {
         if img.pixels().size().0 > 0 {
@@ -72,55 +49,79 @@ fn blue_app_badge(s: &AppState) -> El {
                 .size(22.0, 22.0)
                 .radius(6.0)
                 .clip_rounded(6.0)
-                .shadow(2.0, 6.0, rgba(37, 99, 235, 0.28))
+                .shadow(2.0, 6.0, rgba(37, 99, 235, 0.34))
                 .pixels_fit(img.pixels(), SurfaceFit::Fill);
         }
     }
-    // Instant crisp blue squircle fallback on frame 0 before async PNG decode completes
     row()
         .key("app-icon-vec")
         .size(22.0, 22.0)
         .radius(6.0)
         .center()
-        .fill(G.blue)
+        .fill(rgb(37, 99, 235))
         .border(1.0, rgba(255, 255, 255, 0.35))
-        .shadow(2.0, 8.0, rgba(37, 99, 235, 0.34))
+        .shadow(2.0, 8.0, rgba(37, 99, 235, 0.40))
         .child(text("R").font(TextStyle::new(12.0, 750.0)).color(Color::WHITE))
 }
 
-/// Top floating Liquid Glass bar: 3 distinct capsules separated by `.window_drag()` airspace.
-fn top_bar(s: &AppState, k: &Kit, titlebar_inset: f32) -> El {
-    let left_pad = if titlebar_inset > 16.0 { titlebar_inset + 8.0 } else { 14.0 };
+/// Architectural drafting backdrop: whisper-thin grid hairlines (zero hard-edge artifacts).
+fn canvas_backdrop(dark: bool) -> El {
+    let p = palette(dark);
+    let mut grid = el()
+        .key("drafting-grid")
+        .absolute(0.0, 0.0)
+        .w_full()
+        .h_full();
 
-    // Left capsule: Inspector toggle, Undo/Redo, Blue App Icon, Inline Title, Templates
-    let left_capsule = glass_capsule(
+    for ix in 1..24 {
+        let x = (ix as f32) * 72.0;
+        let col_line = if ix % 4 == 0 { p.grid_major } else { p.grid_line };
+        grid = grid.child(
+            el().key(format!("gv-{ix}"))
+                .absolute(x, 0.0)
+                .w(1.0)
+                .h_full()
+                .fill(col_line),
+        );
+    }
+    for iy in 1..16 {
+        let y = (iy as f32) * 72.0;
+        let col_line = if iy % 4 == 0 { p.grid_major } else { p.grid_line };
+        grid = grid.child(
+            el().key(format!("gh-{iy}"))
+                .absolute(0.0, y)
+                .w_full()
+                .h(1.0)
+                .fill(col_line),
+        );
+    }
+
+    grid
+}
+
+/// Top corner-only floating Liquid Glass pills separated by `.window_drag()` airspace.
+fn top_corner_pills(s: &AppState, k: &Kit, titlebar_inset: f32) -> El {
+    let dark = s.dark_mode;
+    let p = palette(dark);
+    let left_pad = if titlebar_inset > 16.0 { titlebar_inset + 8.0 } else { 18.0 };
+
+    // Top-Left Corner Pill: Blue R Icon + Inline Editable Title + "14 Templates ▾"
+    let left_pill = glass_capsule_for(
         row()
-            .key("capsule-left")
-            .h(38.0)
-            .px(6.0)
+            .key("pill-top-left")
+            .h(40.0)
+            .pl(10.0)
+            .pr(8.0)
             .items_center()
-            .gap(4.0)
-            .child(
-                glass_icon_btn("btn-inspector", &IC_SIDEBAR, s.inspector_open, false, "Toggle Inspector (⌘\\)")
-                    .on_press(|st: &mut AppState| st.inspector_open = !st.inspector_open),
-            )
-            .child(
-                glass_icon_btn("btn-undo", &IC_UNDO, false, !s.can_undo(), "Undo (⌘Z)")
-                    .on_press(|st: &mut AppState| st.undo()),
-            )
-            .child(
-                glass_icon_btn("btn-redo", &IC_REDO, false, !s.can_redo(), "Redo (⇧⌘Z)")
-                    .on_press(|st: &mut AppState| st.redo()),
-            )
-            .child(el().w(1.0).h(16.0).mx(2.0).fill(G.glass_border))
+            .gap(8.0)
             .child(blue_app_badge(s))
             .child(
                 col()
-                    .w(178.0)
+                    .w(206.0)
                     .child(
                         TextInput::new(&s.title_edit)
                             .plain()
-                            .placeholder("Document title…")
+                            .placeholder("RattleDoc Studio")
                             .width(None)
                             .on_edit(|st: &mut AppState| &mut st.title_edit)
                             .on_change(|st: &mut AppState, _| st.sync_title_edit())
@@ -128,616 +129,723 @@ fn top_bar(s: &AppState, k: &Kit, titlebar_inset: f32) -> El {
                             .key("doc-title-input"),
                     ),
             )
-            .child(el().w(1.0).h(16.0).mx(2.0).fill(G.glass_border))
-            .child(
-                glass_text_btn(
-                    "btn-templates",
-                    &IC_TEMPLATES,
-                    "Templates",
-                    s.popover == Some(ActivePopover::Templates),
-                )
-                .on_press(|st: &mut AppState| st.toggle_popover(ActivePopover::Templates)),
-            ),
-        13.0,
-    );
-
-    // Center capsule: Emil Kowalski matched-in-place spring-gliding Visual | Code segmented control
-    let is_visual = s.editor_mode == EditorMode::Visual;
-    let center_capsule = glass_capsule(
-        row()
-            .key("capsule-mode")
-            .h(38.0)
-            .padding(4.0)
-            .items_center()
-            .child(
-                el().key("mode-seg-wrap")
-                    .w(152.0)
-                    .h(30.0)
-                    .radius(9.0)
-                    .fill(G.glass_subtle)
-                    .child(
-                        // Sliding active pill layer (matched_in_place flights smoothly on SPRING_SNAPPY)
-                        row()
-                            .key("mode-pill-track")
-                            .absolute(2.0, 2.0)
-                            .size(148.0, 26.0)
-                            .child(
-                                el().key("mode-slot-0").grow(1.0).h_full().children(is_visual.then(|| {
-                                    el().key("mode-pill-vis")
-                                        .matched("mode-pill")
-                                        .matched_in_place()
-                                        .w_full()
-                                        .h_full()
-                                        .radius(7.0)
-                                        .fill(Color::WHITE)
-                                        .border(1.0, rgba(15, 23, 42, 0.06))
-                                        .shadow(2.0, 6.0, rgba(15, 23, 42, 0.07))
-                                        .motion(SPRING_SNAPPY)
-                                })),
-                            )
-                            .child(
-                                el().key("mode-slot-1").grow(1.0).h_full().children((!is_visual).then(|| {
-                                    el().key("mode-pill-code")
-                                        .matched("mode-pill")
-                                        .matched_in_place()
-                                        .w_full()
-                                        .h_full()
-                                        .radius(7.0)
-                                        .fill(Color::WHITE)
-                                        .border(1.0, rgba(15, 23, 42, 0.06))
-                                        .shadow(2.0, 6.0, rgba(15, 23, 42, 0.07))
-                                        .motion(SPRING_SNAPPY)
-                                })),
-                            ),
-                    )
-                    .child(
-                        row()
-                            .w_full()
-                            .h_full()
-                            .child(
-                                row()
-                                    .key("seg-visual")
-                                    .grow(1.0)
-                                    .h_full()
-                                    .center()
-                                    .hit()
-                                    .role("tab")
-                                    .label("Visual")
-                                    .on_press(|st: &mut AppState| {
-                                        st.inspector_open = true;
-                                        st.set_editor_mode(EditorMode::Visual);
-                                    })
-                                    .child(
-                                        text("Visual")
-                                            .font(TY_UI)
-                                            .color(if is_visual { G.ink } else { G.ink_muted }),
-                                    ),
-                            )
-                            .child(
-                                row()
-                                    .key("seg-code")
-                                    .grow(1.0)
-                                    .h_full()
-                                    .center()
-                                    .hit()
-                                    .role("tab")
-                                    .label("Code")
-                                    .on_press(|st: &mut AppState| {
-                                        st.inspector_open = true;
-                                        st.set_editor_mode(EditorMode::Code);
-                                    })
-                                    .child(
-                                        text("Code")
-                                            .font(TY_UI)
-                                            .color(if !is_visual { G.ink } else { G.ink_muted }),
-                                    ),
-                            ),
-                    ),
-            ),
-        13.0,
-    );
-
-    // Right capsule: Style, Saved, ⌘K, Primary Blue Export, </> Proofs
-    let export_btn = row()
-        .key("btn-export")
-        .h(28.0)
-        .px(11.0)
-        .radius(8.0)
-        .center()
-        .gap(5.0)
-        .role("button")
-        .label("Export")
-        .fill(G.blue)
-        .hover(G.blue_hover)
-        .press(G.blue_pressed)
-        .press_scale(0.97)
-        .shadow(3.0, 10.0, rgba(37, 99, 235, 0.28))
-        .hit()
-        .on_press(|st: &mut AppState| st.toggle_popover(ActivePopover::Export))
-        .child(icon(&IC_EXPORT, 13.0).color(Color::WHITE))
-        .child(text("Export").font(TY_UI_SEMI).color(Color::WHITE));
-
-    let right_capsule = glass_capsule(
-        row()
-            .key("capsule-right")
-            .h(38.0)
-            .px(6.0)
-            .items_center()
-            .gap(3.0)
-            .child(
-                glass_text_btn(
-                    "btn-style",
-                    &IC_PALETTE,
-                    "Style",
-                    s.popover == Some(ActivePopover::Style),
-                )
-                .on_press(|st: &mut AppState| st.toggle_popover(ActivePopover::Style)),
-            )
-            .child(
-                glass_text_btn(
-                    "btn-saved",
-                    &IC_FOLDER,
-                    "Saved",
-                    s.popover == Some(ActivePopover::Saved),
-                )
-                .on_press(|st: &mut AppState| st.toggle_popover(ActivePopover::Saved)),
-            )
+            .child(el().size(3.5, 3.5).radius(2.0).fill(p.ink_faint))
             .child(
                 row()
-                    .key("btn-cmdk")
+                    .key("btn-templates")
                     .h(28.0)
-                    .px(8.0)
+                    .px(9.0)
                     .radius(8.0)
                     .center()
                     .gap(4.0)
                     .role("button")
-                    .label("Command Palette")
-                    .fill(G.glass_subtle)
-                    .hover(rgba(15, 23, 42, 0.08))
+                    .label("Templates")
+                    .fill(if s.modal == Some(ActiveModal::Templates) {
+                        p.blue_tint
+                    } else {
+                        Color::TRANSPARENT
+                    })
+                    .hover(p.glass_subtle)
                     .press_scale(0.97)
                     .hit()
                     .on_press(|st: &mut AppState| {
                         st.popover = None;
-                        st.modal = Some(ActiveModal::CommandPalette);
-                        st.palette_query.text.clear();
+                        st.modal = if st.modal == Some(ActiveModal::Templates) {
+                            None
+                        } else {
+                            Some(ActiveModal::Templates)
+                        };
                     })
-                    .child(icon(&IC_SEARCH, 12.0).color(G.ink_muted))
-                    .child(text("⌘K").font(TY_SMALL_SEMI).color(G.ink_muted)),
-            )
-            .child(el().w(1.0).h(16.0).mx(2.0).fill(G.glass_border))
-            .child(export_btn)
-            .child(
-                glass_icon_btn("btn-proofs", &IC_CODE, s.modal == Some(ActiveModal::Proofs), false, "Benchmarks & 86 Formal Proofs")
-                    .on_press(|st: &mut AppState| {
-                        st.popover = None;
-                        st.modal = Some(ActiveModal::Proofs);
-                    }),
+                    .child(
+                        text("14 Templates")
+                            .font(TY_UI)
+                            .color(if s.modal == Some(ActiveModal::Templates) {
+                                p.blue
+                            } else {
+                                p.ink_secondary
+                            }),
+                    )
+                    .child(icon(&IC_CHEVRON_DOWN, 12.0).color(p.ink_muted)),
             ),
-        13.0,
+        14.0,
+        dark,
+    );
+
+    // Format segmented switcher inside Top-Right Pill: MD · HTML · RDOC
+    let fmt = s.source_format;
+    let fmt_btn = |key: &str, f: SourceFormat| {
+        let active = fmt == f;
+        let active_bg = if dark { rgba(255, 255, 255, 0.12) } else { Color::WHITE };
+        row()
+            .key(key.to_string())
+            .h(26.0)
+            .px(8.0)
+            .radius(7.0)
+            .center()
+            .fill(if active { active_bg } else { Color::TRANSPARENT })
+            .border(
+                1.0,
+                if active { p.glass_border } else { Color::TRANSPARENT },
+            )
+            .shadow(
+                if active { 1.5 } else { 0.0 },
+                if active { 4.0 } else { 0.0 },
+                p.glass_shadow,
+            )
+            .hover(if active { active_bg } else { p.glass_subtle })
+            .press_scale(0.96)
+            .hit()
+            .on_press(move |st: &mut AppState| st.set_source_format(f))
+            .child(
+                text(f.short_label())
+                    .font(TY_SMALL_SEMI)
+                    .color(if active { p.ink } else { p.ink_muted }),
+            )
+    };
+
+    let format_strip = row()
+        .padding(2.0)
+        .radius(9.0)
+        .fill(p.glass_subtle)
+        .gap(2.0)
+        .child(fmt_btn("fmt-md", SourceFormat::Markdown))
+        .child(fmt_btn("fmt-html", SourceFormat::Html))
+        .child(fmt_btn("fmt-rdoc", SourceFormat::Rdoc));
+
+    let agents_active = s.popover == Some(ActivePopover::Agents) || s.agent_busy;
+    let agents_btn = row()
+        .key("btn-agents")
+        .h(28.0)
+        .px(9.0)
+        .radius(8.0)
+        .center()
+        .gap(5.0)
+        .role("button")
+        .label("MCP & AI Agents")
+        .help("Connect Claude Code / Cursor MCP or configure built-in AI Agent Writer")
+        .fill(if agents_active { p.blue_tint } else { p.glass_subtle })
+        .border(1.0, if agents_active { p.blue_border } else { p.glass_border })
+        .hover(p.blue_tint)
+        .press_scale(0.96)
+        .hit()
+        .on_press(|st: &mut AppState| st.toggle_popover(ActivePopover::Agents))
+        .child(icon(&IC_SPARKLE, 13.0).color(if agents_active { p.blue } else { p.ink_secondary }))
+        .child(
+            text(if s.agent_busy { "Writing…" } else { "MCP & AI" })
+                .font(TY_SMALL_SEMI)
+                .color(if agents_active { p.blue } else { p.ink_secondary }),
+        );
+
+    let sec_active = s.popover == Some(ActivePopover::Security) || s.is_security_active();
+
+    let export_btn = row()
+        .key("btn-export")
+        .h(30.0)
+        .px(12.0)
+        .radius(9.0)
+        .center()
+        .gap(6.0)
+        .role("button")
+        .label("Export")
+        .fill(p.blue)
+        .hover(p.blue_hover)
+        .press(p.blue_pressed)
+        .press_scale(0.97)
+        .shadow(3.0, 14.0, rgba(37, 99, 235, 0.36))
+        .hit()
+        .on_press(|st: &mut AppState| st.toggle_popover(ActivePopover::Export))
+        .child(icon(&IC_EXPORT, 13.0).color(Color::WHITE))
+        .child(text("Export").font(TY_UI_SEMI).color(Color::WHITE))
+        .child(text("⌘E").font(TY_TINY).color(rgba(255, 255, 255, 0.80)));
+
+    let right_pill = glass_capsule_for(
+        row()
+            .key("pill-top-right")
+            .h(40.0)
+            .px(6.0)
+            .items_center()
+            .gap(5.0)
+            .child(format_strip)
+            .child(el().w(1.0).h(16.0).mx(1.0).fill(p.glass_border))
+            .child(agents_btn)
+            .child(
+                glass_icon_btn(
+                    "btn-theme-mode",
+                    if dark { &IC_SUN } else { &IC_MOON },
+                    false,
+                    if dark {
+                        "Switch to Light Table (⇧⌘D)"
+                    } else {
+                        "Switch to Obsidian Dark Glass (⇧⌘D)"
+                    },
+                    dark,
+                )
+                .on_press(|st: &mut AppState| st.toggle_dark_mode()),
+            )
+            .child(
+                glass_icon_btn(
+                    "btn-style",
+                    &IC_PALETTE,
+                    s.popover == Some(ActivePopover::Style),
+                    "Theme & Page Style",
+                    dark,
+                )
+                .on_press(|st: &mut AppState| st.toggle_popover(ActivePopover::Style)),
+            )
+            .child(
+                glass_icon_btn(
+                    "btn-security",
+                    &IC_LOCK,
+                    sec_active,
+                    "PDF/A-3b, AES-128 Password & Auto-TOC",
+                    dark,
+                )
+                .on_press(|st: &mut AppState| st.toggle_popover(ActivePopover::Security)),
+            )
+            .child(export_btn),
+        14.0,
+        dark,
     );
 
     row()
-        .key("top-bar")
+        .key("top-bar-band")
         .w_full()
-        .h(54.0)
+        .h(64.0)
         .pl(left_pad)
-        .pr(14.0)
+        .pr(18.0)
+        .pt(14.0)
         .items_center()
-        .child(left_capsule)
-        .child(el().key("drag-gap-l").grow(1.0).h_full().hit().window_drag())
-        .child(center_capsule)
-        .child(el().key("drag-gap-r").grow(1.0).h_full().hit().window_drag())
-        .child(right_capsule)
+        .child(left_pill)
+        .child(el().key("drag-spacer").grow(1.0).h_full().window_drag())
+        .child(right_pill)
 }
 
-/// Center GPU Retina Live Stage (`Canvas` or `Grid` overview).
-fn live_stage(s: &AppState) -> El {
-    match s.stage_mode {
-        StageMode::Canvas => {
-            let cur = s.active_page.min(s.pages.len().saturating_sub(1));
-            let Some(px) = s.pages.get(cur) else {
-                return col().grow(1.0).h_full().center().child(text("Empty document").font(TY_UI).color(G.ink_muted));
-            };
-            let (pw, ph) = s.page_dims.get(cur).copied().unwrap_or((1280, 720));
-            let aspect = (pw as f32) / (ph.max(1) as f32);
-
-            let stage_card = if s.zoom_pct == 0 {
-                // Crisp Fit mode: responsive container preserving aspect cleanly
-                let (max_w, max_h) = if aspect >= 1.2 {
-                    (920.0, 560.0)
-                } else {
-                    (520.0, 680.0)
-                };
-                let (w, h) = if max_w / aspect <= max_h {
-                    (max_w, max_w / aspect)
-                } else {
-                    (max_h * aspect, max_h)
-                };
-                el().key("canvas-paper")
-                    .size(w, h)
-                    .radius(12.0)
-                    .clip_rounded(12.0)
-                    .fill(Color::WHITE)
-                    .border(1.0, rgba(15, 23, 42, 0.08))
-                    .shadow(16.0, 44.0, G.paper_shadow)
-                    .pixels_fit(px, SurfaceFit::Fill)
-            } else {
-                let scale = (s.zoom_pct as f32) / 100.0;
-                let base_w = if aspect >= 1.2 { 860.0 } else { 540.0 };
-                let w = base_w * scale;
-                let h = w / aspect;
-                el().key("canvas-paper-zoom")
-                    .size(w, h)
-                    .radius(12.0)
-                    .clip_rounded(12.0)
-                    .fill(Color::WHITE)
-                    .border(1.0, rgba(15, 23, 42, 0.08))
-                    .shadow(16.0, 44.0, G.paper_shadow)
-                    .pixels_fit(px, SurfaceFit::Fill)
-            };
-
-            let inner = col()
-                .w_full()
-                .grow(1.0)
-                .min_h(0.0)
-                .center()
-                .padding(20.0)
-                .child(stage_card);
-
-            if s.zoom_pct > 100 {
-                col()
-                    .key("stage-canvas-scroll")
-                    .grow(1.0)
-                    .h_full()
-                    .min_w(0.0)
-                    .min_h(0.0)
-                    .scroll(ScrollSpec { stick_bottom: false })
-                    .child(inner)
-            } else {
-                col()
-                    .key("stage-canvas")
-                    .grow(1.0)
-                    .h_full()
-                    .min_w(0.0)
-                    .min_h(0.0)
-                    .center()
-                    .child(inner)
-            }
-        }
-        StageMode::Grid => {
-            let mut rows_col = col().w_full().padding(20.0).gap(16.0);
-            let per_row = 3usize;
-            for chunk_start in (0..s.pages.len()).step_by(per_row) {
-                let mut r = row().w_full().gap(16.0);
-                for idx in chunk_start..(chunk_start + per_row).min(s.pages.len()) {
-                    let active = idx == s.active_page;
-                    let (pw, ph) = s.page_dims.get(idx).copied().unwrap_or((1280, 720));
-                    let thumb_h = if pw >= ph { 164.0 } else { 220.0 };
-                    r = r.child(
-                        col()
-                            .key(format!("grid-card-{idx}"))
-                            .grow(1.0)
-                            .min_w(0.0)
-                            .padding(8.0)
-                            .gap(6.0)
-                            .radius(14.0)
-                            .fill(G.glass_card)
-                            .border(if active { 2.0 } else { 1.0 }, if active { G.blue } else { G.glass_border })
-                            .shadow(6.0, 20.0, rgba(15, 23, 42, 0.06))
-                            .press_scale(0.985)
-                            .hit()
-                            .on_press(move |st: &mut AppState| {
-                                st.active_page = idx;
-                                st.stage_mode = StageMode::Canvas;
-                            })
-                            .child(
-                                el().w_full()
-                                    .h(thumb_h)
-                                    .radius(8.0)
-                                    .clip_rounded(8.0)
-                                    .fill(Color::WHITE)
-                                    .pixels_fit(&s.pages[idx], SurfaceFit::Fit),
-                            )
-                            .child(
-                                row()
-                                    .w_full()
-                                    .px(4.0)
-                                    .items_center()
-                                    .justify_between()
-                                    .child(
-                                        text(format!("Page {}", idx + 1))
-                                            .font(TY_SMALL_SEMI)
-                                            .color(if active { G.blue } else { G.ink }),
-                                    )
-                                    .child(
-                                        text(if active { "Active" } else { "Open" })
-                                            .font(TY_TINY)
-                                            .color(G.ink_muted),
-                                    ),
-                            ),
-                    );
-                }
-                rows_col = rows_col.child(r);
-            }
-            col()
-                .key("stage-grid")
-                .grow(1.0)
-                .h_full()
-                .min_w(0.0)
-                .min_h(0.0)
-                .scroll(ScrollSpec { stick_bottom: false })
-                .child(rows_col)
-        }
+/// Compute proportional rendered dimensions for a page card on the Light-Table Spread.
+fn spread_card_dims(raw_w: u32, raw_h: u32, compact: bool) -> (f32, f32) {
+    let aspect = (raw_w.max(1) as f32) / (raw_h.max(1) as f32);
+    if aspect >= 1.15 {
+        // Landscape (16x9 pitch deck or a4-landscape certificate)
+        let target_w = if compact { 360.0 } else { 430.0 };
+        (target_w, (target_w / aspect).clamp(205.0, 330.0))
+    } else {
+        // Portrait (A4 / Letter paper, report, NDA, resume, invoice)
+        let target_h = if compact { 440.0 } else { 495.0 };
+        ((target_h * aspect).clamp(275.0, 395.0), target_h)
     }
 }
 
-/// Floating bottom Liquid Glass Dynamic Dock: slide filmstrip + pinned `+`, Canvas|Grid, Zoom, latency, Present.
-fn bottom_dock(s: &AppState) -> El {
+/// Panoramic Spatial Light-Table Spread: all pages laid out side-by-side like an art director's board.
+fn spread_canvas(s: &AppState) -> El {
+    let dark = s.dark_mode;
+    let p = palette(dark);
     let total = s.pages.len();
-    let mut strip = row().items_center().gap(6.0);
+    let compact = s.inspector_open;
 
-    for idx in 0..total {
+    let mut cards = row()
+        .key("spread-cards-row")
+        .items_center()
+        .gap(if compact { 24.0 } else { 30.0 })
+        .px(if compact { 24.0 } else { 42.0 })
+        .py(14.0);
+
+    for (idx, px) in s.pages.iter().enumerate() {
+        let (rw, rh) = s.page_dims.get(idx).copied().unwrap_or((893, 1263));
+        let (cw, ch) = spread_card_dims(rw, rh, compact);
         let active = idx == s.active_page;
-        let (pw, ph) = s.page_dims.get(idx).copied().unwrap_or((1280, 720));
-        let (tw, th) = if pw >= ph { (66.0, 38.0) } else { (32.0, 42.0) };
+        let label = s
+            .page_labels
+            .get(idx)
+            .cloned()
+            .unwrap_or_else(|| format!("{:02} / PAGE {}", idx + 1, idx + 1));
 
-        let mut thumb = el()
-            .key(format!("thumb-{idx}"))
-            .size(tw, th)
-            .radius(7.0)
-            .clip_rounded(7.0)
+        let sheet_shadow_col = if dark {
+            if active { rgba(59, 130, 246, 0.36) } else { rgba(37, 99, 235, 0.22) }
+        } else if active {
+            rgba(37, 99, 235, 0.16)
+        } else {
+            p.paper_shadow
+        };
+
+        let sheet = el()
+            .key(format!("spread-sheet-{idx}"))
+            .size(cw, ch)
+            .radius(9.0)
             .fill(Color::WHITE)
-            .border(if active { 2.0 } else { 1.0 }, if active { G.blue } else { G.glass_border })
-            .shadow(2.0, 8.0, rgba(15, 23, 42, 0.08))
-            .press_scale(0.96)
+            .border(
+                if active { 2.0 } else { 1.0 },
+                if active {
+                    rgba(59, 130, 246, 0.65)
+                } else if dark {
+                    rgba(255, 255, 255, 0.18)
+                } else {
+                    rgba(15, 23, 42, 0.08)
+                },
+            )
+            .shadow(
+                if active { 22.0 } else { 14.0 },
+                if active { 54.0 } else { 36.0 },
+                sheet_shadow_col,
+            )
+            .press_scale(0.992)
             .hit()
-            .on_press(move |st: &mut AppState| st.active_page = idx)
-            .child(el().w_full().h_full().pixels_fit(&s.pages[idx], SurfaceFit::Fill))
+            .on_press(move |st: &mut AppState| {
+                if st.active_page == idx {
+                    st.stage_mode = StageMode::Focus;
+                } else {
+                    st.active_page = idx;
+                }
+            })
             .child(
-                row()
-                    .absolute(3.0, th - 15.0)
-                    .px(4.0)
-                    .h(12.0)
-                    .radius(4.0)
-                    .center()
-                    .fill(if active { G.blue } else { rgba(15, 23, 42, 0.62) })
-                    .child(text(format!("{}", idx + 1)).font(TextStyle::new(8.5, 650.0)).color(Color::WHITE)),
-            );
-
-        // Inset micro-actions on the active thumbnail when > 1 slide
-        if active && total > 1 {
-            let mut ops = row()
-                .gap(1.0)
-                .padding(1.0)
-                .radius(4.0)
-                .fill(rgba(255, 255, 255, 0.92));
-            if idx > 0 {
-                ops = ops.child(
-                    row()
-                        .key(format!("mv-l-{idx}"))
-                        .size(13.0, 13.0)
-                        .radius(3.0)
-                        .center()
-                        .hover(G.blue_tint)
-                        .hit()
-                        .on_press(move |st: &mut AppState| st.move_slide(idx, idx - 1))
-                        .child(icon(&IC_CHEVRON_LEFT, 9.0).color(G.ink)),
-                );
-            }
-            if idx + 1 < total {
-                ops = ops.child(
-                    row()
-                        .key(format!("mv-r-{idx}"))
-                        .size(13.0, 13.0)
-                        .radius(3.0)
-                        .center()
-                        .hover(G.blue_tint)
-                        .hit()
-                        .on_press(move |st: &mut AppState| st.move_slide(idx, idx + 1))
-                        .child(icon(&IC_CHEVRON_RIGHT, 9.0).color(G.ink)),
-                );
-            }
-            ops = ops.child(
-                row()
-                    .key(format!("del-s-{idx}"))
-                    .size(13.0, 13.0)
-                    .radius(3.0)
-                    .center()
-                    .hover(G.danger_tint)
-                    .hit()
-                    .on_press(move |st: &mut AppState| st.delete_slide(idx))
-                    .child(icon(&IC_CLOSE, 8.5).color(G.danger)),
-            );
-            thumb = thumb.child(
-                row()
-                    .absolute(0.0, 0.0)
-                    .w_full()
+                el().w_full()
                     .h_full()
-                    .padding(2.0)
-                    .justify_end()
-                    .items_start()
-                    .child(ops),
+                    .radius(8.0)
+                    .clip_rounded(8.0)
+                    .pixels_fit(px, SurfaceFit::Fill),
             );
-        }
 
-        strip = strip.child(thumb);
+        // Editorial uppercase glass pill beneath each floating sheet (`01 / COVER`, `02 / MATH & CODE`)
+        let pill = row()
+            .key(format!("spread-label-{idx}"))
+            .h(26.0)
+            .px(12.0)
+            .radius(10.0)
+            .center()
+            .fill(if active {
+                p.glass_surface_strong
+            } else {
+                p.glass_surface
+            })
+            .border(1.0, if active { p.blue_border } else { p.glass_border })
+            .shadow(4.0, 14.0, p.glass_shadow)
+            .hit()
+            .on_press(move |st: &mut AppState| {
+                st.active_page = idx;
+                st.stage_mode = StageMode::Focus;
+            })
+            .child(
+                text(label)
+                    .font(TY_MONO_TINY)
+                    .color(if active { p.blue } else { p.ink_secondary }),
+            );
+
+        cards = cards.child(
+            col()
+                .key(format!("spread-col-{idx}"))
+                .items_center()
+                .gap(13.0)
+                .child(sheet)
+                .child(pill),
+        );
     }
 
-    // Pinned + Add Slide button (outside filmstrip overflow so never clipped)
-    let add_slide_btn = row()
-        .key("dock-add-slide")
-        .size(32.0, 36.0)
-        .radius(8.0)
-        .center()
-        .role("button")
-        .label("Add Slide")
-        .help("Add Slide")
-        .fill(G.glass_subtle)
-        .border(1.0, G.glass_border)
-        .hover(G.blue_tint)
-        .press_scale(0.95)
-        .hit()
-        .on_press(|st: &mut AppState| st.add_slide())
-        .child(icon(&IC_PLUS, 14.0).color(G.blue));
-
-    let stage_switch = row()
-        .padding(2.0)
-        .radius(9.0)
-        .fill(G.glass_subtle)
-        .gap(2.0)
+    // Subtle ghost "+" sheet at the far right of the spread to add a page/slide in 1 click
+    let add_ghost = col()
+        .key("spread-add-ghost")
+        .items_center()
+        .gap(13.0)
         .child(
-            row()
-                .key("dock-canvas")
-                .h(26.0)
-                .px(9.0)
-                .radius(7.0)
+            col()
+                .size(124.0, if compact { 190.0 } else { 226.0 })
+                .radius(12.0)
                 .center()
-                .fill(if s.stage_mode == StageMode::Canvas { Color::WHITE } else { Color::TRANSPARENT })
+                .gap(8.0)
+                .fill(if dark { rgba(255, 255, 255, 0.04) } else { rgba(255, 255, 255, 0.36) })
+                .border(1.0, p.glass_border)
+                .hover(if dark { rgba(255, 255, 255, 0.09) } else { rgba(255, 255, 255, 0.72) })
+                .press_scale(0.97)
                 .hit()
-                .on_press(|st: &mut AppState| st.stage_mode = StageMode::Canvas)
+                .on_press(|st: &mut AppState| st.add_slide())
                 .child(
-                    text("Canvas")
-                        .font(TY_SMALL_SEMI)
-                        .color(if s.stage_mode == StageMode::Canvas { G.ink } else { G.ink_muted }),
-                ),
+                    row()
+                        .size(34.0, 34.0)
+                        .radius(17.0)
+                        .center()
+                        .fill(p.blue_tint)
+                        .child(icon(&IC_PLUS, 15.0).color(p.blue)),
+                )
+                .child(text("New Page").font(TY_SMALL_SEMI).color(p.ink_secondary)),
         )
-        .child(
-            row()
-                .key("dock-grid")
-                .h(26.0)
-                .px(9.0)
-                .radius(7.0)
-                .center()
-                .fill(if s.stage_mode == StageMode::Grid { Color::WHITE } else { Color::TRANSPARENT })
-                .hit()
-                .on_press(|st: &mut AppState| st.stage_mode = StageMode::Grid)
-                .child(
-                    text("Grid")
-                        .font(TY_SMALL_SEMI)
-                        .color(if s.stage_mode == StageMode::Grid { G.ink } else { G.ink_muted }),
-                ),
-        );
+        .child(el().h(26.0));
+
+    cards = cards.child(add_ghost);
+
+    // Center the spread when 1–3 sheets fit comfortably, otherwise horizontally scroll effortlessly
+    if total <= 3 && !compact {
+        row()
+            .key("spread-stage-centered")
+            .w_full()
+            .grow(1.0)
+            .min_h(0.0)
+            .clip_x()
+            .center()
+            .child(cards)
+    } else {
+        row()
+            .key("spread-stage-scroll")
+            .w_full()
+            .grow(1.0)
+            .min_h(0.0)
+            .clip_x()
+            .items_center()
+            .scroll(ScrollSpec { stick_bottom: false })
+            .child(cards)
+    }
+}
+
+/// Focused Single-Page Canvas Mode (with zoom, prev/next arrows, and 1-click return to Light Table Spread).
+fn focus_canvas(s: &AppState) -> El {
+    let dark = s.dark_mode;
+    let p = palette(dark);
+    let total = s.pages.len();
+    let idx = s.active_page.min(total.saturating_sub(1));
+    let (rw, rh) = s.page_dims.get(idx).copied().unwrap_or((893, 1263));
+    let aspect = (rw.max(1) as f32) / (rh.max(1) as f32);
+
+    let zoom_mult = if s.zoom_pct == 0 {
+        1.0
+    } else {
+        (s.zoom_pct as f32) / 100.0
+    };
+    let (base_w, base_h) = if aspect >= 1.15 {
+        let w = if s.inspector_open { 720.0 } else { 940.0 };
+        (w, w / aspect)
+    } else {
+        let h = 590.0;
+        (h * aspect, h)
+    };
+    let page_w = (base_w * zoom_mult).clamp(280.0, 1180.0);
+    let page_h = (base_h * zoom_mult).clamp(240.0, 1240.0);
+
+    let label = s
+        .page_labels
+        .get(idx)
+        .cloned()
+        .unwrap_or_else(|| format!("{:02} / PAGE {}", idx + 1, idx + 1));
+
+    let page_card = if let Some(px) = s.pages.get(idx) {
+        el().key(format!("focus-sheet-{idx}"))
+            .size(page_w, page_h)
+            .radius(9.0)
+            .fill(Color::WHITE)
+            .border(1.0, if dark { rgba(255, 255, 255, 0.16) } else { rgba(15, 23, 42, 0.08) })
+            .shadow(24.0, 62.0, p.paper_shadow)
+            .child(
+                el().w_full()
+                    .h_full()
+                    .radius(8.0)
+                    .clip_rounded(8.0)
+                    .pixels_fit(px, SurfaceFit::Fill),
+            )
+    } else {
+        el().size(480.0, 600.0).radius(9.0).fill(Color::WHITE)
+    };
+
+    let nav_arrow = |key: &str, ic: &'static rune::Icon, enabled: bool| {
+        let mut b = row()
+            .key(key.to_string())
+            .size(34.0, 34.0)
+            .radius(17.0)
+            .center()
+            .fill(p.glass_surface_strong)
+            .border(1.0, p.glass_border)
+            .shadow(6.0, 18.0, p.glass_shadow);
+        if enabled {
+            b = b.hover(p.glass_card).press_scale(0.94).hit();
+        } else {
+            b = b.opacity(0.32);
+        }
+        b.child(icon(ic, 14.0).color(p.ink))
+    };
 
     let zoom_label = if s.zoom_pct == 0 {
         "Fit".to_string()
     } else {
         format!("{}%", s.zoom_pct)
     };
-    let zoom_pill = row()
-        .h(30.0)
-        .px(4.0)
-        .radius(9.0)
-        .items_center()
-        .gap(2.0)
-        .fill(G.glass_subtle)
-        .child(
-            row()
-                .key("zoom-out")
-                .size(22.0, 22.0)
-                .radius(6.0)
-                .center()
-                .hover(Color::WHITE)
-                .press_scale(0.94)
-                .hit()
-                .on_press(|st: &mut AppState| st.zoom_out())
-                .child(icon(&IC_MINUS, 11.0).color(G.ink_secondary)),
-        )
-        .child(
-            row()
-                .key("zoom-reset")
-                .h(22.0)
-                .px(6.0)
-                .radius(6.0)
-                .center()
-                .hover(Color::WHITE)
-                .hit()
-                .on_press(|st: &mut AppState| st.zoom_reset())
-                .child(text(zoom_label).font(TY_TINY).color(G.ink)),
-        )
-        .child(
-            row()
-                .key("zoom-in")
-                .size(22.0, 22.0)
-                .radius(6.0)
-                .center()
-                .hover(Color::WHITE)
-                .press_scale(0.94)
-                .hit()
-                .on_press(|st: &mut AppState| st.zoom_in())
-                .child(icon(&IC_PLUS, 11.0).color(G.ink_secondary)),
-        );
 
-    let latency_pill = row()
-        .h(26.0)
-        .px(8.0)
-        .radius(7.0)
-        .items_center()
-        .gap(5.0)
-        .fill(G.success_tint)
-        .child(el().size(6.0, 6.0).radius(3.0).fill(G.success))
-        .child(
-            text(format!("{:.1} ms · {}p", s.render_ms, total))
-                .font(TY_TINY)
-                .color(G.success),
-        );
+    let focus_bar = glass_capsule_for(
+        row()
+            .h(30.0)
+            .px(8.0)
+            .items_center()
+            .gap(6.0)
+            .child(
+                row()
+                    .key("focus-back-spread")
+                    .h(22.0)
+                    .px(7.0)
+                    .radius(6.0)
+                    .center()
+                    .gap(4.0)
+                    .hover(p.glass_subtle)
+                    .hit()
+                    .on_press(|st: &mut AppState| st.stage_mode = StageMode::Spread)
+                    .child(icon(&IC_SPREAD, 12.0).color(p.blue))
+                    .child(text("All Pages").font(TY_TINY).color(p.blue)),
+            )
+            .child(el().w(1.0).h(14.0).fill(p.glass_border))
+            .child(text(label).font(TY_MONO_TINY).color(p.ink_secondary))
+            .child(el().w(1.0).h(14.0).fill(p.glass_border))
+            .child(
+                row()
+                    .key("focus-zoom-out")
+                    .size(20.0, 20.0)
+                    .radius(5.0)
+                    .center()
+                    .hover(p.glass_subtle)
+                    .hit()
+                    .on_press(|st: &mut AppState| st.zoom_out())
+                    .child(icon(&IC_MINUS, 10.0).color(p.ink_secondary)),
+            )
+            .child(
+                row()
+                    .key("focus-zoom-reset")
+                    .px(5.0)
+                    .h(20.0)
+                    .radius(5.0)
+                    .center()
+                    .hover(p.glass_subtle)
+                    .hit()
+                    .on_press(|st: &mut AppState| st.zoom_reset())
+                    .child(text(zoom_label).font(TY_TINY).color(p.ink)),
+            )
+            .child(
+                row()
+                    .key("focus-zoom-in")
+                    .size(20.0, 20.0)
+                    .radius(5.0)
+                    .center()
+                    .hover(p.glass_subtle)
+                    .hit()
+                    .on_press(|st: &mut AppState| st.zoom_in())
+                    .child(icon(&IC_PLUS, 10.0).color(p.ink_secondary)),
+            )
+            .child(el().w(1.0).h(14.0).fill(p.glass_border))
+            .child(
+                row()
+                    .key("focus-present")
+                    .h(22.0)
+                    .px(7.0)
+                    .radius(6.0)
+                    .center()
+                    .gap(4.0)
+                    .fill(p.blue)
+                    .hover(p.blue_hover)
+                    .hit()
+                    .on_press(|st: &mut AppState| st.modal = Some(ActiveModal::Present))
+                    .child(icon(&IC_PLAY, 9.0).color(Color::WHITE))
+                    .child(text("Present").font(TY_TINY).color(Color::WHITE)),
+            ),
+        10.0,
+        dark,
+    );
 
-    let present_btn = row()
-        .key("dock-present")
-        .h(30.0)
-        .px(11.0)
+    col()
+        .key("focus-stage")
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .clip_x()
+        .center()
+        .gap(12.0)
+        .child(
+            row()
+                .items_center()
+                .gap(20.0)
+                .child(
+                    nav_arrow("focus-prev", &IC_CHEVRON_LEFT, idx > 0)
+                        .on_press(|st: &mut AppState| st.active_page = st.active_page.saturating_sub(1)),
+                )
+                .child(page_card)
+                .child(
+                    nav_arrow("focus-next", &IC_CHEVRON_RIGHT, idx + 1 < total)
+                        .on_press(|st: &mut AppState| {
+                            if st.active_page + 1 < st.pages.len() {
+                                st.active_page += 1;
+                            }
+                        }),
+                ),
+        )
+        .child(focus_bar)
+}
+
+/// Raycast-inspired Bottom Floating Liquid Glass Command, AI Writer & Compose Bar.
+fn bottom_composer_bar(s: &AppState, k: &Kit) -> El {
+    let dark = s.dark_mode;
+    let p = palette(dark);
+    let slash_active = s.popover == Some(ActivePopover::SlashMenu);
+    let is_spread = s.stage_mode == StageMode::Spread;
+
+    let terminal_btn = row()
+        .key("btn-toggle-source")
+        .size(32.0, 32.0)
         .radius(9.0)
         .center()
-        .gap(5.0)
-        .fill(G.ink)
-        .hover(rgb(30, 41, 59))
-        .press_scale(0.97)
+        .role("button")
+        .label("Toggle Floating Source Drawer (⌘\\)")
+        .help("Open or hide full Markdown / HTML / .rdoc source drawer (⌘\\)")
+        .fill(if s.inspector_open { p.blue_tint } else { p.glass_subtle })
+        .border(1.0, if s.inspector_open { p.blue_border } else { Color::TRANSPARENT })
+        .hover(if s.inspector_open { p.blue_tint } else { p.glass_subtle })
+        .press_scale(0.95)
         .hit()
+        .on_press(|st: &mut AppState| st.inspector_open = !st.inspector_open)
+        .child(icon(&IC_TERMINAL, 15.0).color(if s.inspector_open { p.blue } else { p.ink_secondary }));
+
+    let ask_ai_btn = row()
+        .key("btn-ask-ai")
+        .h(28.0)
+        .px(10.0)
+        .radius(8.0)
+        .center()
+        .gap(5.0)
+        .role("button")
+        .label("Write with AI Agent")
+        .help("Ask built-in AI Agent (Claude, OpenAI, Gemini, or Ollama) to write or revise this document")
+        .fill(if s.agent_busy { p.blue_pressed } else { p.blue })
+        .hover(p.blue_hover)
+        .press_scale(0.96)
+        .shadow(2.0, 10.0, rgba(37, 99, 235, 0.30))
+        .hit()
+        .on_press(|st: &mut AppState| st.run_ai_agent())
+        .child(icon(&IC_SPARKLE, 12.0).color(Color::WHITE))
+        .child(
+            text(if s.agent_busy { "Writing…" } else { "Ask AI" })
+                .font(TY_SMALL_SEMI)
+                .color(Color::WHITE),
+        );
+
+    let slash_btn = row()
+        .key("btn-slash-menu")
+        .h(28.0)
+        .px(8.0)
+        .radius(8.0)
+        .center()
+        .fill(if slash_active { p.blue_tint } else { p.glass_subtle })
+        .border(1.0, if slash_active { p.blue_border } else { p.glass_border })
+        .hover(p.blue_tint)
+        .press_scale(0.96)
+        .hit()
+        .on_press(|st: &mut AppState| st.toggle_popover(ActivePopover::SlashMenu))
+        .child(
+            text("/ Insert")
+                .font(TY_MONO_TINY)
+                .color(if slash_active { p.blue } else { p.ink_secondary }),
+        );
+
+    let mode_toggle = row()
+        .key("btn-stage-mode")
+        .size(28.0, 28.0)
+        .radius(8.0)
+        .center()
+        .hover(p.glass_subtle)
+        .press_scale(0.95)
+        .hit()
+        .help(if is_spread { "Focus Single Page" } else { "Show All Pages Spread" })
         .on_press(|st: &mut AppState| {
-            st.popover = None;
-            st.modal = Some(ActiveModal::Present);
+            st.stage_mode = if st.stage_mode == StageMode::Spread {
+                StageMode::Focus
+            } else {
+                StageMode::Spread
+            };
         })
-        .child(icon(&IC_PLAY, 10.0).color(Color::WHITE))
-        .child(text("Present").font(TY_SMALL_SEMI).color(Color::WHITE));
+        .child(
+            icon(if is_spread { &IC_FOCUS } else { &IC_SPREAD }, 14.0).color(p.ink_secondary),
+        );
+
+    let pulse_pill = row()
+        .key("btn-engine-pulse")
+        .h(28.0)
+        .px(9.0)
+        .radius(8.0)
+        .center()
+        .gap(5.0)
+        .fill(p.success_tint)
+        .border(1.0, rgba(22, 163, 74, 0.22))
+        .hover(p.success_tint)
+        .hit()
+        .on_press(|st: &mut AppState| st.modal = Some(ActiveModal::Proofs))
+        .child(el().size(6.0, 6.0).radius(3.0).fill(p.success))
+        .child(
+            text(format!("{:.1} ms", s.pdf_ms))
+                .font(TY_MONO_TINY)
+                .color(p.success),
+        );
 
     row()
-        .key("dock-row")
+        .key("bottom-composer-row")
         .w_full()
-        .pb(12.0)
-        .px(16.0)
+        .h(68.0)
+        .pb(18.0)
+        .px(24.0)
         .justify_center()
-        .child(glass_capsule(
+        .child(glass_composer_for(
             row()
-                .key("bottom-dock")
-                .h(54.0)
-                .px(10.0)
+                .key("bottom-composer-bar")
+                .w(760.0)
+                .h(50.0)
+                .px(9.0)
                 .items_center()
-                .gap(8.0)
-                .child(strip)
-                .child(add_slide_btn)
-                .child(el().w(1.0).h(24.0).mx(2.0).fill(G.glass_border))
-                .child(stage_switch)
-                .child(zoom_pill)
-                .child(latency_pill)
-                .child(present_btn),
+                .gap(7.0)
+                .child(terminal_btn)
+                .child(
+                    col()
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .child(
+                            TextInput::new(&s.prompt_edit)
+                                .plain()
+                                .width(None)
+                                .placeholder("Ask AI Agent to write a doc, paste Markdown, or type / to insert…")
+                                .on_edit(|st: &mut AppState| &mut st.prompt_edit)
+                                .on_change(|st: &mut AppState, _| {
+                                    if st.prompt_edit.text.trim() == "/" {
+                                        st.popover = Some(ActivePopover::SlashMenu);
+                                    }
+                                })
+                                .on_submit(|st: &mut AppState, _| st.submit_prompt())
+                                .build(k)
+                                .key("composer-prompt-input"),
+                        ),
+                )
+                .child(ask_ai_btn)
+                .child(slash_btn)
+                .child(mode_toggle)
+                .child(pulse_pill),
             16.0,
+            dark,
         ))
 }
 
 pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
-    let k = studio_kit();
+    let dark = s.dark_mode;
+    let p = palette(dark);
+    let k = studio_kit_for(dark);
     let titlebar_inset = cx.titlebar_inset();
+
+    let stage = match s.stage_mode {
+        StageMode::Spread => spread_canvas(s),
+        StageMode::Focus => focus_canvas(s),
+    };
 
     let mut workspace = row()
         .key("workspace")
         .w_full()
         .grow(1.0)
         .min_h(0.0)
-        .px(12.0)
-        .pb(8.0)
-        .gap(12.0);
+        .clip_x()
+        .px(16.0)
+        .gap(14.0);
 
     if s.inspector_open {
-        workspace = workspace.child(inspector_panel(s, &k));
+        workspace = workspace.child(
+            col()
+                .key("drawer-wrap")
+                .h_full()
+                .pb(10.0)
+                .child(inspector_panel(s, &k))
+                .motion(SPRING_SNAPPY),
+        );
     }
     workspace = workspace.child(
         col()
@@ -746,42 +854,28 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
             .h_full()
             .min_w(0.0)
             .min_h(0.0)
-            .child(live_stage(s))
-            .child(bottom_dock(s)),
+            .child(stage),
     );
 
-    // Luminous light Liquid Glass backdrop with soft top-left blue and bottom-right sky ambient auras
     let mut root = el()
         .key("rattledoc-root")
         .w_full()
         .h_full()
-        .fill(G.canvas_bg)
+        .fill(p.canvas_bg)
         .on_drop_files(|st: &mut AppState, paths, _| {
             if let Some(p) = paths.into_iter().next() {
                 st.load_rdoc_file(p.to_path_buf());
             }
         })
-        .child(
-            el().key("aura-tl")
-                .absolute(-120.0, -140.0)
-                .size(560.0, 560.0)
-                .radius(280.0)
-                .fill(G.canvas_aura_blue),
-        )
-        .child(
-            el().key("aura-br")
-                .absolute(980.0, 440.0)
-                .size(540.0, 540.0)
-                .radius(270.0)
-                .fill(G.canvas_aura_sky),
-        )
+        .child(canvas_backdrop(dark))
         .child(
             col()
                 .key("app-shell")
                 .w_full()
                 .h_full()
-                .child(top_bar(s, &k, titlebar_inset))
-                .child(workspace),
+                .child(top_corner_pills(s, &k, titlebar_inset))
+                .child(workspace)
+                .child(bottom_composer_bar(s, &k)),
         );
 
     if let Some(pop) = active_popover_layer(s, &k) {

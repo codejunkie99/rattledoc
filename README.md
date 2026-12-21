@@ -1,6 +1,6 @@
-# RattleDoc v2.5.0 — The Universal Zero-Chrome Document Engine
+# RattleDoc v2.6.0 — Universal Zero-Chrome Document Engine & Native AI Studio
 
-**One ~4 MB binary for every document:** research papers, whitepapers, Markdown docs, HTML/CSS templates, API references, contracts/NDAs, slide decks (`.pptx` + PNG + PDF), certificates, resumes, financial statements, and compliance e-invoices — **29× faster than Typst**, **162× faster than WeasyPrint**, and **177× faster than headless Chrome**, with **zero Chromium, zero Python, zero TeXLive, and zero C dependencies**.
+**One ~4 MB binary + pure native GPU Desktop Studio (`anomalyco/rune`) for every document:** research papers, whitepapers, Markdown docs, HTML/CSS templates, API references, contracts/NDAs, slide decks (`.pptx` + PNG + PDF), certificates, resumes, financial statements, and compliance e-invoices — **29× faster than Typst**, **162× faster than WeasyPrint**, and **177× faster than headless Chrome**, with **zero Chromium, zero Electron, zero Python, zero TeXLive, and zero C dependencies**.
 
 ```bash
 # Zero-flag universal compile — auto-detects .md, .html, .rdoc -> PDF or PPTX
@@ -10,6 +10,10 @@ rattledoc template:academic-paper paper.pdf
 rattledoc template:pitch-deck deck.pptx
 ```
 
+- **Reimagined Native GPU Desktop Studio (`rune-app/`, v2.6.0)**:
+  - **Light Table ↔ Obsidian Dark Glass (`⇧⌘D`)**: Switch instantaneously between the luminous frosted Light Table spread canvas (all pages side-by-side with `01 / COVER`, `02 / MATH & CODE`, `03 / EVALUATION` editorial pills) and deep Midnight Obsidian Dark Glass with cobalt-glowing crisp white paper sheets.
+  - **Native MCP & AI Agents Built Right In (`MCP & AI` + `Ask AI`)**: 1-click copy for **Claude Code** (`claude mcp add`) & **Cursor / Claude Desktop `mcp.json`**, **Live Studio Sync** (any external MCP agent calling `open_in_studio` streams straight into the open window via `~/.rattledoc/live-studio.rdoc`), plus a built-in **AI Document Writer** (BYOK **Claude**, **OpenAI**, **Gemini**, or free local **Ollama**) directly inside the Raycast-style floating composer bar.
+  - **Zero Clutter**: Only two floating Liquid Glass corner pills, an on-demand floating Source Drawer (`⌘\`), `/` slash-block inserter, 14-Template Visual Gallery modal, PDF/A-3b & AES-128 security popover, and 1-click PDF / `.pptx` / PNG / ZIP export.
 - **Core parser, metrics & pagination layout** are authored in Anthropic's **Rattle** (`.rt` in [`crates/`](crates/)), with **86 AnTT mathematical safety theorems** verified in [`verification/`](verification/) and compiled directly into the Linux x86-64 ELF (`bin/rattle-doc`, 0 uncompiled stubs).
 - **Cross-platform universal binary (`rattledoc`, macOS/Linux/Windows)** mechanically transpiles the `.rt` core to native `-O3` Rust (`tools/rattle_to_rust.py`) and ships every modern publishing, technical, and enterprise document capability in one executable:
   - **First-Class Markdown + Long-Form Publishing** (`markdown.rs`, `doc_features.rs`):
@@ -28,7 +32,7 @@ rattledoc template:pitch-deck deck.pptx
     - **PDF/A-3b + EU Factur-X / ZUGFeRD 2.x (EN 16931)** (`--pdfa3` / `--facturx` / `--attach`).
     - **PAdES / PKCS#7 RSA-SHA256 Digital Signatures** (`--sign cert.pem key.pem`, `pdfsig`: `Signature is Valid.`).
     - **AES-128 Password Encryption** (`--password`, ISO 32000-1 `AESv2`, `qpdf --check` verified).
-    - **Pure-Rust PDF Merger (`--merge`)**, **Native `.pptx` + Retina PNG Slides**, **10-tool MCP server**, keep-alive **REST API**, **Python & Node/TS SDKs**, **Homebrew**, and minimal **`Dockerfile`**.
+    - **Pure-Rust PDF Merger (`--merge`)**, **Native `.pptx` + Retina PNG Slides**, **10-tool MCP server** with Live Studio Sync, keep-alive **REST API**, **Python & Node/TS SDKs**, **Homebrew**, and minimal **`Dockerfile`**.
 
 ---
 

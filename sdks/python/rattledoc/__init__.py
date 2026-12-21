@@ -1,4 +1,4 @@
-"""RattleDoc Python SDK (v2.5.0) — Zero-dependency client for CLI, persistent MCP worker, and REST API.
+"""RattleDoc Python SDK (v2.6.0) — Zero-dependency client for CLI, persistent MCP worker, and REST API.
 
 Usage:
     from rattledoc import RattleDoc
@@ -25,7 +25,7 @@ import urllib.request
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Union
 
-__version__ = "2.5.0"
+__version__ = "2.6.0"
 __all__ = ["RattleDoc", "RattleDocError", "RattleDocWorker"]
 
 

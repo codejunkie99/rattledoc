@@ -1,3 +1,4 @@
+#![allow(dead_code)]
 //! Bidirectional structured `.rdoc` <-> Visual Block model + smart invoice/deck utilities.
 
 use std::collections::BTreeMap;

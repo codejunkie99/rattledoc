@@ -1,18 +1,52 @@
+#![allow(dead_code)]
 //! Complete reactive application state for RattleDoc Studio (native Rune GPU app).
 
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, SystemTime};
 
+use rattledoc::html_css::html_to_rdoc;
+use rattledoc::markdown::markdown_to_rdoc;
 use rattledoc::media::{base64_encode, BrandKit};
+use rattledoc::pdf_crypto::PdfEncryptOptions;
+use rattledoc::pptx::render_pptx_native;
 use rattledoc::server::{render_pages_rgba, render_pdf_native, render_pngs_compressed, ICON_256};
 use rattledoc::templates::{find_template, TEMPLATES};
 use rattledoc::zip::{build_zip, ZipEntry};
 use rune::{Image, ImageCache, Pixels, TextEdit, Waker};
 
+use crate::agent_bridge::{
+    live_studio_sync_path, spawn_agent_write, AgentProvider, SharedAgentSlot,
+};
 use crate::rdoc_model::{
     auto_sum_totals, parse_rdoc, serialize_rdoc, switch_currency_in_rdoc, Block, ChartBar,
     KpiItem, RdocDoc, TotalRow,
 };
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum SourceFormat {
+    Markdown,
+    Html,
+    Rdoc,
+}
+
+impl SourceFormat {
+    pub fn short_label(self) -> &'static str {
+        match self {
+            SourceFormat::Markdown => "MD",
+            SourceFormat::Html => "HTML",
+            SourceFormat::Rdoc => "RDOC",
+        }
+    }
+    pub fn full_label(self) -> &'static str {
+        match self {
+            SourceFormat::Markdown => "Markdown",
+            SourceFormat::Html => "HTML + CSS",
+            SourceFormat::Rdoc => "RattleDoc",
+        }
+    }
+}
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum EditorMode {
@@ -22,11 +56,12 @@ pub enum EditorMode {
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum StageMode {
-    Canvas,
-    Grid,
+    Spread,
+    Focus,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[allow(dead_code)]
 pub enum InspectorScope {
     ThisPage,
     All,
@@ -34,15 +69,17 @@ pub enum InspectorScope {
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum ActivePopover {
-    Templates,
     Style,
+    Security,
+    Agents,
     Export,
     Saved,
-    AddBlock,
+    SlashMenu,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum ActiveModal {
+    Templates,
     CommandPalette,
     Present,
     Proofs,
@@ -66,13 +103,17 @@ pub struct ToastItem {
 }
 
 pub struct AppState {
-    // Document & two-way visual/code model
+    // Document & multi-format source model
     pub doc: RdocDoc,
+    pub source_format: SourceFormat,
     pub active_template_id: String,
     pub title_edit: TextEdit,
     pub code_edit: TextEdit,
     pub footer_edit: TextEdit,
+    pub prompt_edit: TextEdit,
+    pub password_edit: TextEdit,
     pub block_edits: HashMap<String, TextEdit>,
+    #[allow(dead_code)]
     pub fallback_edit: TextEdit,
     pub file_path: Option<PathBuf>,
     pub dirty: bool,
@@ -81,31 +122,48 @@ pub struct AppState {
     pub undo_stack: Vec<String>,
     pub redo_stack: Vec<String>,
 
-    // Brand Kit overrides
+    // Brand Kit & security overrides
     pub brand: BrandKit,
+    pub auto_toc: bool,
     pub logo_name: Option<String>,
 
     // Rendered Retina Inter 4.1 pages (direct GPU Pixels)
     pub pages: Vec<Pixels>,
     pub page_dims: Vec<(u32, u32)>,
+    pub page_labels: Vec<String>,
     pub active_page: usize,
     pub render_ms: f64,
+    pub pdf_ms: f64,
 
     // Native icon & image cache
     pub image_cache: Option<ImageCache>,
     pub app_icon: Option<Image>,
+    pub waker: Option<Waker>,
 
-    // UI chrome & panels
+    // Native AI Agent Writer & Live MCP Studio Sync
+    pub agent_provider: AgentProvider,
+    pub agent_model_edit: TextEdit,
+    pub agent_key_edit: TextEdit,
+    pub agent_busy: bool,
+    pub agent_slot: SharedAgentSlot,
+    pub live_mcp_watch: bool,
+    pub last_mcp_mtime: Option<SystemTime>,
+
+    // UI chrome & Light-Table / Obsidian Dark Glass panels
+    pub dark_mode: bool,
     pub editor_mode: EditorMode,
     pub stage_mode: StageMode,
-    pub inspector_open: bool,
+    pub inspector_open: bool, // Floating Liquid Glass Source Drawer (default false = 90% open Light Table!)
+    #[allow(dead_code)]
     pub inspector_scope: InspectorScope,
     pub zoom_pct: u16, // 0 = Fit, otherwise 75..=200
     pub popover: Option<ActivePopover>,
     pub modal: Option<ActiveModal>,
+    pub template_category: String,
 
     // Command palette
     pub palette_query: TextEdit,
+    #[allow(dead_code)]
     pub palette_selected: usize,
 
     // Saved local library & Sonner toasts
@@ -117,13 +175,23 @@ pub struct AppState {
 
 impl AppState {
     pub fn new(headless: bool) -> Self {
-        let initial = &TEMPLATES[0];
+        let initial = find_template("academic-paper").unwrap_or(&TEMPLATES[0]);
+        let initial_mtime = if headless {
+            None
+        } else {
+            live_studio_sync_path()
+                .and_then(|p| std::fs::metadata(p).ok())
+                .and_then(|m| m.modified().ok())
+        };
         let mut s = Self {
             doc: parse_rdoc(initial.content),
+            source_format: SourceFormat::Rdoc,
             active_template_id: initial.id.to_string(),
             title_edit: TextEdit::new(""),
             code_edit: TextEdit::new(initial.content),
             footer_edit: TextEdit::new(""),
+            prompt_edit: TextEdit::new(""),
+            password_edit: TextEdit::new(""),
             block_edits: HashMap::new(),
             fallback_edit: TextEdit::new(""),
             file_path: None,
@@ -131,20 +199,33 @@ impl AppState {
             undo_stack: vec![initial.content.to_string()],
             redo_stack: Vec::new(),
             brand: BrandKit::default(),
+            auto_toc: false,
             logo_name: None,
             pages: Vec::new(),
             page_dims: Vec::new(),
+            page_labels: Vec::new(),
             active_page: 0,
             render_ms: 0.0,
+            pdf_ms: 0.0,
             image_cache: None,
             app_icon: None,
-            editor_mode: EditorMode::Visual,
-            stage_mode: StageMode::Canvas,
-            inspector_open: true,
+            waker: None,
+            agent_provider: AgentProvider::Anthropic,
+            agent_model_edit: TextEdit::new(AgentProvider::Anthropic.default_model()),
+            agent_key_edit: TextEdit::new(""),
+            agent_busy: false,
+            agent_slot: Arc::new(Mutex::new(None)),
+            live_mcp_watch: true,
+            last_mcp_mtime: initial_mtime,
+            dark_mode: false,
+            editor_mode: EditorMode::Code,
+            stage_mode: StageMode::Spread,
+            inspector_open: false,
             inspector_scope: InspectorScope::ThisPage,
             zoom_pct: 0, // Fit
             popover: None,
             modal: None,
+            template_category: "All".to_string(),
             palette_query: TextEdit::new(""),
             palette_selected: 0,
             saved_docs: Vec::new(),
@@ -162,10 +243,172 @@ impl AppState {
     }
 
     pub fn attach_waker(&mut self, waker: Waker) {
-        let cache = ImageCache::new(waker);
+        self.waker = Some(waker.clone());
+        let cache = ImageCache::new(waker.clone());
         let icon = cache.load(ICON_256);
         self.app_icon = Some(icon);
         self.image_cache = Some(cache);
+
+        // Lightweight background watcher for external MCP agents writing ~/.rattledoc/live-studio.rdoc
+        if !self.headless {
+            if let Some(sync_path) = live_studio_sync_path() {
+                let mut seen = self.last_mcp_mtime;
+                std::thread::spawn(move || loop {
+                    std::thread::sleep(Duration::from_millis(750));
+                    if let Ok(meta) = std::fs::metadata(&sync_path) {
+                        if let Ok(mtime) = meta.modified() {
+                            if seen.map(|prev| mtime > prev).unwrap_or(true) {
+                                seen = Some(mtime);
+                                waker();
+                            }
+                        }
+                    }
+                });
+            }
+        }
+    }
+
+    /// Polled automatically by Rune when `waker.wake()` fires (AI Agent finish or Live MCP file update).
+    pub fn poll_background(&mut self) -> bool {
+        let mut changed = false;
+
+        // 1. Drain completed AI Agent document generation
+        let finished = self
+            .agent_slot
+            .lock()
+            .ok()
+            .and_then(|mut g| g.take());
+        if let Some(res) = finished {
+            self.agent_busy = false;
+            changed = true;
+            match res.content {
+                Ok(generated) => {
+                    self.push_undo_snapshot();
+                    self.source_format = SourceFormat::Rdoc;
+                    self.restore_raw(&generated);
+                    self.dirty = true;
+                    self.push_undo_snapshot();
+                    self.active_page = 0;
+                    self.push_toast(
+                        format!("Generated by {}", res.provider_label),
+                        Some(format!("{} pages · {:.1} ms", self.pages.len(), self.pdf_ms)),
+                        None,
+                    );
+                }
+                Err(err) => {
+                    self.popover = Some(ActivePopover::Agents);
+                    self.push_toast("AI Agent Needs Setup", Some(err), None);
+                }
+            }
+        }
+
+        // 2. Check Live MCP Studio Sync file (~/.rattledoc/live-studio.rdoc)
+        if self.live_mcp_watch && !self.headless {
+            if let Some(sync_path) = live_studio_sync_path() {
+                if let Ok(meta) = std::fs::metadata(&sync_path) {
+                    if let Ok(mtime) = meta.modified() {
+                        if self.last_mcp_mtime.map(|prev| mtime > prev).unwrap_or(true) {
+                            self.last_mcp_mtime = Some(mtime);
+                            if let Ok(content) = std::fs::read_to_string(&sync_path) {
+                                if !content.trim().is_empty() && content != self.code_edit.text {
+                                    self.push_undo_snapshot();
+                                    self.source_format = SourceFormat::Rdoc;
+                                    self.restore_raw(&content);
+                                    self.dirty = false;
+                                    self.active_page = 0;
+                                    self.push_toast(
+                                        "Synced from MCP Agent",
+                                        Some(format!("{} pages · {:.1} ms", self.pages.len(), self.pdf_ms)),
+                                        None,
+                                    );
+                                    changed = true;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        changed
+    }
+
+    pub fn toggle_dark_mode(&mut self) {
+        self.dark_mode = !self.dark_mode;
+        let lbl = if self.dark_mode {
+            "Obsidian Dark Glass"
+        } else {
+            "Light Table"
+        };
+        self.push_toast(format!("Switched to {lbl}"), None, None);
+    }
+
+    pub fn set_agent_provider(&mut self, provider: AgentProvider) {
+        self.agent_provider = provider;
+        self.agent_model_edit = TextEdit::new(provider.default_model());
+    }
+
+    pub fn toggle_live_mcp_watch(&mut self) {
+        self.live_mcp_watch = !self.live_mcp_watch;
+        let msg = if self.live_mcp_watch {
+            "Live MCP Studio Sync enabled"
+        } else {
+            "Live MCP Studio Sync paused"
+        };
+        self.push_toast(msg, None, None);
+    }
+
+    pub fn run_ai_agent(&mut self) {
+        if self.agent_busy {
+            return;
+        }
+        let raw = self.prompt_edit.text.trim().to_string();
+        if raw.is_empty() {
+            self.popover = Some(ActivePopover::Agents);
+            self.push_toast(
+                "Type a prompt or connect MCP",
+                Some("e.g. \"Write a 3-page Series A architecture memo\"".into()),
+                None,
+            );
+            return;
+        }
+        if raw.starts_with('/') {
+            let cmd = raw.split_whitespace().next().unwrap_or("");
+            self.insert_slash_snippet(cmd);
+            self.prompt_edit = TextEdit::new("");
+            return;
+        }
+        let model = {
+            let m = self.agent_model_edit.text.trim();
+            if m.is_empty() {
+                self.agent_provider.default_model().to_string()
+            } else {
+                m.to_string()
+            }
+        };
+        let api_key = self.agent_key_edit.text.trim().to_string();
+        self.agent_busy = true;
+        self.popover = None;
+        self.prompt_edit = TextEdit::new("");
+        self.push_toast(
+            format!("Writing with {}…", self.agent_provider.label()),
+            Some(model.clone()),
+            None,
+        );
+        spawn_agent_write(
+            self.agent_provider,
+            model,
+            api_key,
+            raw,
+            self.code_edit.text.clone(),
+            Arc::clone(&self.agent_slot),
+            self.waker.clone(),
+        );
+    }
+
+    pub fn run_agent_preset(&mut self, prompt: &str) {
+        self.prompt_edit = TextEdit::new(prompt);
+        self.run_ai_agent();
     }
 
     pub fn field(&self, key: &str) -> &TextEdit {
@@ -445,7 +688,10 @@ impl AppState {
             return;
         };
         self.active_template_id = t.id.to_string();
+        self.source_format = SourceFormat::Rdoc;
         self.brand = BrandKit::default();
+        self.password_edit = TextEdit::new("");
+        self.auto_toc = false;
         self.logo_name = None;
         self.file_path = None;
         self.dirty = false;
@@ -457,7 +703,7 @@ impl AppState {
         self.redo_stack.clear();
         self.push_toast(
             format!("Loaded {}", t.name),
-            Some(format!("{} · {:.1} ms", t.badge, self.render_ms)),
+            Some(format!("{} · {:.1} ms", t.badge, self.pdf_ms)),
             None,
         );
     }
@@ -465,6 +711,16 @@ impl AppState {
     pub fn load_rdoc_file(&mut self, path: PathBuf) {
         match std::fs::read_to_string(&path) {
             Ok(content) => {
+                let ext = path
+                    .extension()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("")
+                    .to_ascii_lowercase();
+                self.source_format = match ext.as_str() {
+                    "md" | "markdown" | "mdx" => SourceFormat::Markdown,
+                    "html" | "htm" => SourceFormat::Html,
+                    _ => SourceFormat::Rdoc,
+                };
                 self.file_path = Some(path.clone());
                 self.dirty = false;
                 self.active_page = 0;
@@ -476,12 +732,135 @@ impl AppState {
                     .file_name()
                     .and_then(|s| s.to_str())
                     .unwrap_or("document.rdoc");
-                self.push_toast(format!("Opened {name}"), None, None);
+                self.push_toast(format!("Opened {name}"), Some(self.source_format.full_label().into()), None);
             }
             Err(e) => {
                 self.push_toast("Could not open file", Some(e.to_string()), None);
             }
         }
+    }
+
+    /// Compile the active source (`MD`, `HTML`, or `RDOC`) into canonical `.rdoc` for rendering & export.
+    pub fn effective_rdoc(&self) -> String {
+        let src = self.code_edit.text.as_str();
+        match self.source_format {
+            SourceFormat::Markdown => markdown_to_rdoc(src, self.auto_toc),
+            SourceFormat::Html => html_to_rdoc(src),
+            SourceFormat::Rdoc => {
+                if self.auto_toc && !src.contains(":::toc") {
+                    format!("{src}\n")
+                } else {
+                    src.to_string()
+                }
+            }
+        }
+    }
+
+    pub fn set_source_format(&mut self, fmt: SourceFormat) {
+        if self.source_format == fmt {
+            return;
+        }
+        self.source_format = fmt;
+        match fmt {
+            SourceFormat::Markdown if self.code_edit.text.contains(":::cover") => {
+                let sample = "# Product Engineering Spec\n\n[TOC]\n\n> [!TIP]\n> Paste any GitHub Markdown here — RattleDoc renders Auto-TOC, PDF bookmarks, vector LaTeX math, and syntax-highlighted code in milliseconds.[^1]\n\n## 1. Core Formulation\n\n$$\\mathcal{L}(\\theta) = \\sum_{i=1}^{n} \\frac{\\sqrt{x_i^2 + \\epsilon}}{n} \\tag{1}$$\n\n## 2. Implementation\n\n```rust\npub fn render_fast(md: &str) -> Vec<u8> {\n    rattledoc::compile_markdown(md) // ~3.4 ms\n}\n```\n\n[^1]: Rendered with pure-Rust HarfBuzz and zero Chromium.\n";
+                self.restore_raw(sample);
+            }
+            SourceFormat::Html if !self.code_edit.text.trim_start().starts_with('<') => {
+                let sample = "<!DOCTYPE html>\n<html><head><title>HTML Print Brief</title>\n<style>\n@page { size: a4; margin: 16mm; @bottom-center { content: \"HTML Print Brief · Page \" counter(page) \" of \" counter(pages); } }\n.grid { display: flex; } .kpi { background: #f8fafc; }\n</style></head><body>\n<h1>Zero-Chrome HTML to PDF</h1>\n<p>Standard HTML5 + CSS with inline vector SVG and <strong>HarfBuzz</strong> typography.</p>\n<div class=\"grid\"><div class=\"kpi\"><h3>Latency</h3><p>3.4 ms</p></div><div class=\"kpi\"><h3>Memory</h3><p>4.3 MB</p></div><div class=\"kpi\"><h3>Speedup</h3><p>177x vs Chrome</p></div></div>\n<table><thead><tr><th>Metric</th><th>RattleDoc</th><th>Chrome</th></tr></thead><tbody><tr><td>Cold Start</td><td>6.5 ms</td><td>2,388 ms</td></tr><tr><td>Peak RAM</td><td>12 MB</td><td>142 MB</td></tr></tbody></table>\n</body></html>\n";
+                self.restore_raw(sample);
+            }
+            _ => {
+                self.rerender();
+            }
+        }
+        self.push_toast(format!("Switched to {} mode", fmt.full_label()), None, None);
+    }
+
+    pub fn is_security_active(&self) -> bool {
+        self.brand.pdfa3 || self.brand.encrypt.is_some() || self.auto_toc
+    }
+
+    pub fn toggle_pdfa3(&mut self) {
+        self.brand.pdfa3 = !self.brand.pdfa3;
+        let lbl = if self.brand.pdfa3 { "PDF/A-3b archival enabled" } else { "PDF/A-3b disabled" };
+        self.push_toast(lbl, None, None);
+    }
+
+    pub fn toggle_auto_toc(&mut self) {
+        self.auto_toc = !self.auto_toc;
+        self.rerender();
+        let lbl = if self.auto_toc { "Auto-TOC enabled" } else { "Auto-TOC disabled" };
+        self.push_toast(lbl, None, None);
+    }
+
+    pub fn sync_password_edit(&mut self) {
+        let pw = self.password_edit.text.trim().to_string();
+        if pw.is_empty() {
+            self.brand.encrypt = None;
+        } else {
+            self.brand.encrypt = Some(PdfEncryptOptions::with_passwords(&pw, None));
+        }
+    }
+
+    pub fn submit_prompt(&mut self) {
+        let raw = self.prompt_edit.text.trim().to_string();
+        if raw.is_empty() {
+            return;
+        }
+        if raw.starts_with('/') {
+            let cmd = raw.split_whitespace().next().unwrap_or("");
+            self.insert_slash_snippet(cmd);
+            self.prompt_edit = TextEdit::new("");
+            return;
+        }
+        self.push_undo_snapshot();
+        let mut next = self.code_edit.text.clone();
+        if !next.ends_with('\n') {
+            next.push('\n');
+        }
+        next.push('\n');
+        next.push_str(&raw);
+        next.push('\n');
+        self.prompt_edit = TextEdit::new("");
+        self.popover = None;
+        self.restore_raw(&next);
+        self.dirty = true;
+        self.push_undo_snapshot();
+        self.push_toast("Added to document", Some(format!("{:.1} ms", self.pdf_ms)), None);
+    }
+
+    pub fn insert_slash_snippet(&mut self, cmd: &str) {
+        let snippet = match cmd {
+            "/math" | "math" => "\n$$\n\\mathcal{L}(\\theta) = \\sum_{i=1}^{n} \\frac{\\sqrt{x_i^2 + \\epsilon}}{n} \\tag{1}\n$$\n",
+            "/code" | "code" => "\n```rust\npub fn render_fast(input: &str) -> Vec<u8> {\n    // Zero-Chrome vector layout (~3.4 ms)\n    rattledoc::compile(input)\n}\n```\n",
+            "/toc" | "toc" => "\n:::toc\n:::\n",
+            "/chart" | "chart" => "\n:::chart bar\ntitle: Quarterly Throughput\nunit: k/s\nQ1 | 240 | #2563EB\nQ2 | 410 | #0284C7\nQ3 | 680 | #0EA5E9\nQ4 | 920 | #2563EB\n:::\n",
+            "/kpi" | "kpi" => "\n:::kpi\nLatency | 3.4 ms | -99.7% | up\nMemory | 4.3 MB | 33x leaner | up\nThroughput | 7.8k/s | Batch | up\n:::\n",
+            "/table" | "table" => "\n:::table\nalign: l,r,r\nComponent | Latency | Footprint\nRattleDoc | 3.4 ms | 4.0 MB\nTypst | 208 ms | 27 MB\nChrome | 1,151 ms | 142 MB\n:::\n",
+            "/callout" | "callout" => "\n:::callout info\ntitle: Key Insight\nDeterministic fixed-point layout guarantees identical page breaks across macOS, Linux, and Windows.\n:::\n",
+            "/qr" | "qr" => "\n:::qr\ndata: https://github.com/codejunkie99/rattledoc\nsize: 84\nalign: right\ncaption: Scan to open\n:::\n",
+            "/signature" | "/sig" | "signature" => "\n:::signature\nAlex Rivera | Principal Architect | 2026-12-21\nElena Vance | VP Engineering | 2026-12-21\n:::\n",
+            "/page" | "/slide" | "page" => "\n===\n\n# New Page\n\nStart writing here or type `/math`, `/code`, `/chart`, `/table`.\n",
+            _ => {
+                self.push_toast(format!("Unknown command {cmd}"), Some("Try /math, /code, /toc, /chart, /kpi, /table, /qr, /sig, /page".into()), None);
+                return;
+            }
+        };
+        self.push_undo_snapshot();
+        let mut next = self.code_edit.text.clone();
+        if !next.ends_with('\n') {
+            next.push('\n');
+        }
+        next.push_str(snippet);
+        self.popover = None;
+        self.restore_raw(&next);
+        self.dirty = true;
+        self.push_undo_snapshot();
+        if !self.pages.is_empty() {
+            self.active_page = self.pages.len() - 1;
+        }
+        self.push_toast(format!("Inserted {cmd}"), Some(format!("{:.1} ms", self.pdf_ms)), None);
     }
 
     pub fn load_logo_file(&mut self, path: PathBuf) {
@@ -503,10 +882,75 @@ impl AppState {
         }
     }
 
+    fn compute_page_labels(effective_rdoc: &str, page_count: usize) -> Vec<String> {
+        let mut headings: Vec<String> = Vec::new();
+        let mut has_cover = false;
+        let mut has_math = false;
+        let mut has_code = false;
+        let mut has_table_or_kpi = false;
+        let mut in_code = false;
+        for line in effective_rdoc.lines() {
+            let t = line.trim();
+            if t.starts_with("```") {
+                in_code = !in_code;
+                has_code = true;
+                continue;
+            }
+            if in_code { continue; }
+            if t.starts_with(":::cover") { has_cover = true; }
+            if t.starts_with("$$") || t.starts_with(":::math") { has_math = true; }
+            if t.starts_with(":::kpi") || t.starts_with(":::chart") || t.starts_with(":::table") { has_table_or_kpi = true; }
+            if let Some(h) = t.strip_prefix("# ").or_else(|| t.strip_prefix("## ")) {
+                let clean = h.trim().trim_start_matches(|c: char| c.is_ascii_digit() || c == '.' || c == ' ').trim();
+                if !clean.is_empty() && !clean.eq_ignore_ascii_case("table of contents") {
+                    headings.push(clean.to_ascii_uppercase());
+                }
+            }
+        }
+        let mut labels = Vec::with_capacity(page_count);
+        for i in 0..page_count {
+            let num = format!("{:02}", i + 1);
+            let tag = if i == 0 && has_cover {
+                "COVER".to_string()
+            } else if i == 1 && has_math && has_code {
+                "MATH & CODE".to_string()
+            } else if i + 1 == page_count && effective_rdoc.contains("Footnotes") {
+                "EVALUATION".to_string()
+            } else if i + 1 == page_count && has_table_or_kpi && headings.len() <= i {
+                "METRICS".to_string()
+            } else if let Some(h) = headings.get(i) {
+                let mut short = String::new();
+                for word in h.split_whitespace() {
+                    if !short.is_empty() && short.len() + 1 + word.len() > 16 {
+                        break;
+                    }
+                    if !short.is_empty() {
+                        short.push(' ');
+                    }
+                    short.push_str(word);
+                }
+                if short.is_empty() {
+                    h.chars().take(16).collect()
+                } else {
+                    short
+                }
+            } else {
+                format!("PAGE {}", i + 1)
+            };
+            labels.push(format!("{num} / {tag}"));
+        }
+        labels
+    }
+
     pub fn rerender(&mut self) {
-        let (rendered, ms) = render_pages_rgba(&self.code_edit.text, &self.brand);
+        let effective = self.effective_rdoc();
+        // Measure real vector PDF engine latency alongside Retina canvas preview
+        let (_pdf, pdf_ms) = render_pdf_native(&effective, &self.brand);
+        self.pdf_ms = pdf_ms;
+        let (rendered, ms) = render_pages_rgba(&effective, &self.brand);
         self.render_ms = ms;
         let count = rendered.len();
+        self.page_labels = Self::compute_page_labels(&effective, count);
         self.page_dims.clear();
 
         if self.pages.len() != count {
@@ -773,11 +1217,19 @@ impl AppState {
     }
 
     pub fn export_pdf_bytes(&self) -> (Vec<u8>, f64) {
-        render_pdf_native(&self.code_edit.text, &self.brand)
+        let eff = self.effective_rdoc();
+        render_pdf_native(&eff, &self.brand)
+    }
+
+    pub fn export_pptx_bytes(&self) -> (Vec<u8>, f64) {
+        let eff = self.effective_rdoc();
+        let (bytes, _slides, ms) = render_pptx_native(&eff, &self.brand);
+        (bytes, ms)
     }
 
     pub fn export_png_zip_bytes(&self) -> Vec<u8> {
-        let (slides, _) = render_pngs_compressed(&self.code_edit.text, &self.brand);
+        let eff = self.effective_rdoc();
+        let (slides, _) = render_pngs_compressed(&eff, &self.brand);
         let entries: Vec<ZipEntry<'_>> = slides
             .iter()
             .map(|(n, d)| ZipEntry {
@@ -789,8 +1241,9 @@ impl AppState {
     }
 
     pub fn export_bundle_zip_bytes(&self) -> Vec<u8> {
-        let (pdf_bytes, _) = render_pdf_native(&self.code_edit.text, &self.brand);
-        let (slides, _) = render_pngs_compressed(&self.code_edit.text, &self.brand);
+        let eff = self.effective_rdoc();
+        let (pdf_bytes, _) = render_pdf_native(&eff, &self.brand);
+        let (slides, _) = render_pngs_compressed(&eff, &self.brand);
         let mut entries: Vec<ZipEntry<'_>> = Vec::with_capacity(slides.len() + 2);
         entries.push(ZipEntry {
             name: "document.pdf",

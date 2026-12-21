@@ -431,15 +431,37 @@ pub struct RenderedPage {
 /// Rasterize every page directly into RGBA8 buffers with Retina Inter 4.1 typography (zero PNG/base64 roundtrip).
 pub fn render_pages_rgba(rdoc: &str, kit: &BrandKit) -> (Vec<RenderedPage>, f64) {
     let t0 = Instant::now();
-    let branded = apply_brand_kit(rdoc, kit);
-    let (link_clean, _links) = preprocess_markdown_links(&branded);
-    let (rich_rdoc, assets) = extract_rich_content(
+    let fn_clean = crate::markdown::preprocess_footnotes(rdoc);
+    let math_clean = crate::markdown::preprocess_math_blocks(&fn_clean);
+    let branded = apply_brand_kit(&math_clean, kit);
+
+    let final_source = if crate::doc_features::has_toc_directive(&branded) {
+        let (pass1_src, _) = crate::doc_features::expand_toc_directive(&branded, None);
+        let (p1_links, _) = preprocess_markdown_links(&pass1_src);
+        let (p1_rich, _) = extract_rich_content(
+            &p1_links,
+            kit.base_dir.as_deref(),
+            kit.font_path.as_deref(),
+            kit.watermark.as_deref(),
+            kit.logo_base64.as_deref(),
+        );
+        let p1_doc = parser::parse_document(p1_rich.as_bytes());
+        let p1_dl = layout::layout_document(&p1_doc);
+        let p1_headings = crate::doc_features::resolve_heading_positions(&pass1_src, &p1_dl);
+        crate::doc_features::expand_toc_directive(&branded, Some(&p1_headings)).0
+    } else {
+        branded
+    };
+
+    let (link_clean, _links) = preprocess_markdown_links(&final_source);
+    let (rich_rdoc, mut assets) = extract_rich_content(
         &link_clean,
         kit.base_dir.as_deref(),
         kit.font_path.as_deref(),
         kit.watermark.as_deref(),
         kit.logo_base64.as_deref(),
     );
+    assets.code_blocks = crate::syntax::extract_code_block_langs(&link_clean);
     let doc = parser::parse_document(rich_rdoc.as_bytes());
     let dl = layout::layout_document(&doc);
 
