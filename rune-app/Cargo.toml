@@ -1,6 +1,6 @@
 [package]
 name = "rattledoc-app"
-version = "2.3.0"
+version = "2.4.0"
 edition = "2024"
 description = "RattleDoc — Native GPU-rendered Liquid Glass Desktop Studio built with anomalyco/rune over the Rattle/Rust layout engine"
 license = "Apache-2.0"

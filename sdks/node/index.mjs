@@ -127,6 +127,11 @@ export class RattleDoc {
     return this._runCli("--report-json", JSON.stringify(report), opts);
   }
 
+  mergePdfs(pdfPaths, outPath) {
+    execFileSync(this.binary, ["--merge", ...pdfPaths.map(String), String(outPath)]);
+    return readFileSync(outPath);
+  }
+
   batchInvoices(invoices, outDir, opts = {}) {
     const ndjson = invoices.map((i) => JSON.stringify(i)).join("\n") + "\n";
     const args = ["--batch-invoices", "-", String(outDir)];

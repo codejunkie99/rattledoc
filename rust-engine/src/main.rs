@@ -51,6 +51,14 @@ fn write_output(path: &str, data: &[u8]) -> Result<(), String> {
 
 fn parse_brand_flags(extra: &[String], base_dir: Option<PathBuf>) -> BrandKit {
     let mut kit = BrandKit { base_dir, ..Default::default() };
+    let mut user_pw: Option<String> = None;
+    let mut owner_pw: Option<String> = None;
+    let mut sign_cert: Option<String> = None;
+    let mut sign_key: Option<String> = None;
+    let mut sign_name = "RattleDoc Digital Signer".to_string();
+    let mut sign_reason = "Document Integrity Verified".to_string();
+    let mut sign_location = String::new();
+
     let mut i = 0usize;
     while i < extra.len() {
         match extra[i].as_str() {
@@ -62,8 +70,64 @@ fn parse_brand_flags(extra: &[String], base_dir: Option<PathBuf>) -> BrandKit {
             "--primary" if i + 1 < extra.len() => { kit.primary = Some(extra[i + 1].clone()); i += 2; }
             "--bg" if i + 1 < extra.len() => { kit.bg = Some(extra[i + 1].clone()); i += 2; }
             "--footer" if i + 1 < extra.len() => { kit.footer = Some(extra[i + 1].clone()); i += 2; }
+            "--pdfa3" | "--facturx" | "--zugferd" => { kit.pdfa3 = true; i += 1; }
+            "--password" if i + 1 < extra.len() => { user_pw = Some(extra[i + 1].clone()); i += 2; }
+            "--owner-password" if i + 1 < extra.len() => { owner_pw = Some(extra[i + 1].clone()); i += 2; }
+            "--signer" if i + 1 < extra.len() => { sign_name = extra[i + 1].clone(); i += 2; }
+            "--sign-reason" if i + 1 < extra.len() => { sign_reason = extra[i + 1].clone(); i += 2; }
+            "--sign-location" if i + 1 < extra.len() => { sign_location = extra[i + 1].clone(); i += 2; }
+            "--sign" if i + 2 < extra.len() => {
+                if let (Ok(c), Ok(k)) = (
+                    std::fs::read_to_string(&extra[i + 1]),
+                    std::fs::read_to_string(&extra[i + 2]),
+                ) {
+                    sign_cert = Some(c);
+                    sign_key = Some(k);
+                } else {
+                    eprintln!("rattledoc warning: failed to read --sign cert/key PEM files");
+                }
+                i += 3;
+            }
+            "--attach" if i + 1 < extra.len() => {
+                let p = Path::new(&extra[i + 1]);
+                if let Ok(bytes) = std::fs::read(p) {
+                    let fname = p.file_name().and_then(|s| s.to_str()).unwrap_or("attachment.bin").to_string();
+                    let mime = if fname.ends_with(".xml") {
+                        "text/xml"
+                    } else if fname.ends_with(".json") {
+                        "application/json"
+                    } else if fname.ends_with(".csv") {
+                        "text/csv"
+                    } else {
+                        "application/octet-stream"
+                    };
+                    kit.pdfa3 = true;
+                    kit.attachments.push(rattledoc::pdfa_facturx::PdfAttachment {
+                        filename: fname,
+                        mime_type: mime.to_string(),
+                        description: "Embedded PDF/A-3 attachment".to_string(),
+                        relationship: "Data".to_string(),
+                        bytes,
+                    });
+                } else {
+                    eprintln!("rattledoc warning: failed to read --attach '{}'", extra[i + 1]);
+                }
+                i += 2;
+            }
             _ => i += 1,
         }
+    }
+    if let Some(pw) = user_pw {
+        kit.encrypt = Some(rattledoc::pdf_crypto::PdfEncryptOptions::with_passwords(&pw, owner_pw.as_deref()));
+    }
+    if let (Some(cert_pem), Some(key_pem)) = (sign_cert, sign_key) {
+        kit.sign = Some(rattledoc::pdf_crypto::PdfSignOptions {
+            cert_pem,
+            key_pem,
+            signer_name: sign_name,
+            reason: sign_reason,
+            location: sign_location,
+        });
     }
     kit
 }
@@ -84,8 +148,8 @@ fn apply_optional_data_flag(source: String, extra: &[String]) -> Result<String, 
 
 fn print_help() {
     println!(
-        r#"RattleDoc 2.3.0 — HarfBuzz OpenType PDF 1.4, HTML/CSS, SVG, Retina PNG, OOXML PPTX, REST API & MCP Engine
-Core authored in Anthropic Rattle (.rt) · Pure-Rust HarfBuzz (rustybuzz) · Zero C/Chrome dependencies
+        r#"RattleDoc 2.4.0 — HarfBuzz OpenType PDF, PDF/A-3b Factur-X/ZUGFeRD, AES-128, PAdES Signing, HTML/CSS, SVG, Merge & MCP
+Core authored in Anthropic Rattle (.rt) · Pure-Rust HarfBuzz (rustybuzz) + RustCrypto · Zero C/Chrome dependencies
 
 USAGE:
   rattledoc mcp
@@ -96,43 +160,40 @@ USAGE:
 
   rattledoc serve [--host 127.0.0.1] [--port 18420] [--open] [--allow-quit]
       Start the multi-threaded keep-alive REST API (/v1/render/pdf, /v1/render/html, /v1/render/invoice,
-      /v1/render/statement, /v1/render/report, /v1/render/batch, /v1/render/pptx, /v1/render/png, /v1/render/zip)
+      /v1/render/statement, /v1/render/report, /v1/render/batch, /v1/merge, /v1/render/pptx, /v1/render/png)
 
-  rattledoc --pdf <in.rdoc|template:ID|-> <out.pdf|-> [--data data.json] [--font F1.ttf,F2.otf] [--watermark TEXT]
-      Render subsetted OpenType PDF 1.4 (HarfBuzz Hindi/Indic/Arabic/CJK shaping, .ttf/.ttc/.otf,
-      vector SVG, GFM tables with repeating headers, line/pie/bar charts, PNG/CMYK JPEG, QR v1-v20)
+  rattledoc --pdf <in.rdoc|template:ID|-> <out.pdf|-> [FLAGS]
+      Render subsetted OpenType PDF (HarfBuzz multilingual shaping, .ttf/.ttc/.otf, vector SVG, charts)
 
-  rattledoc --html <in.html|-> <out.pdf|-> [--data data.json] [--font F1.ttf,F2.otf] [--watermark TEXT]
+  rattledoc --html <in.html|-> <out.pdf|-> [--data data.json] [FLAGS]
       Render 80/20 HTML+CSS transactional template (with optional {{mustache}} --data JSON) to vector PDF
 
-  rattledoc --invoice-json <in.json|-> <out.pdf|-> [--font F1.ttf,F2.ttf] [--watermark TEXT]
-      Exact i128 GST/international invoice & Credit Note PDF (CGST==SGST/IGST, HSN/SAC, words, UPI QR)
+  rattledoc --invoice-json <in.json|-> <out.pdf|-> [--facturx] [FLAGS]
+      Exact i128 Global Invoice & Credit Note PDF (USD/EUR/GBP/JPY/INR, VAT/Sales Tax/GST, EU Factur-X PDF/A-3b)
 
-  rattledoc --statement-json <in.json|-> <out.pdf|-> [--font F.ttf] [--watermark TEXT]
-      Exact i128 running-balance Account / Billing Statement PDF
+  rattledoc --statement-json <in.json|-> <out.pdf|-> [FLAGS]
+      Exact i128 running-balance Account / Billing Statement PDF (supports --password AES-128 encryption)
 
-  rattledoc --report-json <in.json|-> <out.pdf|-> [--font F.ttf] [--watermark TEXT]
+  rattledoc --report-json <in.json|-> <out.pdf|-> [FLAGS]
       Structured JSON Executive Report PDF (KPIs, tables, bar/hbar/line/pie charts, progress, timeline)
 
-  rattledoc --batch-invoices <in.ndjson|in.json|-> <out_dir> [--font F.ttf] [--watermark TEXT]
-      Multi-threaded bulk invoice/credit-note generator (processes NDJSON or JSON array across all CPU cores)
+  rattledoc --batch-invoices <in.ndjson|in.json|-> <out_dir> [FLAGS]
+      Multi-threaded bulk invoice/credit-note generator across all CPU cores
 
-  rattledoc --pptx <in.rdoc|template:ID|-> <out.pptx|-> [--theme T] [--page P]
-      Render PowerPoint / Google Slides OOXML .pptx deck
+  rattledoc --merge <in1.pdf> <in2.pdf> [...] <out.pdf>
+      Pure-Rust ISO 32000-1 PDF Packet Merger (bundle invoice + terms + attachments into 1 PDF)
 
-  rattledoc --png <in.rdoc|template:ID|-> <out_dir> [--theme T] [--page P]
-      Render DEFLATE-compressed Retina Inter 4.1 PNG slides into <out_dir>
+  rattledoc --pptx / --png / --zip / --both / templates / --version / --help
 
-  rattledoc --zip <in.rdoc|template:ID|-> <out.zip>
-      Render PDF + compressed PNG slides into a single .zip bundle
-
-  rattledoc --both <in.rdoc|template:ID|-> <out.pdf> <out_dir>
-      Render both PDF and compressed PNG slides
-
-  rattledoc templates
-      List all 8 built-in executive templates
-
-  rattledoc --version | --help
+COMPLIANCE & SECURITY FLAGS (work on --pdf, --html, --invoice-json, --statement-json, --report-json):
+  --font F1.ttf,F2.otf      Custom font or comma-separated fallback chain (.ttf, .ttc, .otf)
+  --watermark TEXT          Diagonal translucent watermark
+  --pdfa3                   Emit PDF/A-3b XMP metadata + sRGB ICC OutputIntent + /ID
+  --facturx                 Embed EN 16931 Factur-X/ZUGFeRD factur-x.xml inside PDF/A-3b (--invoice-json)
+  --attach FILE             Embed any XML/JSON/CSV file inside PDF/A-3b (/EmbeddedFiles + /AF)
+  --password USER_PW        Encrypt PDF with ISO 32000-1 AES-128 (V=4, R=4, CFM=/AESV2)
+  --owner-password OWN_PW   Optional owner password for encrypted PDFs
+  --sign CERT.pem KEY.pem   Sign PDF with PAdES / PKCS#7 RSA-SHA256 detached signature (pdfsig verified)
 
 ENV VARS (for `serve` production API):
   RATTLEDOC_API_KEYS    Comma-separated Bearer tokens to protect /v1/render/*
@@ -150,7 +211,7 @@ fn main() {
     match args[1].as_str() {
         "--help" | "-h" | "help" => print_help(),
         "--version" | "-V" => {
-            println!("rattledoc 2.3.0 (Rattle .rt core + HarfBuzz rustybuzz + TTF/TTC/OTF + SVG + HTML/CSS + Mustache + keep-alive REST + MCP)");
+            println!("rattledoc 2.4.0 (Rattle .rt core + HarfBuzz + PDF/A-3b Factur-X + AES-128 + PAdES + HTML/CSS + SVG + Merge + MCP)");
         }
         "mcp" => {
             if let Err(e) = run_mcp_stdio() {
@@ -250,11 +311,55 @@ fn main() {
                 Err(e) => { eprintln!("error: {}", e); std::process::exit(1); }
             }
         }
+        "--merge" if args.len() >= 5 => {
+            let out_path = &args[args.len() - 1];
+            let mut buffers: Vec<Vec<u8>> = Vec::with_capacity(args.len() - 3);
+            for in_path in &args[2..args.len() - 1] {
+                match std::fs::read(in_path) {
+                    Ok(b) => buffers.push(b),
+                    Err(e) => {
+                        eprintln!("error: failed to read '{}': {}", in_path, e);
+                        std::process::exit(1);
+                    }
+                }
+            }
+            let slices: Vec<&[u8]> = buffers.iter().map(|v| v.as_slice()).collect();
+            match rattledoc::pdf_merge::merge_pdfs(&slices) {
+                Ok(merged) => {
+                    if let Err(e) = write_output(out_path, &merged) {
+                        eprintln!("error: {}", e);
+                        std::process::exit(1);
+                    }
+                }
+                Err(e) => {
+                    eprintln!("error: {}", e);
+                    std::process::exit(1);
+                }
+            }
+        }
         "--invoice-json" if args.len() >= 4 => {
+            let cli_facturx = args[4..].iter().any(|a| a == "--facturx" || a == "--zugferd");
             match read_input(&args[2]) {
-                Ok((raw_json, base_dir)) => match parse_json(&raw_json).and_then(|v| build_invoice_from_json(&v)) {
+                Ok((raw_json, base_dir)) => match parse_json(&raw_json).and_then(|mut v| {
+                    if cli_facturx {
+                        if let JsonValue::Object(ref mut map) = v {
+                            map.push(("facturx".to_string(), JsonValue::Bool(true)));
+                        }
+                    }
+                    build_invoice_from_json(&v)
+                }) {
                     Ok(computed) => {
-                        let kit = parse_brand_flags(&args[4..], base_dir);
+                        let mut kit = parse_brand_flags(&args[4..], base_dir);
+                        if let Some(ref xml) = computed.facturx_xml {
+                            kit.pdfa3 = true;
+                            kit.attachments.push(rattledoc::pdfa_facturx::PdfAttachment {
+                                filename: "factur-x.xml".to_string(),
+                                mime_type: "text/xml".to_string(),
+                                description: "EN 16931 Factur-X / ZUGFeRD Electronic Invoice XML".to_string(),
+                                relationship: "Alternative".to_string(),
+                                bytes: xml.as_bytes().to_vec(),
+                            });
+                        }
                         let (bytes, _ms) = render_pdf_native(&computed.rdoc, &kit);
                         if let Err(e) = write_output(&args[3], &bytes) {
                             eprintln!("error: {}", e);

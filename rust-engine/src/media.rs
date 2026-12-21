@@ -75,6 +75,10 @@ pub struct BrandKit {
     pub font_path: Option<String>,
     pub logo_base64: Option<String>,
     pub base_dir: Option<std::path::PathBuf>,
+    pub pdfa3: bool,
+    pub attachments: Vec<crate::pdfa_facturx::PdfAttachment>,
+    pub encrypt: Option<crate::pdf_crypto::PdfEncryptOptions>,
+    pub sign: Option<crate::pdf_crypto::PdfSignOptions>,
 }
 
 /// Applies optional Brand Kit overrides onto `.rdoc` frontmatter cleanly without disturbing document body.

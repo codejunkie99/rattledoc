@@ -339,6 +339,14 @@ class RattleDoc:
             return pdf
         return self._run_cli("--report-json", json.dumps(report), font=font, output_path=output_path)
 
+    def merge_pdfs(self, pdf_paths: List[Union[str, Path]], out_path: Union[str, Path]) -> bytes:
+        assert self.binary is not None, "merge_pdfs uses the local binary"
+        cmd = [self.binary, "--merge", *[str(p) for p in pdf_paths], str(out_path)]
+        proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        if proc.returncode != 0:
+            raise RattleDocError(proc.stderr.decode("utf-8", errors="replace").strip())
+        return Path(out_path).read_bytes()
+
     def batch_invoices(
         self,
         invoices: List[Dict[str, Any]],

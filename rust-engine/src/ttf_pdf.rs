@@ -1611,8 +1611,19 @@ pub fn emit_rich_pdf(dl: &DisplayList, assets: &RichDocAssets, doc_watermark: Op
     }
     res_dict.push_str(" >>");
 
+    // Allocate optional PAdES digital signature objects (widget annotation on page 1 + /Type /Sig value)
+    let sig_ids: Option<(u32, u32)> = if assets.sign.is_some() {
+        let sig_val_id = next_id;
+        next_id += 1;
+        let sig_widget_id = next_id;
+        next_id += 1;
+        Some((sig_val_id, sig_widget_id))
+    } else {
+        None
+    };
+
     let mut page_ids = Vec::with_capacity(page_streams.len());
-    for (pw, ph, raw_stream, annot_ids) in page_streams {
+    for (p_idx, (pw, ph, raw_stream, mut annot_ids)) in page_streams.into_iter().enumerate() {
         let zstream = zlib_compress_fast(&raw_stream);
         let content_id = next_id;
         next_id += 1;
@@ -1626,6 +1637,11 @@ pub fn emit_rich_pdf(dl: &DisplayList, assets: &RichDocAssets, doc_watermark: Op
 
         let page_id = next_id;
         next_id += 1;
+        if p_idx == 0 {
+            if let Some((_, sig_widget_id)) = sig_ids {
+                annot_ids.push(sig_widget_id);
+            }
+        }
         let mut wbuf = [0u8; 32];
         let wp = fmt_cpt_into(&mut wbuf, 0, pw);
         let mut hbuf = [0u8; 32];
@@ -1646,11 +1662,136 @@ pub fn emit_rich_pdf(dl: &DisplayList, assets: &RichDocAssets, doc_watermark: Op
         page_ids.push(page_id);
     }
 
+    // Emit PAdES / PKCS#7 signature widget & placeholder value object
+    let sig_val_obj_id = if let (Some(ref sign_opts), Some((sig_val_id, sig_widget_id))) = (&assets.sign, sig_ids) {
+        let p1_id = page_ids.first().copied().unwrap_or(3);
+        let widget_body = format!(
+            "<< /Type /Annot /Subtype /Widget /FT /Sig /T (RattleDocSignature) \
+             /V {sig_val_id} 0 R /P {p1_id} 0 R /Rect [0 0 0 0] /F 132 >>"
+        );
+        objs.push(PdfObj { id: sig_widget_id, body: widget_body.into_bytes() });
+
+        let mut esc_name = Vec::new();
+        push_pdf_escaped(&mut esc_name, sign_opts.signer_name.as_bytes());
+        let mut esc_reason = Vec::new();
+        push_pdf_escaped(&mut esc_reason, sign_opts.reason.as_bytes());
+        let mut esc_loc = Vec::new();
+        push_pdf_escaped(&mut esc_loc, sign_opts.location.as_bytes());
+        let zeros_hex = "0".repeat(8192); // 4096 bytes reserved for DER CMS SignedData + X.509 cert
+        let sig_body = format!(
+            "<< /Type /Sig /Filter /Adobe.PPKLite /SubFilter /adbe.pkcs7.detached \
+             /ByteRange [0000000000 0000000000 0000000000 0000000000] \
+             /Contents <{zeros_hex}> \
+             /Name ({}) /Reason ({}) /Location ({}) /M (D:20261221120000Z) >>",
+            String::from_utf8_lossy(&esc_name),
+            String::from_utf8_lossy(&esc_reason),
+            String::from_utf8_lossy(&esc_loc),
+        );
+        objs.push(PdfObj { id: sig_val_id, body: sig_body.into_bytes() });
+        Some(sig_val_id)
+    } else {
+        None
+    };
+
+    // Emit PDF/A-3b Embedded Files (e.g. EN 16931 factur-x.xml), XMP Metadata, and sRGB ICC OutputIntent
+    let enable_pdfa3 = assets.pdfa3 || !assets.attachments.is_empty();
+    let mut catalog_extra = String::new();
+    let mut facturx_fname: Option<&str> = None;
+
+    if !assets.attachments.is_empty() {
+        let mut name_pairs = Vec::new();
+        let mut af_refs = Vec::new();
+        for att in &assets.attachments {
+            if att.filename.eq_ignore_ascii_case("factur-x.xml")
+                || att.filename.eq_ignore_ascii_case("zugferd-invoice.xml")
+            {
+                facturx_fname = Some(att.filename.as_str());
+            }
+            let ef_z = zlib_compress_fast(&att.bytes);
+            let ef_id = next_id;
+            next_id += 1;
+            let mime_esc = att.mime_type.replace('/', "#2F");
+            let mut ef_body = Vec::with_capacity(ef_z.len() + 192);
+            ef_body.extend_from_slice(
+                format!(
+                    "<< /Type /EmbeddedFile /Subtype /{mime_esc} /Length {} /Filter /FlateDecode \
+                     /Params << /Size {} /ModDate (D:20261221120000Z) >> >>\nstream\n",
+                    ef_z.len(),
+                    att.bytes.len()
+                )
+                .as_bytes(),
+            );
+            ef_body.extend_from_slice(&ef_z);
+            ef_body.extend_from_slice(b"\nendstream");
+            objs.push(PdfObj { id: ef_id, body: ef_body });
+
+            let fspec_id = next_id;
+            next_id += 1;
+            let mut esc_fn = Vec::new();
+            push_pdf_escaped(&mut esc_fn, att.filename.as_bytes());
+            let fn_s = String::from_utf8_lossy(&esc_fn);
+            let mut esc_desc = Vec::new();
+            push_pdf_escaped(&mut esc_desc, att.description.as_bytes());
+            let desc_s = String::from_utf8_lossy(&esc_desc);
+            let rel = if att.relationship.is_empty() { "Data" } else { att.relationship.as_str() };
+            let fspec_body = format!(
+                "<< /Type /Filespec /F ({fn_s}) /UF ({fn_s}) /Desc ({desc_s}) \
+                 /AFRelationship /{rel} /EF << /F {ef_id} 0 R /UF {ef_id} 0 R >> >>"
+            );
+            objs.push(PdfObj { id: fspec_id, body: fspec_body.into_bytes() });
+            name_pairs.push(format!("({fn_s}) {fspec_id} 0 R"));
+            af_refs.push(format!("{fspec_id} 0 R"));
+        }
+        catalog_extra.push_str(&format!(
+            " /Names << /EmbeddedFiles << /Names [{}] >> >> /AF [{}]",
+            name_pairs.join(" "),
+            af_refs.join(" ")
+        ));
+    }
+
+    if enable_pdfa3 {
+        let title_str = assets.doc_title.as_deref().unwrap_or("RattleDoc Document");
+        let xmp = crate::pdfa_facturx::build_pdfa3_xmp(title_str, facturx_fname);
+        let meta_id = next_id;
+        next_id += 1;
+        let mut mbody = Vec::with_capacity(xmp.len() + 96);
+        mbody.extend_from_slice(
+            format!("<< /Type /Metadata /Subtype /XML /Length {} >>\nstream\n", xmp.len()).as_bytes(),
+        );
+        mbody.extend_from_slice(&xmp);
+        mbody.extend_from_slice(b"\nendstream");
+        objs.push(PdfObj { id: meta_id, body: mbody });
+
+        let icc_raw = crate::pdfa_facturx::build_srgb_icc_profile();
+        let icc_z = zlib_compress_fast(&icc_raw);
+        let icc_id = next_id;
+        next_id += 1;
+        let mut icc_body = Vec::with_capacity(icc_z.len() + 96);
+        icc_body.extend_from_slice(
+            format!("<< /N 3 /Length {} /Filter /FlateDecode >>\nstream\n", icc_z.len()).as_bytes(),
+        );
+        icc_body.extend_from_slice(&icc_z);
+        icc_body.extend_from_slice(b"\nendstream");
+        objs.push(PdfObj { id: icc_id, body: icc_body });
+
+        catalog_extra.push_str(&format!(
+            " /Metadata {meta_id} 0 R /OutputIntents [<< /Type /OutputIntent /S /GTS_PDFA1 \
+             /OutputConditionIdentifier (sRGB IEC61966-2.1) /RegistryName (http://www.color.org) \
+             /Info (sRGB IEC61966-2.1) /DestOutputProfile {icc_id} 0 R >>]"
+        ));
+    }
+
+    if let Some((_, sig_widget_id)) = sig_ids {
+        catalog_extra.push_str(&format!(
+            " /AcroForm << /Fields [{sig_widget_id} 0 R] /SigFlags 3 >>"
+        ));
+    }
+
     let kids: Vec<String> = page_ids.iter().map(|id| format!("{id} 0 R")).collect();
-    let mut all_objs = Vec::with_capacity(objs.len() + 2);
+    let mut all_objs = Vec::with_capacity(objs.len() + 3);
     all_objs.push(PdfObj {
         id: 1,
-        body: b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
+        body: format!("<< /Type /Catalog /Pages 2 0 R{catalog_extra} >>").into_bytes(),
     });
     all_objs.push(PdfObj {
         id: 2,
@@ -1658,17 +1799,53 @@ pub fn emit_rich_pdf(dl: &DisplayList, assets: &RichDocAssets, doc_watermark: Op
             .into_bytes(),
     });
     all_objs.extend(objs);
+
+    // Optional AES-128 PDF password encryption (ISO 32000-1 V=4, R=4, AESV2)
+    let file_id = crate::pdf_crypto::compute_doc_file_id(&all_objs[1].body);
+    let file_id_hex = crate::pdf_crypto::hex_upper(&file_id);
+    let encrypt_obj_id = if let Some(ref enc_opts) = assets.encrypt {
+        let enc_state = crate::pdf_crypto::init_pdf_encryption(enc_opts, file_id);
+        let eid = next_id;
+        next_id += 1;
+        for obj in &mut all_objs {
+            if Some(obj.id) == sig_val_obj_id {
+                continue;
+            }
+            obj.body = enc_state.encrypt_object_body(obj.id, &obj.body);
+        }
+        all_objs.push(PdfObj {
+            id: eid,
+            body: enc_state.encrypt_dict_bytes(),
+        });
+        Some(eid)
+    } else {
+        None
+    };
+
     all_objs.sort_by_key(|o| o.id);
 
-    let total_objs = all_objs.len() + 1;
-    let mut pdf = Vec::with_capacity(24576);
-    pdf.extend_from_slice(b"%PDF-1.4\n%\xE2\xE3\xCF\xD3\n");
+    let total_objs = (next_id as usize).max(all_objs.len() + 1);
+    let mut pdf = Vec::with_capacity(28672);
+    let pdf_ver: &[u8] = if encrypt_obj_id.is_some() || enable_pdfa3 || sig_val_obj_id.is_some() {
+        b"%PDF-1.7\n%\xE2\xE3\xCF\xD3\n"
+    } else {
+        b"%PDF-1.4\n%\xE2\xE3\xCF\xD3\n"
+    };
+    pdf.extend_from_slice(pdf_ver);
+
     let mut offsets = vec![0usize; total_objs];
+    let mut sig_obj_start: Option<usize> = None;
+    let mut sig_obj_end: Option<usize> = None;
     for obj in &all_objs {
         offsets[obj.id as usize] = pdf.len();
+        let o_start = pdf.len();
         pdf.extend_from_slice(format!("{} 0 obj\n", obj.id).as_bytes());
         pdf.extend_from_slice(&obj.body);
         pdf.extend_from_slice(b"\nendobj\n");
+        if Some(obj.id) == sig_val_obj_id {
+            sig_obj_start = Some(o_start);
+            sig_obj_end = Some(pdf.len());
+        }
     }
 
     let xref_off = pdf.len();
@@ -1676,9 +1853,74 @@ pub fn emit_rich_pdf(dl: &DisplayList, assets: &RichDocAssets, doc_watermark: Op
     for i in 1..total_objs {
         pdf.extend_from_slice(format!("{:010} 00000 n \n", offsets[i]).as_bytes());
     }
+    let enc_kv = match encrypt_obj_id {
+        Some(eid) => format!(" /Encrypt {eid} 0 R"),
+        None => String::new(),
+    };
+    let id_kv = if encrypt_obj_id.is_some() || enable_pdfa3 || sig_val_obj_id.is_some() {
+        format!(" /ID [<{file_id_hex}> <{file_id_hex}>]")
+    } else {
+        String::new()
+    };
     pdf.extend_from_slice(
-        format!("trailer\n<< /Size {total_objs} /Root 1 0 R >>\nstartxref\n{xref_off}\n%%EOF\n")
-            .as_bytes(),
+        format!(
+            "trailer\n<< /Size {total_objs} /Root 1 0 R{enc_kv}{id_kv} >>\nstartxref\n{xref_off}\n%%EOF\n"
+        )
+        .as_bytes(),
     );
+
+    // Finalize PAdES / PKCS#7 RSA-SHA256 cryptographic signature over exact byte ranges
+    if let (Some(ref sign_opts), Some(so), Some(se)) = (&assets.sign, sig_obj_start, sig_obj_end) {
+        let slice = &pdf[so..se];
+        let br_needle = b"/ByteRange [0000000000 0000000000 0000000000 0000000000]";
+        let ct_needle = b"/Contents <";
+        if let (Some(br_rel), Some(ct_rel)) = (
+            slice.windows(br_needle.len()).position(|w| w == br_needle),
+            slice.windows(ct_needle.len()).position(|w| w == ct_needle),
+        ) {
+            let br_abs = so + br_rel;
+            let contents_lt = so + ct_rel + b"/Contents ".len(); // points to '<'
+            if let Some(gt_rel) = pdf[contents_lt + 1..se].iter().position(|&b| b == b'>') {
+                let contents_gt = contents_lt + 1 + gt_rel + 1; // byte right after '>'
+                let part2_len = pdf.len() - contents_gt;
+                let br_str = format!("/ByteRange [0 {contents_lt} {contents_gt} {part2_len}]");
+                if br_str.len() <= br_needle.len() {
+                    pdf[br_abs..br_abs + br_str.len()].copy_from_slice(br_str.as_bytes());
+                    for b in &mut pdf[br_abs + br_str.len()..br_abs + br_needle.len()] {
+                        *b = b' ';
+                    }
+                    use sha2::{Digest as Sha2Digest, Sha256};
+                    let mut hasher = Sha256::new();
+                    hasher.update(&pdf[..contents_lt]);
+                    hasher.update(&pdf[contents_gt..]);
+                    let digest: [u8; 32] = hasher.finalize().into();
+                    match crate::pdf_crypto::build_pkcs7_detached_signature(
+                        &digest,
+                        &sign_opts.cert_pem,
+                        &sign_opts.key_pem,
+                    ) {
+                        Ok(cms_der) => {
+                            let hex = crate::pdf_crypto::hex_upper(&cms_der);
+                            let hex_space = contents_gt - contents_lt - 2;
+                            if hex.len() <= hex_space {
+                                pdf[contents_lt + 1..contents_lt + 1 + hex.len()]
+                                    .copy_from_slice(hex.as_bytes());
+                            } else {
+                                eprintln!(
+                                    "rattledoc warning: CMS signature ({} hex chars) exceeded reserved {} bytes",
+                                    hex.len(),
+                                    hex_space
+                                );
+                            }
+                        }
+                        Err(e) => {
+                            eprintln!("rattledoc warning: PDF cryptographic signing failed: {e}");
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     pdf
 }

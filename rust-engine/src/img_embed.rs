@@ -51,6 +51,11 @@ pub struct RichDocAssets {
     pub watermark: Option<String>,
     pub logo: Option<DecodedImage>,
     pub links: Vec<(String, String)>,
+    pub doc_title: Option<String>,
+    pub pdfa3: bool,
+    pub attachments: Vec<crate::pdfa_facturx::PdfAttachment>,
+    pub encrypt: Option<crate::pdf_crypto::PdfEncryptOptions>,
+    pub sign: Option<crate::pdf_crypto::PdfSignOptions>,
 }
 
 fn read_be_u32(b: &[u8], off: usize) -> u32 {

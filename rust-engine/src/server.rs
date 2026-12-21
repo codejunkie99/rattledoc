@@ -265,12 +265,29 @@ fn brand_kit_from_map(map: &HashMap<String, String>) -> BrandKit {
         watermark: get_s("watermark"),
         font_path: get_s("font_path").or_else(|| get_s("font")),
         logo_base64: get_s("logo_base64"),
-        base_dir: None,
+        ..Default::default()
     }
 }
 
 fn brand_kit_from_json(v: &JsonValue) -> BrandKit {
     let get_s = |k: &str| v.get(k).and_then(|x| x.as_str()).filter(|s| !s.is_empty()).map(String::from);
+    let pdfa3 = v.get("pdfa3").and_then(|x| x.as_bool()).unwrap_or(false)
+        || v.get("facturx").and_then(|x| x.as_bool()).unwrap_or(false)
+        || v.get("zugferd").and_then(|x| x.as_bool()).unwrap_or(false);
+    let encrypt = get_s("password").or_else(|| get_s("user_password")).map(|pw| {
+        let owner = get_s("owner_password");
+        crate::pdf_crypto::PdfEncryptOptions::with_passwords(&pw, owner.as_deref())
+    });
+    let sign = match (get_s("sign_cert_pem"), get_s("sign_key_pem")) {
+        (Some(cert_pem), Some(key_pem)) => Some(crate::pdf_crypto::PdfSignOptions {
+            cert_pem,
+            key_pem,
+            signer_name: get_s("sign_name").unwrap_or_else(|| "RattleDoc Digital Signer".to_string()),
+            reason: get_s("sign_reason").unwrap_or_else(|| "Document Integrity Verified".to_string()),
+            location: get_s("sign_location").unwrap_or_default(),
+        }),
+        _ => None,
+    };
     BrandKit {
         theme: get_s("theme"),
         page: get_s("page"),
@@ -286,6 +303,10 @@ fn brand_kit_from_json(v: &JsonValue) -> BrandKit {
         font_path: get_s("font_path").or_else(|| get_s("font")),
         logo_base64: get_s("logo_base64"),
         base_dir: None,
+        pdfa3,
+        attachments: Vec::new(),
+        encrypt,
+        sign,
     }
 }
 
@@ -301,7 +322,14 @@ pub fn render_pdf_native(rdoc: &str, kit: &BrandKit) -> (Vec<u8>, f64) {
         kit.logo_base64.as_deref(),
     );
     assets.links = links;
+    assets.pdfa3 = kit.pdfa3;
+    assets.attachments = kit.attachments.clone();
+    assets.encrypt = kit.encrypt.clone();
+    assets.sign = kit.sign.clone();
     let doc = parser::parse_document(rich_rdoc.as_bytes());
+    if !doc.meta.title.is_empty() {
+        assets.doc_title = Some(String::from_utf8_lossy(doc.text.slice(doc.meta.title)).into_owned());
+    }
     let doc_wm = if !doc.meta.watermark.is_empty() {
         Some(String::from_utf8_lossy(doc.text.slice(doc.meta.watermark)).into_owned())
     } else {
@@ -747,7 +775,17 @@ fn dispatch_request(
                     return;
                 }
             };
-            let kit = brand_kit_from_json(&parsed);
+            let mut kit = brand_kit_from_json(&parsed);
+            if let Some(ref xml) = computed.facturx_xml {
+                kit.pdfa3 = true;
+                kit.attachments.push(crate::pdfa_facturx::PdfAttachment {
+                    filename: "factur-x.xml".to_string(),
+                    mime_type: "text/xml".to_string(),
+                    description: "EN 16931 Factur-X / ZUGFeRD Electronic Invoice XML".to_string(),
+                    relationship: "Alternative".to_string(),
+                    bytes: xml.as_bytes().to_vec(),
+                });
+            }
             let (pdf_bytes, ms) = render_pdf_native(&computed.rdoc, &kit);
             let ms_str = format!("{:.2}", ms);
             let total_str = format!("{:.2}", computed.total);
@@ -903,6 +941,51 @@ fn dispatch_request(
                     ("Content-Disposition", "inline; filename=\"document.pdf\""),
                 ];
                 send_response(&mut stream, 200, "OK", "application/pdf", &pdf_bytes, &extra);
+            }
+            return;
+        }
+
+        // Pure-Rust ISO 32000-1 PDF Packet Merger (`POST /v1/merge` with {"pdfs_base64": [...]})
+        if path == "/api/merge" || path == "/v1/merge" {
+            let t0 = Instant::now();
+            let parsed = match parse_json(&body_str) {
+                Ok(v) => v,
+                Err(e) => {
+                    send_json(&mut stream, 400, &format!(r#"{{"error":"Invalid JSON: {}"}}"#, escape_json(e)));
+                    return;
+                }
+            };
+            let Some(arr) = parsed.get("pdfs_base64").and_then(|v| v.as_array()) else {
+                send_json(&mut stream, 400, r#"{"error":"Missing 'pdfs_base64' array"}"#);
+                return;
+            };
+            let mut decoded: Vec<Vec<u8>> = Vec::with_capacity(arr.len());
+            for (idx, item) in arr.iter().enumerate() {
+                let Some(b64) = item.as_str() else {
+                    send_json(&mut stream, 400, &format!(r#"{{"error":"pdfs_base64[{idx}] must be string"}}"#));
+                    return;
+                };
+                match crate::media::base64_decode(b64) {
+                    Some(raw) => decoded.push(raw),
+                    None => {
+                        send_json(&mut stream, 400, &format!(r#"{{"error":"Invalid base64 at pdfs_base64[{idx}]"}}"#));
+                        return;
+                    }
+                }
+            }
+            let slices: Vec<&[u8]> = decoded.iter().map(|v| v.as_slice()).collect();
+            match crate::pdf_merge::merge_pdfs(&slices) {
+                Ok(merged) => {
+                    let ms_str = format!("{:.2}", t0.elapsed().as_secs_f64() * 1000.0);
+                    let extra = [
+                        ("X-Render-Time-Ms", ms_str.as_str()),
+                        ("Content-Disposition", "inline; filename=\"merged.pdf\""),
+                    ];
+                    send_response(&mut stream, 200, "OK", "application/pdf", &merged, &extra);
+                }
+                Err(e) => {
+                    send_json(&mut stream, 400, &format!(r#"{{"error":"{}"}}"#, escape_json(&e)));
+                }
             }
             return;
         }

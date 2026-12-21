@@ -8,6 +8,9 @@ export interface RenderOptions {
   data?: Record<string, unknown>;
   font?: string;
   watermark?: string;
+  password?: string;
+  pdfa3?: boolean;
+  facturx?: boolean;
   outputPath?: string;
 }
 
@@ -28,6 +31,7 @@ export class RattleDoc {
   renderInvoice(invoice: Record<string, unknown>, opts?: RenderOptions): Promise<Buffer>;
   renderStatement(statement: Record<string, unknown>, opts?: RenderOptions): Promise<Buffer>;
   renderReport(report: Record<string, unknown>, opts?: RenderOptions): Promise<Buffer>;
+  mergePdfs(pdfPaths: string[], outPath: string): Buffer;
   batchInvoices(
     invoices: Record<string, unknown>[],
     outDir: string,

@@ -1,14 +1,19 @@
 [package]
 name = "rattledoc"
-version = "2.3.0"
+version = "2.4.0"
 edition = "2021"
-description = "Zero-Chrome HarfBuzz OpenType PDF 1.4, HTML/CSS, SVG, Retina PNG, OOXML PPTX, GST Invoice, Account Statement, REST API & MCP engine (Rattle .rt layout core compiled to native O3 Rust)"
+description = "Zero-Chrome HarfBuzz OpenType PDF, PDF/A-3b Factur-X/ZUGFeRD, AES-128 Encryption, PAdES Digital Signing, HTML/CSS, SVG, Merge, REST & MCP engine"
 license = "Apache-2.0"
 
 [dependencies]
 # Pure-Rust zero-C-dependency OpenType GSUB/GPOS shaping (HarfBuzz port) & UAX #9 BiDi
 rustybuzz = "0.20"
 unicode-bidi = "0.3"
+# Pure-Rust audited cryptography for PDF/A-3b IDs, AES-128 password encryption, and PAdES PKCS#7 signing
+aes = "0.8"
+sha2 = "0.10"
+md-5 = "0.10"
+rsa = { version = "0.9", features = ["sha2", "pem"] }
 
 [profile.release]
 opt-level = 3

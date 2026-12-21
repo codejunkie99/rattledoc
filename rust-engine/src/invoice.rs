@@ -8,6 +8,8 @@
 //!    tables, bar/hbar/line/pie charts, progress bars, timelines, callouts, images, QR & signatures.
 
 use crate::json::JsonValue;
+use crate::pdfa_facturx::{generate_facturx_xml, FacturxInvoiceData, FacturxLine};
+use std::collections::BTreeMap;
 
 pub struct ComputedInvoice {
     pub rdoc: String,
@@ -18,6 +20,7 @@ pub struct ComputedInvoice {
     pub currency_code: String,
     pub line_count: usize,
     pub is_credit_note: bool,
+    pub facturx_xml: Option<String>,
 }
 
 pub struct ComputedStatement {
@@ -240,8 +243,8 @@ fn clean_cell(s: &str) -> String {
     s.replace('|', "/").replace('\n', " ").trim().to_string()
 }
 
-/// Build a complete, compliant `.rdoc` invoice (or Credit Note) from a structured JSON object
-/// using exact `i128` fixed-point integer arithmetic (CGST == SGST guaranteed to the paisa).
+/// Build a complete, compliant `.rdoc` invoice (or Credit Note / India GST IRP e-Invoice / EU Factur-X)
+/// from a structured JSON object using exact `i128` fixed-point integer arithmetic.
 pub fn build_invoice_from_json(v: &JsonValue) -> Result<ComputedInvoice, &'static str> {
     let number = v
         .get("invoice_number")
@@ -249,31 +252,101 @@ pub fn build_invoice_from_json(v: &JsonValue) -> Result<ComputedInvoice, &'stati
         .and_then(|x| x.as_str())
         .unwrap_or("INV-2026-001");
     let doc_type = v.get("type").and_then(|x| x.as_str()).unwrap_or("");
-    let issued = v.get("issued").and_then(|x| x.as_str()).unwrap_or("2026-12-20");
-    let explicit_due = v.get("due").and_then(|x| x.as_str());
+    let issued = v
+        .get("issued")
+        .or_else(|| v.get("date"))
+        .and_then(|x| x.as_str())
+        .unwrap_or("2026-12-21");
+    let explicit_due = v.get("due").or_else(|| v.get("due_date")).and_then(|x| x.as_str());
     let explicit_terms = v.get("terms").and_then(|x| x.as_str());
     let theme = v.get("theme").and_then(|x| x.as_str()).unwrap_or("slate");
     let page = v.get("page").and_then(|x| x.as_str()).unwrap_or("a4");
     let curr_in = v.get("currency").and_then(|x| x.as_str()).unwrap_or("USD");
     let (prefix, curr_code) = currency_prefix(curr_in);
 
-    let from = v
-        .get("from")
+    // Support both flat `from`/`to` strings AND structured `seller`/`buyer` JSON objects
+    let seller_obj = v.get("seller");
+    let buyer_obj = v.get("buyer");
+    let from_owned: String = if let Some(s) = v.get("from").and_then(|x| x.as_str()) {
+        s.to_string()
+    } else if let Some(so) = seller_obj {
+        let mut parts = Vec::new();
+        if let Some(n) = so.get("name").and_then(|x| x.as_str()) { parts.push(n.to_string()); }
+        if let Some(a) = so.get("address").and_then(|x| x.as_str()) { parts.push(a.to_string()); }
+        if let Some(e) = so.get("email").and_then(|x| x.as_str()) { parts.push(e.to_string()); }
+        if parts.is_empty() { "Acme Corp; San Francisco, CA".to_string() } else { parts.join("; ") }
+    } else {
+        "Acme Corp; San Francisco, CA; billing@acme.dev".to_string()
+    };
+    let to_owned: String = if let Some(s) = v.get("to").and_then(|x| x.as_str()) {
+        s.to_string()
+    } else if let Some(bo) = buyer_obj {
+        let mut parts = Vec::new();
+        if let Some(n) = bo.get("name").and_then(|x| x.as_str()) { parts.push(n.to_string()); }
+        if let Some(a) = bo.get("address").and_then(|x| x.as_str()) { parts.push(a.to_string()); }
+        if let Some(e) = bo.get("email").and_then(|x| x.as_str()) { parts.push(e.to_string()); }
+        if parts.is_empty() { "Client Corp; Accounts Payable".to_string() } else { parts.join("; ") }
+    } else {
+        "Client Corp; Accounts Payable".to_string()
+    };
+    let from = from_owned.as_str();
+    let to = to_owned.as_str();
+
+    let gstin = v
+        .get("gstin")
+        .or_else(|| seller_obj.and_then(|s| s.get("gstin").or_else(|| s.get("vat_id"))))
         .and_then(|x| x.as_str())
-        .unwrap_or("Acme Systems Pvt. Ltd.; Bengaluru, India; billing@acme.dev");
-    let to = v
-        .get("to")
+        .unwrap_or("");
+    let buyer_gstin = v
+        .get("buyer_gstin")
+        .or_else(|| buyer_obj.and_then(|b| b.get("gstin").or_else(|| b.get("vat_id"))))
         .and_then(|x| x.as_str())
-        .unwrap_or("Client Corp; Accounts Payable");
-    let gstin = v.get("gstin").and_then(|x| x.as_str()).unwrap_or("");
-    let buyer_gstin = v.get("buyer_gstin").and_then(|x| x.as_str()).unwrap_or("");
+        .unwrap_or("");
+    let seller_country = v
+        .get("seller_country")
+        .or_else(|| seller_obj.and_then(|s| s.get("country")))
+        .and_then(|x| x.as_str())
+        .unwrap_or("");
+    let buyer_country = v
+        .get("buyer_country")
+        .or_else(|| buyer_obj.and_then(|b| b.get("country")))
+        .and_then(|x| x.as_str())
+        .unwrap_or("");
     let place_of_supply = v.get("place_of_supply").and_then(|x| x.as_str()).unwrap_or("");
+    let state_code = v.get("state_code").and_then(|x| x.as_str()).unwrap_or("");
     let gst_mode = v.get("gst_mode").and_then(|x| x.as_str()).unwrap_or("");
-    let upi_id = v.get("upi_id").and_then(|x| x.as_str()).unwrap_or("");
+    let upi_id = v
+        .get("upi_id")
+        .or_else(|| seller_obj.and_then(|s| s.get("upi_id")))
+        .and_then(|x| x.as_str())
+        .unwrap_or("");
     let bank_details = v.get("bank_details").and_then(|x| x.as_str()).unwrap_or("");
     let notes = v.get("notes").and_then(|x| x.as_str()).unwrap_or("");
     let watermark = v.get("watermark").and_then(|x| x.as_str()).unwrap_or("");
-    let signatory = v.get("signatory").and_then(|x| x.as_str()).unwrap_or("");
+    let signatory = v
+        .get("signatory")
+        .and_then(|x| x.as_str().or_else(|| x.get("name").and_then(|n| n.as_str())))
+        .unwrap_or("");
+
+    // India GST IRP / NIC e-Invoice compliance fields
+    let irn = v.get("irn").and_then(|x| x.as_str()).unwrap_or("");
+    let ack_no = v.get("ack_no").and_then(|x| x.as_str()).unwrap_or("");
+    let ack_date = v.get("ack_date").and_then(|x| x.as_str()).unwrap_or("");
+    let signed_qr = v.get("signed_qr").and_then(|x| x.as_str()).unwrap_or("");
+    let supply_type = v.get("supply_type").and_then(|x| x.as_str()).unwrap_or("");
+    let eway_bill_no = v.get("eway_bill_no").and_then(|x| x.as_str()).unwrap_or("");
+    let vehicle_no = v.get("vehicle_no").and_then(|x| x.as_str()).unwrap_or("");
+    let reverse_charge = v
+        .get("reverse_charge")
+        .and_then(|x| x.as_bool().or_else(|| x.as_str().map(|s| s.eq_ignore_ascii_case("yes") || s.eq_ignore_ascii_case("y"))))
+        .unwrap_or(false);
+    let show_hsn_summary = v.get("hsn_summary").and_then(|x| x.as_bool()).unwrap_or(!irn.is_empty());
+    let want_facturx = v
+        .get("facturx")
+        .or_else(|| v.get("zugferd"))
+        .and_then(|x| x.as_bool())
+        .unwrap_or(false);
+
     let tax_label = v
         .get("tax_label")
         .and_then(|x| x.as_str())
@@ -284,6 +357,8 @@ pub fn build_invoice_from_json(v: &JsonValue) -> Result<ComputedInvoice, &'stati
         .and_then(|x| x.as_f64())
         .unwrap_or(0.0)
         .clamp(0.0, 100.0);
+    let tds_pct = v.get("tds_pct").and_then(|x| x.as_f64()).unwrap_or(0.0).clamp(0.0, 100.0);
+    let tcs_pct = v.get("tcs_pct").and_then(|x| x.as_f64()).unwrap_or(0.0).clamp(0.0, 100.0);
 
     let items_arr = v
         .get("items")
@@ -294,7 +369,9 @@ pub fn build_invoice_from_json(v: &JsonValue) -> Result<ComputedInvoice, &'stati
     }
 
     let has_hsn = items_arr.iter().any(|it| {
-        it.get("hsn")
+        it.get("sku")
+            .or_else(|| it.get("code"))
+            .or_else(|| it.get("hsn"))
             .or_else(|| it.get("sac"))
             .and_then(|x| x.as_str())
             .map(|s| !s.trim().is_empty())
@@ -303,14 +380,19 @@ pub fn build_invoice_from_json(v: &JsonValue) -> Result<ComputedInvoice, &'stati
 
     let mut subtotal_cents: i128 = 0;
     let mut table_rows = Vec::with_capacity(items_arr.len());
-    for item in items_arr {
+    let mut hsn_buckets: BTreeMap<String, i128> = BTreeMap::new();
+    let mut fx_lines: Vec<FacturxLine> = Vec::with_capacity(items_arr.len());
+
+    for (idx, item) in items_arr.iter().enumerate() {
         let desc = item
             .get("description")
             .or_else(|| item.get("name"))
             .and_then(|x| x.as_str())
             .unwrap_or("Line Item");
         let hsn = item
-            .get("hsn")
+            .get("sku")
+            .or_else(|| item.get("code"))
+            .or_else(|| item.get("hsn"))
             .or_else(|| it_get_sac(item))
             .and_then(|x| x.as_str())
             .unwrap_or("—");
@@ -327,6 +409,8 @@ pub fn build_invoice_from_json(v: &JsonValue) -> Result<ComputedInvoice, &'stati
         let line_cents = div_round_half_up(q4 * p4, 1_000_000);
         subtotal_cents += line_cents;
         if has_hsn {
+            let hkey = hsn.trim().to_string();
+            *hsn_buckets.entry(hkey).or_insert(0) += line_cents;
             table_rows.push(format!(
                 "{} | {} | {} | {} | {}",
                 clean_cell(desc),
@@ -344,6 +428,14 @@ pub fn build_invoice_from_json(v: &JsonValue) -> Result<ComputedInvoice, &'stati
                 format_money_cents(prefix, curr_code, line_cents)
             ));
         }
+        fx_lines.push(FacturxLine {
+            id: idx + 1,
+            description: desc.to_string(),
+            hsn_or_sku: hsn.to_string(),
+            qty: format_qty(qty),
+            unit_price: format!("{:.2}", (p4 as f64) / 10_000.0),
+            line_total: format!("{:.2}", cents_to_f64(line_cents)),
+        });
     }
 
     let split_intra_gst = tax_pct > 0.0
@@ -358,7 +450,7 @@ pub fn build_invoice_from_json(v: &JsonValue) -> Result<ComputedInvoice, &'stati
 
     // Exact i128 percentage math: for intra-state GST, compute CGST and SGST independently at tax_pct/2
     // so CGST == SGST ALWAYS and Subtotal - Discount + CGST + SGST == Total to the exact paisa.
-    let disc_bps = to_ten_thousandths(discount_pct); // 100.00% = 1_000_000
+    let disc_bps = to_ten_thousandths(discount_pct);
     let discount_cents = div_round_half_up(subtotal_cents * disc_bps, 1_000_000);
     let taxable_cents = subtotal_cents - discount_cents;
     let (cgst_cents, sgst_cents, tax_cents) = if split_intra_gst {
@@ -370,7 +462,17 @@ pub fn build_invoice_from_json(v: &JsonValue) -> Result<ComputedInvoice, &'stati
         let t = div_round_half_up(taxable_cents * tax_bps, 1_000_000);
         (0, 0, t)
     };
-    let total_cents = taxable_cents + tax_cents;
+    let tds_cents = if tds_pct > 0.0 {
+        div_round_half_up(taxable_cents * to_ten_thousandths(tds_pct), 1_000_000)
+    } else {
+        0
+    };
+    let tcs_cents = if tcs_pct > 0.0 {
+        div_round_half_up((taxable_cents + tax_cents) * to_ten_thousandths(tcs_pct), 1_000_000)
+    } else {
+        0
+    };
+    let total_cents = taxable_cents + tax_cents + tcs_cents - tds_cents;
     let is_credit_note = doc_type.eq_ignore_ascii_case("credit_note") || total_cents < 0;
 
     let due = explicit_due.unwrap_or(if is_credit_note { "" } else { "2027-01-19" });
@@ -378,22 +480,30 @@ pub fn build_invoice_from_json(v: &JsonValue) -> Result<ComputedInvoice, &'stati
 
     let mut from_full = from.to_string();
     if !gstin.is_empty() {
-        from_full.push_str(&format!("; GSTIN: {gstin}"));
+        let id_lbl = if curr_code == "INR" { "GSTIN" } else { "VAT/Tax ID" };
+        from_full.push_str(&format!("; {id_lbl}: {gstin}"));
     }
     let mut to_full = to.to_string();
     if !buyer_gstin.is_empty() {
-        to_full.push_str(&format!("; GSTIN: {buyer_gstin}"));
+        let id_lbl = if curr_code == "INR" { "GSTIN" } else { "VAT/Tax ID" };
+        to_full.push_str(&format!("; {id_lbl}: {buyer_gstin}"));
     }
     if !place_of_supply.is_empty() {
-        to_full.push_str(&format!("; Place of Supply: {place_of_supply}"));
+        if !state_code.is_empty() {
+            to_full.push_str(&format!("; Place of Supply: {place_of_supply} (Code {state_code})"));
+        } else {
+            to_full.push_str(&format!("; Place of Supply: {place_of_supply}"));
+        }
     }
 
     let doc_title = if is_credit_note {
-        if !gstin.is_empty() || (curr_code == "INR" && tax_pct > 0.0) {
+        if curr_code == "INR" && (!gstin.is_empty() || tax_pct > 0.0) {
             "GST CREDIT NOTE"
         } else {
             "CREDIT NOTE"
         }
+    } else if !irn.is_empty() {
+        "E-INVOICE (TAX INVOICE)"
     } else if !gstin.is_empty() || (curr_code == "INR" && tax_pct > 0.0) {
         "TAX INVOICE"
     } else {
@@ -408,7 +518,7 @@ pub fn build_invoice_from_json(v: &JsonValue) -> Result<ComputedInvoice, &'stati
             format!("{kind_lbl} {number} · Generated by RattleDoc · Page {{page}} of {{pages}}")
         });
 
-    let mut rdoc = String::with_capacity(1536);
+    let mut rdoc = String::with_capacity(2048);
     rdoc.push_str(&format!(
         "---\nmode: invoice\npage: {page}\ntheme: {theme}\ntitle: {doc_title}\nfooter: {footer}\n"
     ));
@@ -431,8 +541,38 @@ pub fn build_invoice_from_json(v: &JsonValue) -> Result<ComputedInvoice, &'stati
     rdoc.push_str(&format!("to: {}\n", clean_cell(&to_full)));
     rdoc.push_str(":::\n\n");
 
+    // India GST IRP / NIC e-Invoice compliance header strip (+ NIC signed QR when provided)
+    if !irn.is_empty() || !ack_no.is_empty() || !eway_bill_no.is_empty() || reverse_charge || !supply_type.is_empty() {
+        let mut irp_lines = Vec::new();
+        if !irn.is_empty() {
+            irp_lines.push(format!("**IRN:** `{}`", clean_cell(irn)));
+        }
+        let mut meta_bits = Vec::new();
+        if !ack_no.is_empty() { meta_bits.push(format!("**Ack No:** {}", clean_cell(ack_no))); }
+        if !ack_date.is_empty() { meta_bits.push(format!("**Ack Date:** {}", clean_cell(ack_date))); }
+        if !supply_type.is_empty() { meta_bits.push(format!("**Supply:** {}", clean_cell(supply_type))); }
+        meta_bits.push(format!("**Reverse Charge:** {}", if reverse_charge { "Yes" } else { "No" }));
+        if !eway_bill_no.is_empty() { meta_bits.push(format!("**E-Way Bill:** {}", clean_cell(eway_bill_no))); }
+        if !vehicle_no.is_empty() { meta_bits.push(format!("**Vehicle:** {}", clean_cell(vehicle_no))); }
+        irp_lines.push(meta_bits.join(" · "));
+
+        if !signed_qr.is_empty() {
+            rdoc.push_str(":::columns 2\n");
+            rdoc.push_str(":::callout info\ntitle: GST e-Invoice (IRP / NIC Verified)\n");
+            rdoc.push_str(&irp_lines.join("  "));
+            rdoc.push_str("\n:::\n:::col\n:::qr\n");
+            rdoc.push_str(&format!("data: {}\n", clean_cell(signed_qr)));
+            rdoc.push_str("size: 96\nalign: right\ncaption: Signed e-Invoice QR (IRP)\n:::\n:::\n\n");
+        } else {
+            rdoc.push_str(":::callout info\ntitle: GST e-Invoice Compliance Details\n");
+            rdoc.push_str(&irp_lines.join("  "));
+            rdoc.push_str("\n:::\n\n");
+        }
+    }
+
+    let code_col_hdr = if curr_code == "INR" { "HSN/SAC" } else { "Code" };
     if has_hsn {
-        rdoc.push_str(":::table\nalign: l,c,r,r,r\nDescription | HSN/SAC | Qty | Unit Price | Amount\n");
+        rdoc.push_str(&format!(":::table\nalign: l,c,r,r,r\nDescription | {code_col_hdr} | Qty | Unit Price | Amount\n"));
     } else {
         rdoc.push_str(":::table\nalign: l,r,r,r\nDescription | Qty | Unit Price | Amount\n");
     }
@@ -476,8 +616,24 @@ pub fn build_invoice_from_json(v: &JsonValue) -> Result<ComputedInvoice, &'stati
             format_money_cents(prefix, curr_code, tax_cents)
         ));
     }
+    if tds_cents > 0 {
+        rdoc.push_str(&format!(
+            "Less: TDS ({}%) | {}\n",
+            format_rate_pct(tds_pct),
+            format_money_cents(prefix, curr_code, -tds_cents)
+        ));
+    }
+    if tcs_cents > 0 {
+        rdoc.push_str(&format!(
+            "Add: TCS ({}%) | {}\n",
+            format_rate_pct(tcs_pct),
+            format_money_cents(prefix, curr_code, tcs_cents)
+        ));
+    }
     let grand_label = if is_credit_note {
         format!("Total Credit ({curr_code})")
+    } else if tds_cents > 0 || tcs_cents > 0 {
+        format!("Net Payable ({curr_code})")
     } else {
         format!("Total Due ({curr_code})")
     };
@@ -492,6 +648,62 @@ pub fn build_invoice_from_json(v: &JsonValue) -> Result<ComputedInvoice, &'stati
             "\n**Amount in Words:** {}\n",
             amount_in_words_inr_cents(total_cents)
         ));
+    }
+
+    // Tax summary breakdown table grouped by item code / HSN / SAC
+    if has_hsn && tax_pct > 0.0 && show_hsn_summary && !hsn_buckets.is_empty() {
+        let summary_title = if curr_code == "INR" {
+            "HSN/SAC Tax Summary"
+        } else {
+            "Tax Summary"
+        };
+        rdoc.push_str(&format!("\n### {summary_title}\n\n"));
+        if split_intra_gst {
+            let half_rate = format_rate_pct(tax_pct * 0.5);
+            let half_bps = to_ten_thousandths(tax_pct * 0.5);
+            rdoc.push_str(&format!(
+                ":::table\nalign: c,r,r,r,r,r\n{code_col_hdr} | Taxable Value | CGST % | CGST Amt | SGST Amt | Total Tax\n"
+            ));
+            for (hsn_code, raw_val) in &hsn_buckets {
+                let h_disc = div_round_half_up(*raw_val * disc_bps, 1_000_000);
+                let h_taxable = *raw_val - h_disc;
+                let h_half = div_round_half_up(h_taxable * half_bps, 1_000_000);
+                rdoc.push_str(&format!(
+                    "{} | {} | {}% | {} | {} | {}\n",
+                    clean_cell(hsn_code),
+                    format_money_cents(prefix, curr_code, h_taxable),
+                    half_rate,
+                    format_money_cents(prefix, curr_code, h_half),
+                    format_money_cents(prefix, curr_code, h_half),
+                    format_money_cents(prefix, curr_code, h_half + h_half),
+                ));
+            }
+            rdoc.push_str(":::\n");
+        } else {
+            let rate_s = format_rate_pct(tax_pct);
+            let tax_bps = to_ten_thousandths(tax_pct);
+            let eff_tax_lbl = if gst_mode.eq_ignore_ascii_case("inter") {
+                "IGST"
+            } else {
+                tax_label
+            };
+            rdoc.push_str(&format!(
+                ":::table\nalign: c,r,r,r\n{code_col_hdr} | Taxable Value | {eff_tax_lbl} % | {eff_tax_lbl} Amount\n"
+            ));
+            for (hsn_code, raw_val) in &hsn_buckets {
+                let h_disc = div_round_half_up(*raw_val * disc_bps, 1_000_000);
+                let h_taxable = *raw_val - h_disc;
+                let h_tax = div_round_half_up(h_taxable * tax_bps, 1_000_000);
+                rdoc.push_str(&format!(
+                    "{} | {} | {}% | {}\n",
+                    clean_cell(hsn_code),
+                    format_money_cents(prefix, curr_code, h_taxable),
+                    rate_s,
+                    format_money_cents(prefix, curr_code, h_tax),
+                ));
+            }
+            rdoc.push_str(":::\n");
+        }
     }
 
     let mut callout_parts = Vec::new();
@@ -557,6 +769,39 @@ pub fn build_invoice_from_json(v: &JsonValue) -> Result<ComputedInvoice, &'stati
         rdoc.push_str(":::\n");
     }
 
+    let facturx_xml = if want_facturx {
+        let mut s_parts = from.split(';').map(str::trim);
+        let s_name = s_parts.next().unwrap_or("Seller").to_string();
+        let s_addr = s_parts.collect::<Vec<_>>().join(", ");
+        let mut b_parts = to.split(';').map(str::trim);
+        let b_name = b_parts.next().unwrap_or("Buyer").to_string();
+        let b_addr = b_parts.collect::<Vec<_>>().join(", ");
+        Some(generate_facturx_xml(&FacturxInvoiceData {
+            number: number.to_string(),
+            issue_date_iso: issued.to_string(),
+            due_date_iso: due.to_string(),
+            is_credit_note,
+            currency_code: curr_code.to_string(),
+            seller_name: s_name,
+            seller_address: if s_addr.is_empty() { "Address".to_string() } else { s_addr },
+            seller_tax_id: gstin.to_string(),
+            seller_country: seller_country.to_string(),
+            buyer_name: b_name,
+            buyer_address: if b_addr.is_empty() { "Address".to_string() } else { b_addr },
+            buyer_tax_id: buyer_gstin.to_string(),
+            buyer_country: buyer_country.to_string(),
+            tax_rate_pct: format_rate_pct(tax_pct),
+            subtotal_str: format!("{:.2}", cents_to_f64(subtotal_cents)),
+            discount_str: format!("{:.2}", cents_to_f64(discount_cents)),
+            taxable_str: format!("{:.2}", cents_to_f64(taxable_cents)),
+            tax_total_str: format!("{:.2}", cents_to_f64(tax_cents)),
+            grand_total_str: format!("{:.2}", cents_to_f64(total_cents)),
+            lines: fx_lines,
+        }))
+    } else {
+        None
+    };
+
     Ok(ComputedInvoice {
         rdoc,
         subtotal: cents_to_f64(subtotal_cents),
@@ -566,6 +811,7 @@ pub fn build_invoice_from_json(v: &JsonValue) -> Result<ComputedInvoice, &'stati
         currency_code: curr_code.to_string(),
         line_count: table_rows.len(),
         is_credit_note,
+        facturx_xml,
     })
 }
 
@@ -1002,7 +1248,7 @@ mod tests {
         assert!(inv.rdoc.contains("SGST (9%)"));
         assert!(inv.rdoc.contains(":::qr"));
         assert!(inv.rdoc.contains("Indian Rupees One Lakh Fifty One Thousand Three Hundred Thirty Five Only"));
-        assert!(inv.rdoc.contains("Acme%20Systems%20Pvt.%20Ltd."));
+        assert!(inv.rdoc.contains("Acme%20Corp"));
         assert!(!inv.rdoc.contains("pn=Acme+"));
     }
 

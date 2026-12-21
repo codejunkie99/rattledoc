@@ -15,7 +15,7 @@ use std::path::Path;
 use std::process::Command;
 
 const SERVER_NAME: &str = "rattledoc";
-const SERVER_VERSION: &str = "2.3.0";
+const SERVER_VERSION: &str = "2.4.0";
 const PROTOCOL_VERSION: &str = "2024-11-05";
 
 const TOOLS_SCHEMA_JSON: &str = r#"[
@@ -262,6 +262,12 @@ fn extract_brand_kit(args: &JsonValue) -> BrandKit {
                     .map(|d| d.to_path_buf())
             })
         });
+    let pdfa3 = args.get("pdfa3").and_then(|v| v.as_bool()).unwrap_or(false)
+        || args.get("facturx").and_then(|v| v.as_bool()).unwrap_or(false);
+    let encrypt = get_s("password").map(|pw| {
+        let owner = get_s("owner_password");
+        crate::pdf_crypto::PdfEncryptOptions::with_passwords(&pw, owner.as_deref())
+    });
     BrandKit {
         theme: get_s("theme"),
         page: get_s("page"),
@@ -277,6 +283,9 @@ fn extract_brand_kit(args: &JsonValue) -> BrandKit {
         font_path: get_s("font_path").or_else(|| get_s("font")),
         logo_base64: get_s("logo_base64"),
         base_dir,
+        pdfa3,
+        encrypt,
+        ..Default::default()
     }
 }
 
@@ -497,7 +506,17 @@ fn call_tool(name: &str, args: &JsonValue) -> String {
                 Ok(c) => c,
                 Err(e) => return tool_err(e),
             };
-            let kit = extract_brand_kit(args);
+            let mut kit = extract_brand_kit(args);
+            if let Some(ref xml) = computed.facturx_xml {
+                kit.pdfa3 = true;
+                kit.attachments.push(crate::pdfa_facturx::PdfAttachment {
+                    filename: "factur-x.xml".to_string(),
+                    mime_type: "text/xml".to_string(),
+                    description: "EN 16931 Factur-X / ZUGFeRD Electronic Invoice XML".to_string(),
+                    relationship: "Alternative".to_string(),
+                    bytes: xml.as_bytes().to_vec(),
+                });
+            }
             let want_preview = args.get("preview").and_then(|v| v.as_bool()).unwrap_or(false);
             let (pdf_bytes, ms) = render_pdf_native(&computed.rdoc, &kit);
             if let Some(rdoc_path) = args.get("save_rdoc_path").and_then(|v| v.as_str()).filter(|s| !s.is_empty()) {

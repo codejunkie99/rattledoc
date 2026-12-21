@@ -1,7 +1,7 @@
 {
   "name": "@rattledoc/sdk",
-  "version": "2.3.0",
-  "description": "Zero-Chrome HarfBuzz OpenType PDF, HTML/CSS, GST Invoice, Statement & Report SDK for Node.js & TypeScript",
+  "version": "2.4.0",
+  "description": "Zero-Chrome HarfBuzz PDF, PDF/A-3b Factur-X, AES-128, PAdES Signing, HTML/CSS & Merge SDK for Node.js & TypeScript",
   "type": "module",
   "main": "./index.mjs",
   "types": "./index.d.ts",

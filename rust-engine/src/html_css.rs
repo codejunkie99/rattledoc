@@ -549,19 +549,32 @@ fn render_inline(nodes: &[Node]) -> String {
     out
 }
 
-fn collect_table_rows<'a>(nodes: &'a [Node], rows: &mut Vec<Vec<(String, Option<String>)>>, sheet: &Sheet) {
+fn collect_table_rows<'a>(nodes: &'a [Node], rows: &mut Vec<Vec<(String, Option<String>)>>, sheet: &Sheet, in_tfoot: bool) {
     for node in nodes {
         if let Node::Elem { tag, attrs, children } = node {
             match tag.as_str() {
-                "thead" | "tbody" | "tfoot" => collect_table_rows(children, rows, sheet),
+                "thead" | "tbody" => collect_table_rows(children, rows, sheet, false),
+                "tfoot" => collect_table_rows(children, rows, sheet, true),
                 "tr" => {
                     let mut cells = Vec::new();
                     for ch in children {
                         if let Node::Elem { tag: ct, attrs: ca, children: cc } = ch {
                             if ct == "th" || ct == "td" {
                                 let rule = compute_rule(ct, ca, sheet);
-                                let text = collapse_ws(&render_inline(cc)).replace('|', "\\|");
-                                cells.push((text, rule.text_align));
+                                let raw_t = collapse_ws(&render_inline(cc)).replace('|', "\\|");
+                                let text = if in_tfoot && !raw_t.is_empty() && !raw_t.starts_with("**") {
+                                    format!("**{raw_t}**")
+                                } else {
+                                    raw_t
+                                };
+                                let span = get_attr(ca, "colspan")
+                                    .and_then(|s| s.trim().parse::<usize>().ok())
+                                    .unwrap_or(1)
+                                    .clamp(1, 12);
+                                cells.push((text, rule.text_align.clone()));
+                                for _ in 1..span {
+                                    cells.push((String::new(), rule.text_align.clone()));
+                                }
                             }
                         }
                     }
@@ -579,7 +592,7 @@ fn collect_table_rows<'a>(nodes: &'a [Node], rows: &mut Vec<Vec<(String, Option<
 
 fn emit_table(children: &[Node], sheet: &Sheet, out: &mut String) {
     let mut rows: Vec<Vec<(String, Option<String>)>> = Vec::new();
-    collect_table_rows(children, &mut rows, sheet);
+    collect_table_rows(children, &mut rows, sheet, false);
     if rows.is_empty() {
         return;
     }
