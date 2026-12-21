@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "rattledoc"
-version = "2.7.0"
+version = "3.0.0"
 description = "Zero-Chrome HarfBuzz PDF, PDF/A-3b Factur-X, AES-128, PAdES Signing, HTML/CSS & Slide SDK for Python"
 readme = "../../README.md"
 license = { text = "Apache-2.0" }

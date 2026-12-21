@@ -5,7 +5,7 @@
 
 use crate::deflate::encode_png_compressed;
 use crate::hd_render::render_scene_hd_rich;
-use crate::img_embed::extract_rich_content;
+use crate::img_embed::extract_rich_content_at_frame;
 use crate::invoice::{build_invoice_from_json, build_report_from_json, build_statement_from_json};
 use crate::json::{escape_json, parse_flat_object, parse_json, JsonValue};
 use crate::media::{apply_brand_kit, base64_encode, preprocess_markdown_links, BrandKit};
@@ -265,6 +265,7 @@ fn brand_kit_from_map(map: &HashMap<String, String>) -> BrandKit {
         watermark: get_s("watermark"),
         font_path: get_s("font_path").or_else(|| get_s("font")),
         logo_base64: get_s("logo_base64"),
+        frame_ms: get_s("frame_ms").or_else(|| get_s("frame")).and_then(|s| s.parse::<f64>().ok()).unwrap_or(0.0),
         ..Default::default()
     }
 }
@@ -288,6 +289,10 @@ fn brand_kit_from_json(v: &JsonValue) -> BrandKit {
         }),
         _ => None,
     };
+    let frame_ms = v.get("frame_ms")
+        .or_else(|| v.get("frame"))
+        .and_then(|x| x.as_f64())
+        .unwrap_or(0.0);
     BrandKit {
         theme: get_s("theme"),
         page: get_s("page"),
@@ -307,6 +312,7 @@ fn brand_kit_from_json(v: &JsonValue) -> BrandKit {
         attachments: Vec::new(),
         encrypt,
         sign,
+        frame_ms,
     }
 }
 
@@ -320,12 +326,13 @@ pub fn render_pdf_native(rdoc: &str, kit: &BrandKit) -> (Vec<u8>, f64) {
     let (final_source, internal_links) = if crate::doc_features::has_toc_directive(&branded) {
         let (pass1_src, _) = crate::doc_features::expand_toc_directive(&branded, None);
         let (p1_links_clean, _) = preprocess_markdown_links(&pass1_src);
-        let (p1_rich, _) = extract_rich_content(
+        let (p1_rich, _) = extract_rich_content_at_frame(
             &p1_links_clean,
             kit.base_dir.as_deref(),
             kit.font_path.as_deref(),
             kit.watermark.as_deref(),
             kit.logo_base64.as_deref(),
+            kit.frame_ms,
         );
         let p1_doc = parser::parse_document(p1_rich.as_bytes());
         let p1_dl = layout::layout_document(&p1_doc);
@@ -336,12 +343,13 @@ pub fn render_pdf_native(rdoc: &str, kit: &BrandKit) -> (Vec<u8>, f64) {
     };
 
     let (link_clean, links) = preprocess_markdown_links(&final_source);
-    let (rich_rdoc, mut assets) = extract_rich_content(
+    let (rich_rdoc, mut assets) = extract_rich_content_at_frame(
         &link_clean,
         kit.base_dir.as_deref(),
         kit.font_path.as_deref(),
         kit.watermark.as_deref(),
         kit.logo_base64.as_deref(),
+        kit.frame_ms,
     );
     assets.links = links;
     assets.internal_links = internal_links;
@@ -392,12 +400,13 @@ pub fn render_pngs_compressed(rdoc: &str, kit: &BrandKit) -> (Vec<(String, Vec<u
     let t0 = Instant::now();
     let branded = apply_brand_kit(rdoc, kit);
     let (link_clean, _links) = preprocess_markdown_links(&branded);
-    let (rich_rdoc, assets) = extract_rich_content(
+    let (rich_rdoc, assets) = extract_rich_content_at_frame(
         &link_clean,
         kit.base_dir.as_deref(),
         kit.font_path.as_deref(),
         kit.watermark.as_deref(),
         kit.logo_base64.as_deref(),
+        kit.frame_ms,
     );
     let doc = parser::parse_document(rich_rdoc.as_bytes());
     let dl = layout::layout_document(&doc);
@@ -438,12 +447,13 @@ pub fn render_pages_rgba(rdoc: &str, kit: &BrandKit) -> (Vec<RenderedPage>, f64)
     let final_source = if crate::doc_features::has_toc_directive(&branded) {
         let (pass1_src, _) = crate::doc_features::expand_toc_directive(&branded, None);
         let (p1_links, _) = preprocess_markdown_links(&pass1_src);
-        let (p1_rich, _) = extract_rich_content(
+        let (p1_rich, _) = extract_rich_content_at_frame(
             &p1_links,
             kit.base_dir.as_deref(),
             kit.font_path.as_deref(),
             kit.watermark.as_deref(),
             kit.logo_base64.as_deref(),
+            kit.frame_ms,
         );
         let p1_doc = parser::parse_document(p1_rich.as_bytes());
         let p1_dl = layout::layout_document(&p1_doc);
@@ -454,12 +464,13 @@ pub fn render_pages_rgba(rdoc: &str, kit: &BrandKit) -> (Vec<RenderedPage>, f64)
     };
 
     let (link_clean, _links) = preprocess_markdown_links(&final_source);
-    let (rich_rdoc, mut assets) = extract_rich_content(
+    let (rich_rdoc, mut assets) = extract_rich_content_at_frame(
         &link_clean,
         kit.base_dir.as_deref(),
         kit.font_path.as_deref(),
         kit.watermark.as_deref(),
         kit.logo_base64.as_deref(),
+        kit.frame_ms,
     );
     assets.code_blocks = crate::syntax::extract_code_block_langs(&link_clean);
     let doc = parser::parse_document(rich_rdoc.as_bytes());
@@ -971,7 +982,7 @@ fn dispatch_request(
             } else {
                 (body_str.to_string(), BrandKit::default())
             };
-            let rdoc = crate::html_css::html_to_rdoc(&html_src);
+            let rdoc = crate::html_css::html_to_rdoc_at_frame(&html_src, kit.frame_ms);
             let (pdf_bytes, ms) = render_pdf_native(&rdoc, &kit);
             let ms_str = format!("{:.2}", ms);
             if query.contains("json=1") {

@@ -39,6 +39,12 @@ struct CssRule {
     is_kpi: bool,
     is_toc: bool,
     is_math: bool,
+    animation_name: Option<String>,
+    animation_duration_ms: Option<f64>,
+    animation_delay_ms: Option<f64>,
+    opacity: Option<f64>,
+    color: Option<String>,
+    background: Option<String>,
 }
 
 #[derive(Default)]
@@ -51,6 +57,21 @@ struct Sheet {
     header: Option<String>,
     footer: Option<String>,
     rules: HashMap<String, CssRule>,
+    keyframes_css: String,
+}
+
+#[derive(Clone, Debug)]
+struct ScriptBlock {
+    script_type: String,
+    data_for: Option<String>,
+    body: String,
+}
+
+struct HtmlCtx<'a> {
+    sheet: &'a Sheet,
+    scripts: &'a [ScriptBlock],
+    canvas_count: usize,
+    frame_ms: f64,
 }
 
 fn decode_entities(s: &str) -> String {
@@ -289,11 +310,94 @@ fn parse_html_nodes(html: &str) -> Vec<Node> {
     roots
 }
 
+fn parse_css_time_ms(tok: &str) -> Option<f64> {
+    let t = tok.trim().to_ascii_lowercase();
+    if let Some(ms) = t.strip_suffix("ms") {
+        ms.trim().parse::<f64>().ok()
+    } else if let Some(s) = t.strip_suffix('s') {
+        s.trim().parse::<f64>().ok().map(|v| v * 1000.0)
+    } else {
+        None
+    }
+}
+
+fn split_css_tokens(val: &str) -> Vec<&str> {
+    let mut out = Vec::new();
+    let b = val.as_bytes();
+    let mut i = 0usize;
+    while i < b.len() {
+        while i < b.len() && b[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        if i >= b.len() {
+            break;
+        }
+        let start = i;
+        let mut depth = 0usize;
+        while i < b.len() {
+            match b[i] {
+                b'(' => depth += 1,
+                b')' => depth = depth.saturating_sub(1),
+                c if c.is_ascii_whitespace() && depth == 0 => break,
+                _ => {}
+            }
+            i += 1;
+        }
+        out.push(&val[start..i]);
+    }
+    out
+}
+
+fn parse_animation_shorthand(raw: &str, rule: &mut CssRule) {
+    let first_anim = raw.split(',').next().unwrap_or(raw).trim();
+    let mut times_seen = 0usize;
+    for tok in split_css_tokens(first_anim) {
+        if let Some(ms) = parse_css_time_ms(tok) {
+            if times_seen == 0 {
+                rule.animation_duration_ms = Some(ms);
+            } else if times_seen == 1 {
+                rule.animation_delay_ms = Some(ms);
+            }
+            times_seen += 1;
+            continue;
+        }
+        let low = tok.to_ascii_lowercase();
+        if low.contains('(') || low.parse::<f64>().is_ok() {
+            continue;
+        }
+        if matches!(
+            low.as_str(),
+            "ease"
+                | "linear"
+                | "ease-in"
+                | "ease-out"
+                | "ease-in-out"
+                | "step-start"
+                | "step-end"
+                | "infinite"
+                | "normal"
+                | "reverse"
+                | "alternate"
+                | "alternate-reverse"
+                | "none"
+                | "forwards"
+                | "backwards"
+                | "both"
+                | "running"
+                | "paused"
+        ) {
+            continue;
+        }
+        rule.animation_name = Some(tok.to_string());
+    }
+}
+
 fn parse_css_declarations(decls: &str, rule: &mut CssRule) {
     for part in decls.split(';') {
         if let Some((k, v)) = part.split_once(':') {
             let key = k.trim().to_ascii_lowercase();
-            let val = v.trim().to_ascii_lowercase();
+            let raw_val = v.trim();
+            let val = raw_val.to_ascii_lowercase();
             match key.as_str() {
                 "display" if val == "flex" || val == "inline-flex" || val == "grid" => {
                     rule.display_flex = true;
@@ -306,6 +410,36 @@ fn parse_css_declarations(decls: &str, rule: &mut CssRule) {
                 }
                 "border-left" if !val.contains("none") => {
                     rule.is_callout = true;
+                }
+                "animation" => {
+                    parse_animation_shorthand(raw_val, rule);
+                }
+                "animation-name" => {
+                    let first = raw_val.split(',').next().unwrap_or("").trim();
+                    if !first.is_empty() && !first.eq_ignore_ascii_case("none") {
+                        rule.animation_name = Some(first.to_string());
+                    }
+                }
+                "animation-duration" => {
+                    if let Some(ms) = parse_css_time_ms(raw_val.split(',').next().unwrap_or(raw_val)) {
+                        rule.animation_duration_ms = Some(ms);
+                    }
+                }
+                "animation-delay" => {
+                    if let Some(ms) = parse_css_time_ms(raw_val.split(',').next().unwrap_or(raw_val)) {
+                        rule.animation_delay_ms = Some(ms);
+                    }
+                }
+                "opacity" => {
+                    if let Ok(op) = val.parse::<f64>() {
+                        rule.opacity = Some(op);
+                    }
+                }
+                "color" if !raw_val.is_empty() => {
+                    rule.color = Some(raw_val.to_string());
+                }
+                "background" | "background-color" if !raw_val.is_empty() => {
+                    rule.background = Some(raw_val.to_string());
                 }
                 _ => {}
             }
@@ -366,7 +500,7 @@ fn parse_stylesheet(css: &str, sheet: &mut Sheet) {
     while let Some(lb_rel) = clean[pos..].find('{') {
         let lb = pos + lb_rel;
         let sel_raw = clean[pos..lb].trim();
-        // Match balanced braces so nested `@page { @bottom-center { content: ... } }` parses cleanly
+        // Match balanced braces so nested `@page { @bottom-center { content: ... } }` and `@keyframes` parse cleanly
         let mut depth = 1usize;
         let mut scan = lb + 1;
         let cb = clean.as_bytes();
@@ -386,6 +520,15 @@ fn parse_stylesheet(css: &str, sheet: &mut Sheet) {
         }
         let body = clean[lb + 1..scan].trim();
         pos = scan + 1;
+
+        // Extract `@keyframes <name> { ... }` (and `@-webkit-keyframes`) into raw CSS text
+        let sel_low = sel_raw.to_ascii_lowercase();
+        if sel_low.starts_with("@keyframes") || sel_low.starts_with("@-webkit-keyframes") {
+            if let Some(kf_name) = sel_raw.split_whitespace().nth(1) {
+                sheet.keyframes_css.push_str(&format!("@keyframes {kf_name} {{\n{body}\n}}\n"));
+            }
+            continue;
+        }
 
         if sel_raw.eq_ignore_ascii_case("@page") {
             // Extract nested @top-* / @bottom-* margin boxes
@@ -482,16 +625,41 @@ fn parse_stylesheet(css: &str, sheet: &mut Sheet) {
     }
 }
 
-fn collect_styles_and_title(nodes: &[Node], sheet: &mut Sheet, title: &mut String) {
+fn collect_styles_scripts_and_title(
+    nodes: &[Node],
+    sheet: &mut Sheet,
+    scripts: &mut Vec<ScriptBlock>,
+    title: &mut String,
+    canvas_count: &mut usize,
+) {
     for node in nodes {
-        if let Node::Elem { tag, children, .. } = node {
+        if let Node::Elem { tag, attrs, children } = node {
             if tag == "style" {
                 let css = extract_plain_text(children);
                 parse_stylesheet(&css, sheet);
+            } else if tag == "script" {
+                let script_type = get_attr(attrs, "type")
+                    .unwrap_or("")
+                    .trim()
+                    .to_ascii_lowercase();
+                let data_for = get_attr(attrs, "data-for")
+                    .map(|s| s.trim().to_string())
+                    .filter(|s| !s.is_empty());
+                let body = extract_plain_text(children);
+                if !body.trim().is_empty() {
+                    scripts.push(ScriptBlock {
+                        script_type,
+                        data_for,
+                        body,
+                    });
+                }
             } else if tag == "title" && title.is_empty() {
                 *title = collapse_ws(&extract_plain_text(children));
             } else {
-                collect_styles_and_title(children, sheet, title);
+                if tag == "canvas" {
+                    *canvas_count += 1;
+                }
+                collect_styles_scripts_and_title(children, sheet, scripts, title, canvas_count);
             }
         }
     }
@@ -531,6 +699,14 @@ fn compute_rule(tag: &str, attrs: &[(String, String)], sheet: &Sheet) -> CssRule
             }
         }
     }
+    if let Some(id) = get_attr(attrs, "id") {
+        let idl = id.trim().to_ascii_lowercase();
+        if !idl.is_empty() {
+            if let Some(r) = sheet.rules.get(&format!("#{idl}")) {
+                merge_rule(&mut rule, r);
+            }
+        }
+    }
     if let Some(align) = get_attr(attrs, "align") {
         let al = align.trim().to_ascii_lowercase();
         if matches!(al.as_str(), "left" | "right" | "center") {
@@ -552,6 +728,12 @@ fn merge_rule(dst: &mut CssRule, src: &CssRule) {
     if src.is_kpi { dst.is_kpi = true; }
     if src.is_toc { dst.is_toc = true; }
     if src.is_math { dst.is_math = true; }
+    if src.animation_name.is_some() { dst.animation_name = src.animation_name.clone(); }
+    if src.animation_duration_ms.is_some() { dst.animation_duration_ms = src.animation_duration_ms; }
+    if src.animation_delay_ms.is_some() { dst.animation_delay_ms = src.animation_delay_ms; }
+    if src.opacity.is_some() { dst.opacity = src.opacity; }
+    if src.color.is_some() { dst.color = src.color.clone(); }
+    if src.background.is_some() { dst.background = src.background.clone(); }
 }
 
 fn collapse_ws(s: &str) -> String {
@@ -749,13 +931,394 @@ fn has_block_children(nodes: &[Node]) -> bool {
             tag.as_str(),
             "div" | "section" | "article" | "header" | "footer" | "main" | "aside" | "nav"
                 | "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "p" | "table" | "ul" | "ol"
-                | "blockquote" | "pre" | "hr" | "img" | "figure"
+                | "blockquote" | "pre" | "hr" | "img" | "figure" | "canvas"
         ),
         Node::Text(_) => false,
     })
 }
 
-fn emit_blocks(nodes: &[Node], sheet: &Sheet, out: &mut String, depth: usize) {
+fn format_frame_ms(ms: f64) -> String {
+    if (ms - ms.round()).abs() < 1e-6 {
+        format!("{}", ms.round() as i64)
+    } else {
+        format!("{ms:.2}")
+    }
+}
+
+fn script_refs_id(body: &str, id: &str) -> bool {
+    if id.is_empty() {
+        return false;
+    }
+    body.contains(&format!("'{id}'"))
+        || body.contains(&format!("\"{id}\""))
+        || body.contains(&format!("`{id}`"))
+        || body.contains(&format!("#{id}"))
+}
+
+fn is_webgl_script(body: &str) -> bool {
+    let low = body.to_ascii_lowercase();
+    low.contains("getcontext('webgl")
+        || low.contains("getcontext(\"webgl")
+        || low.contains("getcontext('experimental-webgl")
+        || low.contains("getcontext(\"experimental-webgl")
+        || body.contains("THREE.")
+}
+
+fn is_2d_canvas_script(body: &str) -> bool {
+    let low = body.to_ascii_lowercase();
+    low.contains("getcontext('2d')")
+        || low.contains("getcontext(\"2d\")")
+        || body.contains("ctx.")
+}
+
+fn extract_balanced_braces(s: &str, open_pos: usize) -> Option<&str> {
+    let b = s.as_bytes();
+    if open_pos >= b.len() || b[open_pos] != b'{' {
+        return None;
+    }
+    let mut depth = 0usize;
+    let mut i = open_pos;
+    while i < b.len() {
+        let c = b[i];
+        if c == b'/' && i + 1 < b.len() && b[i + 1] == b'/' {
+            i += 2;
+            while i < b.len() && b[i] != b'\n' {
+                i += 1;
+            }
+            continue;
+        }
+        if c == b'/' && i + 1 < b.len() && b[i + 1] == b'*' {
+            i += 2;
+            while i + 1 < b.len() && !(b[i] == b'*' && b[i + 1] == b'/') {
+                i += 1;
+            }
+            i = (i + 2).min(b.len());
+            continue;
+        }
+        if c == b'"' || c == b'\'' || c == b'`' {
+            let q = c;
+            i += 1;
+            while i < b.len() && b[i] != q {
+                if b[i] == b'\\' && i + 1 < b.len() {
+                    i += 2;
+                } else {
+                    i += 1;
+                }
+            }
+            if i < b.len() {
+                i += 1;
+            }
+            continue;
+        }
+        if c == b'{' {
+            depth += 1;
+        } else if c == b'}' {
+            depth -= 1;
+            if depth == 0 {
+                return Some(&s[open_pos..=i]);
+            }
+        }
+        i += 1;
+    }
+    None
+}
+
+fn find_first_top_level_comma(s: &str) -> Option<usize> {
+    let b = s.as_bytes();
+    let mut i = 0usize;
+    let mut depth = 0usize;
+    while i < b.len() {
+        let c = b[i];
+        if c == b'"' || c == b'\'' || c == b'`' {
+            let q = c;
+            i += 1;
+            while i < b.len() && b[i] != q {
+                if b[i] == b'\\' && i + 1 < b.len() {
+                    i += 2;
+                } else {
+                    i += 1;
+                }
+            }
+            if i < b.len() {
+                i += 1;
+            }
+            continue;
+        }
+        match c {
+            b'(' | b'[' | b'{' => depth += 1,
+            b')' | b']' | b'}' => {
+                if depth == 0 {
+                    return None;
+                }
+                depth -= 1;
+            }
+            b',' if depth == 0 => return Some(i),
+            _ => {}
+        }
+        i += 1;
+    }
+    None
+}
+
+fn var_assigned_from_id(script: &str, var_name: &str, id: &str) -> bool {
+    if var_name.is_empty() || id.is_empty() {
+        return false;
+    }
+    for line in script.lines() {
+        let lt = line.trim();
+        if let Some((lhs, rhs)) = lt.split_once('=') {
+            let lhs_ident = lhs.split_whitespace().last().unwrap_or("").trim();
+            if lhs_ident == var_name && script_refs_id(rhs, id) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn find_var_object_literal<'a>(script: &'a str, var_name: &str) -> Option<&'a str> {
+    if var_name.is_empty() {
+        return None;
+    }
+    let mut search = 0usize;
+    while let Some(rel) = script[search..].find(var_name) {
+        let pos = search + rel;
+        let before_ok = pos == 0
+            || !script.as_bytes()[pos - 1].is_ascii_alphanumeric()
+                && script.as_bytes()[pos - 1] != b'_';
+        let after = pos + var_name.len();
+        let after_ok = after >= script.len()
+            || !script.as_bytes()[after].is_ascii_alphanumeric()
+                && script.as_bytes()[after] != b'_';
+        if before_ok && after_ok {
+            let rest = &script[after..];
+            let trimmed = rest.trim_start();
+            if let Some(after_eq) = trimmed.strip_prefix('=') {
+                if !after_eq.starts_with('=') {
+                    let after_eq_trim = after_eq.trim_start();
+                    if after_eq_trim.starts_with('{') {
+                        let offset = after + (rest.len() - trimmed.len()) + 1
+                            + (after_eq.len() - after_eq_trim.len());
+                        if let Some(obj) = extract_balanced_braces(script, offset) {
+                            return Some(obj);
+                        }
+                    }
+                }
+            }
+        }
+        search = after;
+    }
+    None
+}
+
+fn extract_chartjs_config_from_script(
+    script: &str,
+    canvas_id: &str,
+    allow_unmatched: bool,
+) -> Option<String> {
+    let mut matches: Vec<(bool, usize)> = Vec::new();
+    let mut search = 0usize;
+    while let Some(rel) = script[search..].find("new Chart") {
+        let pos = search + rel;
+        let after_kw = pos + "new Chart".len();
+        let rest = &script[after_kw..];
+        let trimmed = rest.trim_start();
+        if trimmed.starts_with('(') {
+            let paren_pos = after_kw + (rest.len() - trimmed.len());
+            if let Some(comma_rel) = find_first_top_level_comma(&script[paren_pos + 1..]) {
+                let first_arg = script[paren_pos + 1..paren_pos + 1 + comma_rel].trim();
+                let arg_root = first_arg
+                    .split(|c: char| !c.is_ascii_alphanumeric() && c != '_' && c != '$')
+                    .next()
+                    .unwrap_or("");
+                let exact = !canvas_id.is_empty()
+                    && (script_refs_id(first_arg, canvas_id)
+                        || var_assigned_from_id(script, arg_root, canvas_id));
+                let after_comma = paren_pos + 1 + comma_rel + 1;
+                matches.push((exact, after_comma));
+            }
+        }
+        search = after_kw;
+    }
+
+    let chosen_after_comma = matches
+        .iter()
+        .find(|(exact, _)| *exact)
+        .map(|(_, pos)| *pos)
+        .or_else(|| {
+            if allow_unmatched || (matches.len() == 1 && script_refs_id(script, canvas_id)) {
+                matches.first().map(|(_, pos)| *pos)
+            } else {
+                None
+            }
+        })?;
+
+    let tail = &script[chosen_after_comma..];
+    let trimmed = tail.trim_start();
+    if trimmed.starts_with('{') {
+        let open_pos = chosen_after_comma + (tail.len() - trimmed.len());
+        extract_balanced_braces(script, open_pos).map(String::from)
+    } else {
+        let ident = trimmed
+            .split(|c: char| !c.is_ascii_alphanumeric() && c != '_' && c != '$')
+            .next()
+            .unwrap_or("");
+        find_var_object_literal(script, ident).map(String::from)
+    }
+}
+
+fn callout_tone_from_color(color: &str) -> Option<&'static str> {
+    let rgba = crate::canvas_2d::parse_css_color(color);
+    if rgba.a < 0.05 {
+        return None;
+    }
+    let max_c = rgba.r.max(rgba.g).max(rgba.b);
+    let min_c = rgba.r.min(rgba.g).min(rgba.b);
+    if max_c - min_c < 0.08 {
+        return None;
+    }
+    if rgba.g > rgba.r + 0.08 && rgba.g >= rgba.b {
+        Some("success")
+    } else if rgba.r > rgba.b + 0.15 && (rgba.r > rgba.g + 0.10 || rgba.g > 0.35) {
+        Some("warn")
+    } else {
+        Some("info")
+    }
+}
+
+fn emit_canvas_block(attrs: &[(String, String)], ctx: &HtmlCtx<'_>, out: &mut String) {
+    let id = get_attr(attrs, "id").unwrap_or("").trim();
+    let width = get_attr(attrs, "width")
+        .and_then(|v| v.trim_end_matches("px").trim_end_matches("pt").trim().parse::<u32>().ok())
+        .unwrap_or(640);
+    let height = get_attr(attrs, "height")
+        .and_then(|v| v.trim_end_matches("px").trim_end_matches("pt").trim().parse::<u32>().ok())
+        .unwrap_or(340);
+    let data_mode = get_attr(attrs, "data-mode").unwrap_or("").trim().to_ascii_lowercase();
+    let data_scene = get_attr(attrs, "data-scene").unwrap_or("").trim();
+    let data_title = get_attr(attrs, "data-title").unwrap_or("").trim();
+    let data_palette = get_attr(attrs, "data-palette").unwrap_or("").trim();
+    let data_yaw = get_attr(attrs, "data-yaw").unwrap_or("").trim();
+    let data_pitch = get_attr(attrs, "data-pitch").unwrap_or("").trim();
+    let data_caption = get_attr(attrs, "data-caption").unwrap_or("").trim();
+    let only_canvas = ctx.canvas_count <= 1;
+
+    // Case A: 3D / WebGL (`data-mode="3d"` / `"webgl"` / `data-scene` OR matching WebGL/Three.js script)
+    let matching_webgl = ctx.scripts.iter().find(|s| {
+        is_webgl_script(&s.body) && (script_refs_id(&s.body, id) || only_canvas)
+    });
+    if data_mode == "3d" || data_mode == "webgl" || !data_scene.is_empty() || matching_webgl.is_some() {
+        let inferred_scene = if !data_scene.is_empty() {
+            data_scene
+        } else if let Some(sc) = matching_webgl {
+            let low = sc.body.to_ascii_lowercase();
+            if low.contains("torus") {
+                "torus"
+            } else if low.contains("icosahedron") || low.contains("sphere") {
+                "icosahedron"
+            } else {
+                "surface"
+            }
+        } else {
+            "surface"
+        };
+        out.push_str("\n:::3d\n");
+        out.push_str(&format!("width: {width}\n"));
+        out.push_str(&format!("height: {height}\n"));
+        out.push_str(&format!("frame: {}\n", format_frame_ms(ctx.frame_ms)));
+        out.push_str(&format!("scene: {inferred_scene}\n"));
+        if !data_title.is_empty() {
+            out.push_str(&format!("title: {data_title}\n"));
+        }
+        if !data_palette.is_empty() {
+            out.push_str(&format!("palette: {data_palette}\n"));
+        }
+        if !data_yaw.is_empty() {
+            out.push_str(&format!("yaw: {data_yaw}\n"));
+        }
+        if !data_pitch.is_empty() {
+            out.push_str(&format!("pitch: {data_pitch}\n"));
+        }
+        if !data_caption.is_empty() {
+            out.push_str(&format!("caption: {data_caption}\n"));
+        }
+        out.push_str(":::\n\n");
+        return;
+    }
+
+    // Case B: Chart.js (`<script type="application/chart+json" data-for="...">` OR `new Chart(...)`)
+    if let Some(chart_json) = ctx.scripts.iter().find(|s| {
+        s.script_type == "application/chart+json"
+            && ((s.data_for.as_deref() == Some(id) && !id.is_empty())
+                || (s.data_for.is_none() && only_canvas))
+    }) {
+        let body_t = chart_json.body.trim();
+        let cfg = body_t
+            .find('{')
+            .and_then(|pos| extract_balanced_braces(body_t, pos))
+            .unwrap_or(body_t);
+        out.push_str("\n:::chartjs\n");
+        out.push_str(&format!("width: {width}\n"));
+        out.push_str(&format!("height: {height}\n"));
+        if !data_caption.is_empty() {
+            out.push_str(&format!("caption: {data_caption}\n"));
+        }
+        out.push_str(cfg);
+        out.push_str("\n:::\n\n");
+        return;
+    }
+
+    // First look for an exact Chart.js match targeting this canvas ID, then fallback if only canvas
+    for pass in 0..2 {
+        let allow_unmatched = pass == 1 && only_canvas;
+        if pass == 1 && !only_canvas {
+            break;
+        }
+        for s in ctx.scripts {
+            if !s.body.contains("new Chart") {
+                continue;
+            }
+            if let Some(cfg) = extract_chartjs_config_from_script(&s.body, id, allow_unmatched) {
+                out.push_str("\n:::chartjs\n");
+                out.push_str(&format!("width: {width}\n"));
+                out.push_str(&format!("height: {height}\n"));
+                if !data_caption.is_empty() {
+                    out.push_str(&format!("caption: {data_caption}\n"));
+                }
+                out.push_str(&cfg);
+                out.push_str("\n:::\n\n");
+                return;
+            }
+        }
+    }
+
+    // Case C: HTML5 2D `<canvas>` JS (`getContext('2d')` or `ctx.`)
+    let matching_2d = ctx
+        .scripts
+        .iter()
+        .find(|s| is_2d_canvas_script(&s.body) && script_refs_id(&s.body, id))
+        .or_else(|| {
+            if only_canvas {
+                ctx.scripts.iter().find(|s| is_2d_canvas_script(&s.body))
+            } else {
+                None
+            }
+        });
+    if let Some(sc) = matching_2d {
+        out.push_str("\n:::canvas\n");
+        out.push_str(&format!("width: {width}\n"));
+        out.push_str(&format!("height: {height}\n"));
+        out.push_str(&format!("frame: {}\n", format_frame_ms(ctx.frame_ms)));
+        if !data_caption.is_empty() {
+            out.push_str(&format!("caption: {data_caption}\n"));
+        }
+        out.push_str(sc.body.trim());
+        out.push_str("\n:::\n\n");
+    }
+}
+
+fn emit_blocks(nodes: &[Node], ctx: &HtmlCtx<'_>, out: &mut String, depth: usize) {
+    let sheet = ctx.sheet;
     for node in nodes {
         match node {
             Node::RawSvg(svg) => {
@@ -774,13 +1337,58 @@ fn emit_blocks(nodes: &[Node], sheet: &Sheet, out: &mut String, depth: usize) {
                 if matches!(tag.as_str(), "head" | "style" | "script" | "meta" | "link" | "title") {
                     continue;
                 }
-                let rule = compute_rule(tag, attrs, sheet);
+                let mut rule = compute_rule(tag, attrs, sheet);
+                let mut anim_color_or_bg = false;
+                if let Some(ref anim_name) = rule.animation_name {
+                    if !sheet.keyframes_css.is_empty() {
+                        let duration = rule.animation_duration_ms.unwrap_or(1000.0).max(1.0);
+                        let delay = rule.animation_delay_ms.unwrap_or(0.0);
+                        let progress = if ctx.frame_ms <= 0.0 {
+                            1.0
+                        } else {
+                            ((ctx.frame_ms - delay) / duration).clamp(0.0, 1.0)
+                        };
+                        let kf = crate::canvas_2d::eval_keyframe_progress(
+                            &sheet.keyframes_css,
+                            anim_name,
+                            progress,
+                        );
+                        if let Some(op_s) = kf.get("opacity") {
+                            if let Ok(op) = op_s.trim().parse::<f64>() {
+                                rule.opacity = Some(op);
+                            }
+                        }
+                        if let Some(col) = kf.get("color") {
+                            rule.color = Some(col.clone());
+                            anim_color_or_bg = true;
+                        }
+                        if let Some(bg) = kf.get("background").or_else(|| kf.get("background-color")) {
+                            rule.background = Some(bg.clone());
+                            anim_color_or_bg = true;
+                        }
+                    }
+                }
+                if rule.opacity.map(|o| o < 0.05).unwrap_or(false) {
+                    continue;
+                }
+                let animated_tone = if anim_color_or_bg {
+                    rule.background
+                        .as_deref()
+                        .and_then(callout_tone_from_color)
+                        .or_else(|| rule.color.as_deref().and_then(callout_tone_from_color))
+                } else {
+                    None
+                };
+
                 if rule.page_break_before {
                     out.push_str("\n:::pagebreak\n:::\n\n");
                 }
                 match tag.as_str() {
                     "html" | "body" | "main" | "article" | "header" | "footer" | "figure" => {
-                        emit_blocks(children, sheet, out, depth);
+                        emit_blocks(children, ctx, out, depth);
+                    }
+                    "canvas" => {
+                        emit_canvas_block(attrs, ctx, out);
                     }
                     "h1" => {
                         let txt = collapse_ws(&render_inline(children));
@@ -803,8 +1411,12 @@ fn emit_blocks(nodes: &[Node], sheet: &Sheet, out: &mut String, depth: usize) {
                     "p" => {
                         let txt = collapse_ws(&render_inline(children));
                         if !txt.is_empty() {
-                            out.push_str(&txt);
-                            out.push_str("\n\n");
+                            if let Some(tone) = animated_tone.filter(|_| rule.background.is_some()) {
+                                out.push_str(&format!("\n:::callout {tone}\n{txt}\n:::\n\n"));
+                            } else {
+                                out.push_str(&txt);
+                                out.push_str("\n\n");
+                            }
                         }
                     }
                     "hr" => out.push_str("\n---\n\n"),
@@ -905,7 +1517,10 @@ fn emit_blocks(nodes: &[Node], sheet: &Sheet, out: &mut String, depth: usize) {
                             let txt = collapse_ws(&render_inline(children));
                             if !txt.is_empty() {
                                 if rule.is_callout {
-                                    out.push_str(&format!("\n:::callout info\n{txt}\n:::\n\n"));
+                                    let tone = animated_tone.unwrap_or("info");
+                                    out.push_str(&format!("\n:::callout {tone}\n{txt}\n:::\n\n"));
+                                } else if let Some(tone) = animated_tone {
+                                    out.push_str(&format!("\n:::callout {tone}\n{txt}\n:::\n\n"));
                                 } else {
                                     out.push_str(&format!("\n> {txt}\n\n"));
                                 }
@@ -953,25 +1568,29 @@ fn emit_blocks(nodes: &[Node], sheet: &Sheet, out: &mut String, depth: usize) {
                                     if k_idx > 0 {
                                         out.push_str(":::col\n");
                                     }
-                                    emit_blocks(std::slice::from_ref(*kid), sheet, out, depth + 1);
+                                    emit_blocks(std::slice::from_ref(*kid), ctx, out, depth + 1);
                                 }
                                 out.push_str(":::\n\n");
                                 continue;
                             }
                         }
                         if has_block_children(children) {
-                            emit_blocks(children, sheet, out, depth);
+                            emit_blocks(children, ctx, out, depth);
                         } else {
                             let txt = collapse_ws(&render_inline(children));
                             if !txt.is_empty() {
-                                out.push_str(&txt);
-                                out.push_str("\n\n");
+                                if let Some(tone) = animated_tone {
+                                    out.push_str(&format!("\n:::callout {tone}\n{txt}\n:::\n\n"));
+                                } else {
+                                    out.push_str(&txt);
+                                    out.push_str("\n\n");
+                                }
                             }
                         }
                     }
                     _ => {
                         if has_block_children(children) {
-                            emit_blocks(children, sheet, out, depth);
+                            emit_blocks(children, ctx, out, depth);
                         } else {
                             let txt = collapse_ws(&render_inline(children));
                             if !txt.is_empty() {
@@ -988,10 +1607,18 @@ fn emit_blocks(nodes: &[Node], sheet: &Sheet, out: &mut String, depth: usize) {
 
 /// Compiles an HTML+CSS document into RattleDoc `.rdoc` source ready for layout & PDF emission.
 pub fn html_to_rdoc(html: &str) -> String {
+    html_to_rdoc_at_frame(html, 0.0)
+}
+
+/// Compiles an HTML+CSS document into RattleDoc `.rdoc` source evaluated at `frame_ms` milliseconds
+/// for HTML5 `<canvas>`, Chart.js, 3D/WebGL scenes, and CSS `@keyframes` animations.
+pub fn html_to_rdoc_at_frame(html: &str, frame_ms: f64) -> String {
     let nodes = parse_html_nodes(html);
     let mut sheet = Sheet::default();
+    let mut scripts = Vec::new();
     let mut title = String::new();
-    collect_styles_and_title(&nodes, &mut sheet, &mut title);
+    let mut canvas_count = 0usize;
+    collect_styles_scripts_and_title(&nodes, &mut sheet, &mut scripts, &mut title, &mut canvas_count);
 
     let mut out = String::with_capacity(html.len() + 256);
     out.push_str("---\n");
@@ -1022,7 +1649,13 @@ pub fn html_to_rdoc(html: &str) -> String {
     }
     out.push_str("---\n\n");
 
-    emit_blocks(&nodes, &sheet, &mut out, 0);
+    let ctx = HtmlCtx {
+        sheet: &sheet,
+        scripts: &scripts,
+        canvas_count,
+        frame_ms,
+    };
+    emit_blocks(&nodes, &ctx, &mut out, 0);
     out
 }
 
@@ -1049,5 +1682,113 @@ mod tests {
         assert!(rdoc.contains(":::col"));
         assert!(rdoc.contains("₹1,50,000.00"));
         assert!(rdoc.contains("---:"));
+    }
+
+    #[test]
+    fn compiles_html_canvas_2d_chartjs_and_webgl_into_rdoc_blocks() {
+        let html = r##"<!DOCTYPE html>
+<html><head><title>Graphics Report</title></head><body>
+  <h1>Live Graphics</h1>
+  <canvas id="revChart" width="520" height="240" data-caption="Quarterly Revenue"></canvas>
+  <canvas id="wave2d" width="480" height="180" data-caption="Signal Wave"></canvas>
+  <canvas id="surf3d" width="500" height="260" data-mode="3d" data-scene="torus" data-title="Flux Torus" data-palette="cobalt" data-yaw="45" data-pitch="25"></canvas>
+  <script>
+    const c1 = document.getElementById('revChart').getContext('2d');
+    new Chart(c1, {
+      type: 'bar',
+      data: {
+        labels: ['Q1', 'Q2', 'Q3', 'Q4'],
+        datasets: [{ label: 'ARR', data: [120, 180, 260, 340], backgroundColor: '#2563EB' }]
+      }
+    });
+  </script>
+  <script>
+    const ctx = document.getElementById('wave2d').getContext('2d');
+    ctx.fillStyle = '#0F172A';
+    ctx.fillRect(0, 0, 480, 180);
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillText('Frame ' + frame, 16, 28);
+  </script>
+</body></html>"##;
+        let rdoc = html_to_rdoc_at_frame(html, 500.0);
+        assert!(rdoc.contains(":::chartjs\n"));
+        assert!(rdoc.contains("caption: Quarterly Revenue"));
+        assert!(rdoc.contains("labels: ['Q1', 'Q2', 'Q3', 'Q4']"));
+        assert!(rdoc.contains(":::canvas\n"));
+        assert!(rdoc.contains("frame: 500\n"));
+        assert!(rdoc.contains("caption: Signal Wave"));
+        assert!(rdoc.contains("ctx.fillRect(0, 0, 480, 180);"));
+        assert!(rdoc.contains(":::3d\n"));
+        assert!(rdoc.contains("scene: torus\n"));
+        assert!(rdoc.contains("title: Flux Torus\n"));
+        assert!(rdoc.contains("palette: cobalt\n"));
+        assert!(rdoc.contains("yaw: 45\n"));
+        assert!(rdoc.contains("pitch: 25\n"));
+
+        // Verify full end-to-end compilation through img_embed!
+        let (rewritten, assets) = crate::img_embed::extract_rich_content_at_frame(&rdoc, None, None, None, None, 500.0);
+        assert_eq!(assets.slots.len(), 3);
+        assert!(rewritten.contains(":::media\nid: 0\n"));
+        assert!(rewritten.contains(":::media\nid: 1\n"));
+        assert!(rewritten.contains(":::media\nid: 2\n"));
+    }
+
+    #[test]
+    fn compiles_application_chart_json_and_webgl_script_detection() {
+        let html = r##"<!DOCTYPE html>
+<html><body>
+  <canvas id="donut1" width="400" height="220"></canvas>
+  <canvas id="mesh1" width="440" height="240"></canvas>
+  <script type="application/chart+json" data-for="donut1">
+    { "type": "doughnut", "data": { "labels": ["A", "B"], "datasets": [{ "data": [60, 40] }] } }
+  </script>
+  <script>
+    const gl = document.getElementById('mesh1').getContext('webgl');
+    const geo = new THREE.IcosahedronGeometry(1, 0);
+  </script>
+</body></html>"##;
+        let rdoc = html_to_rdoc_at_frame(html, 250.0);
+        assert!(rdoc.contains(":::chartjs\n"));
+        assert!(rdoc.contains("\"doughnut\""));
+        assert!(rdoc.contains(":::3d\n"));
+        assert!(rdoc.contains("scene: icosahedron\n"));
+    }
+
+    #[test]
+    fn evaluates_css_keyframes_at_frame_0_vs_frame_500() {
+        let html = r##"<!DOCTYPE html>
+<html><head><style>
+@keyframes fadeIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@keyframes statusShift {
+  from { background: #EF4444; }
+  to { background: #10B981; }
+}
+.delayed-banner {
+  animation: fadeIn 1000ms ease-out 600ms forwards;
+}
+.status-box {
+  animation: statusShift 1000ms linear;
+}
+</style></head><body>
+  <div class="delayed-banner">Revealed After Delay</div>
+  <div class="status-box callout">Pipeline Status</div>
+</body></html>"##;
+        // At frame_ms = 0.0 -> settles to final visible state (progress = 1.0)
+        let rdoc_static = html_to_rdoc_at_frame(html, 0.0);
+        assert!(rdoc_static.contains("Revealed After Delay"));
+        assert!(rdoc_static.contains(":::callout success\nPipeline Status"));
+
+        // At frame_ms = 500.0 -> delayed-banner has delay=600ms so progress=0.0 -> opacity=0 -> skipped!
+        // Meanwhile status-box at progress=0.5 steps to end color (#10B981 -> success), while at 200ms it is #EF4444 -> warn!
+        let rdoc_500 = html_to_rdoc_at_frame(html, 500.0);
+        assert!(!rdoc_500.contains("Revealed After Delay"));
+        assert!(rdoc_500.contains(":::callout success\nPipeline Status"));
+
+        let rdoc_200 = html_to_rdoc_at_frame(html, 200.0);
+        assert!(!rdoc_200.contains("Revealed After Delay"));
+        assert!(rdoc_200.contains(":::callout warn\nPipeline Status"));
     }
 }

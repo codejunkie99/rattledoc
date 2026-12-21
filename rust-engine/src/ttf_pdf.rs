@@ -1140,6 +1140,137 @@ impl FontBundle {
         }
     }
 
+    /// Measures exact rendered width (in PDF points) of `text` using the active TrueType font metrics
+    /// and HarfBuzz shaping (matching `emit_unicode_text` 1:1 for pixel-accurate alignment).
+    fn measure_unicode_text_pt(
+        &self,
+        faces: &[Option<RbFace<'_>>],
+        font: FontId,
+        font_pt: f64,
+        text: &str,
+    ) -> f64 {
+        if text.is_empty() || font_pt <= 0.0 {
+            return 0.0;
+        }
+        let primary = if matches!(font, FontId::SansBold) { 1usize } else { 0usize };
+        let has_rtl = text.chars().any(is_rtl_codepoint);
+        let bidi_runs: Vec<(std::ops::Range<usize>, bool)> = if has_rtl {
+            let bidi = BidiInfo::new(text, None);
+            let mut runs = Vec::new();
+            for para in &bidi.paragraphs {
+                let (_, vruns) = bidi.visual_runs(para, para.range.clone());
+                for r in vruns {
+                    let is_r = bidi.levels[r.start].is_rtl();
+                    runs.push((r, is_r));
+                }
+            }
+            if runs.is_empty() {
+                vec![(0..text.len(), false)]
+            } else {
+                runs
+            }
+        } else {
+            vec![(0..text.len(), false)]
+        };
+
+        let mut total_w = 0.0_f64;
+        for (range, is_rtl) in bidi_runs {
+            let run_str = &text[range];
+            if run_str.is_empty() {
+                continue;
+            }
+            for (slot_idx, sub_str) in self.segment_by_font(run_str, primary) {
+                let font_arc = &self.slots[slot_idx];
+                let upem = font_arc.units_per_em as f64;
+                let scale = font_pt / upem;
+                if let Some(ref face) = faces[slot_idx] {
+                    let mut ubuf = UnicodeBuffer::new();
+                    ubuf.push_str(sub_str);
+                    ubuf.set_direction(if is_rtl {
+                        Direction::RightToLeft
+                    } else {
+                        Direction::LeftToRight
+                    });
+                    let gbuf = rustybuzz::shape(face, &[], ubuf);
+                    for pos in gbuf.glyph_positions() {
+                        total_w += (pos.x_advance as f64) * scale;
+                    }
+                } else {
+                    for ch in sub_str.chars() {
+                        let gid = font_arc.glyph_id(ch as u32);
+                        total_w += (font_arc.width_1000(gid) as f64) * font_pt / 1000.0;
+                    }
+                }
+            }
+        }
+        total_w
+    }
+
+    /// Collects all characters and shaped glyphs from every `VectorSvg.labels` entry across all
+    /// `MediaSlotAsset::Svg` slots in `assets.slots` into the TrueType subsetter's `used` glyph maps.
+    fn collect_svg_label_chars(&mut self, faces: &[Option<RbFace<'_>>], assets: &RichDocAssets) {
+        for slot in &assets.slots {
+            if let MediaSlotAsset::Svg(svg) = slot {
+                for lbl in &svg.labels {
+                    if lbl.text.is_empty() {
+                        continue;
+                    }
+                    let primary = if lbl.bold { 1usize } else { 0usize };
+                    let has_rtl = lbl.text.chars().any(is_rtl_codepoint);
+                    for (slot_idx, sub_str) in self.segment_by_font(&lbl.text, primary) {
+                        let font_arc = &self.slots[slot_idx];
+                        for ch in sub_str.chars() {
+                            let gid = font_arc.glyph_id(ch as u32);
+                            self.used[slot_idx]
+                                .entry(gid)
+                                .or_insert_with(|| ch.to_string());
+                        }
+                        if let Some(ref face) = faces[slot_idx] {
+                            let mut ubuf = UnicodeBuffer::new();
+                            ubuf.push_str(sub_str);
+                            ubuf.set_direction(if has_rtl {
+                                Direction::RightToLeft
+                            } else {
+                                Direction::LeftToRight
+                            });
+                            let gbuf = rustybuzz::shape(face, &[], ubuf);
+                            let infos = gbuf.glyph_infos();
+                            let mut cluster_starts: Vec<usize> =
+                                infos.iter().map(|i| i.cluster as usize).collect();
+                            cluster_starts.sort_unstable();
+                            cluster_starts.dedup();
+                            for gi in infos {
+                                let gid = gi.glyph_id as u16;
+                                let cl_start = (gi.cluster as usize).min(sub_str.len());
+                                let cl_end = match cluster_starts.binary_search(&cl_start) {
+                                    Ok(idx) if idx + 1 < cluster_starts.len() => {
+                                        cluster_starts[idx + 1].min(sub_str.len())
+                                    }
+                                    _ => sub_str.len(),
+                                };
+                                let cl_text = if cl_start < cl_end
+                                    && sub_str.is_char_boundary(cl_start)
+                                    && sub_str.is_char_boundary(cl_end)
+                                {
+                                    &sub_str[cl_start..cl_end]
+                                } else {
+                                    ""
+                                };
+                                if !cl_text.is_empty() {
+                                    self.used[slot_idx]
+                                        .entry(gid)
+                                        .or_insert_with(|| cl_text.to_string());
+                                } else {
+                                    self.used[slot_idx].entry(gid).or_default();
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     fn emit_watermark(&mut self, faces: &[Option<RbFace<'_>>], out: &mut Vec<u8>, page_w: u32, page_h: u32, text: &str) {
         let trimmed = text.trim();
         if trimmed.is_empty() {
@@ -1423,6 +1554,7 @@ pub fn emit_rich_pdf(dl: &DisplayList, assets: &RichDocAssets, doc_watermark: Op
         .iter()
         .map(|f| RbFace::from_slice(f.raw_bytes.as_slice(), f.face_index))
         .collect();
+    fonts.collect_svg_label_chars(&faces, assets);
     let watermark = assets
         .watermark
         .as_deref()
@@ -1654,6 +1786,43 @@ pub fn emit_rich_pdf(dl: &DisplayList, assets: &RichDocAssets, doc_watermark: Op
                                 }
                                 MediaSlotAsset::Svg(svg) => {
                                     svg.emit_pdf(&mut st, ph, x, y, w, h);
+                                    if !svg.labels.is_empty() {
+                                        let (scale, ox_pt, oy_top_pt) = svg.compute_fit_transform(x, y, w, h);
+                                        for lbl in &svg.labels {
+                                            if lbl.text.is_empty() {
+                                                continue;
+                                            }
+                                            let px_pt = ox_pt + (lbl.x - svg.vb_x) * scale;
+                                            let py_pt = oy_top_pt + (lbl.y - svg.vb_y) * scale;
+                                            let font_pt = (lbl.size_pt * scale).max(5.5);
+                                            let fid = if lbl.bold { FontId::SansBold } else { FontId::Sans };
+                                            let text_w_pt = fonts.measure_unicode_text_pt(&faces, fid, font_pt, &lbl.text);
+                                            let aligned_x_pt = match lbl.align {
+                                                1 => px_pt - text_w_pt * 0.5,
+                                                2 => px_pt - text_w_pt,
+                                                _ => px_pt,
+                                            };
+                                            let gx_cpt = (aligned_x_pt.max(0.0) * 100.0).round() as u32;
+                                            let gy_cpt = (py_pt.max(0.0) * 100.0).round() as u32;
+                                            let sz_cpt = (font_pt * 100.0).round() as u32;
+                                            let color = Rgb {
+                                                r: lbl.rgb.0,
+                                                g: lbl.rgb.1,
+                                                b: lbl.rgb.2,
+                                            };
+                                            fonts.emit_unicode_text(
+                                                &faces,
+                                                &mut st,
+                                                ph,
+                                                gx_cpt,
+                                                gy_cpt,
+                                                fid,
+                                                sz_cpt,
+                                                color,
+                                                lbl.text.as_bytes(),
+                                            );
+                                        }
+                                    }
                                 }
                                 MediaSlotAsset::Math(math) => {
                                     // Subtle equation framing + crisp vector fraction/sqrt/matrix rules + TrueType glyphs
@@ -2143,3 +2312,268 @@ pub fn emit_rich_pdf(dl: &DisplayList, assets: &RichDocAssets, doc_watermark: Op
 
     pdf
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::deflate::zlib_decompress;
+    use crate::svg_embed::{parse_svg, VectorLabel, VectorSvg};
+
+    fn extract_flate_streams(pdf: &[u8]) -> Vec<Vec<u8>> {
+        let mut out = Vec::new();
+        let needle = b"stream\n";
+        let end_needle = b"\nendstream";
+        let mut pos = 0usize;
+        while let Some(rel) = pdf[pos..].windows(needle.len()).position(|w| w == needle) {
+            let s_start = pos + rel + needle.len();
+            let Some(e_rel) = pdf[s_start..].windows(end_needle.len()).position(|w| w == end_needle) else {
+                break;
+            };
+            let raw = &pdf[s_start..s_start + e_rel];
+            if let Some(dec) = zlib_decompress(raw) {
+                out.push(dec);
+            }
+            pos = s_start + e_rel + end_needle.len();
+        }
+        out
+    }
+
+    fn parse_bfchar_map(cmap_text: &str) -> HashMap<u16, String> {
+        let mut map = HashMap::new();
+        for line in cmap_text.lines() {
+            let t = line.trim();
+            if !t.starts_with('<') {
+                continue;
+            }
+            let Some(gt1) = t.find('>') else { continue };
+            let gid_hex = &t[1..gt1];
+            let rest = t[gt1 + 1..].trim();
+            if !rest.starts_with('<') || !rest.ends_with('>') {
+                continue;
+            }
+            let uni_hex = &rest[1..rest.len() - 1];
+            if let Ok(gid) = u16::from_str_radix(gid_hex, 16) {
+                let mut units = Vec::new();
+                let mut k = 0usize;
+                while k + 4 <= uni_hex.len() {
+                    if let Ok(u) = u16::from_str_radix(&uni_hex[k..k + 4], 16) {
+                        units.push(u);
+                    }
+                    k += 4;
+                }
+                if let Ok(s) = String::from_utf16(&units) {
+                    map.insert(gid, s);
+                }
+            }
+        }
+        map
+    }
+
+    fn decode_content_stream_text(content: &str, cmaps: &[HashMap<u16, String>]) -> String {
+        // Combine all CMaps per-font or decode each TJ/Tj hex token against available CMaps
+        let mut decoded = String::new();
+        let mut active_cmap_idx = 0usize;
+        for line in content.lines() {
+            let t = line.trim();
+            if t.starts_with("/F1 ") && t.ends_with(" Tf") {
+                active_cmap_idx = 0;
+            } else if t.starts_with("/F2 ") && t.ends_with(" Tf") {
+                active_cmap_idx = 1.min(cmaps.len().saturating_sub(1));
+            }
+            if t.contains("TJ") || t.contains("Tj") {
+                let bytes = t.as_bytes();
+                let mut i = 0usize;
+                while i < bytes.len() {
+                    if bytes[i] == b'<' {
+                        if let Some(gt_rel) = t[i + 1..].find('>') {
+                            let hex = &t[i + 1..i + 1 + gt_rel];
+                            let mut k = 0usize;
+                            while k + 4 <= hex.len() {
+                                if let Ok(gid) = u16::from_str_radix(&hex[k..k + 4], 16) {
+                                    if let Some(s) = cmaps
+                                        .get(active_cmap_idx)
+                                        .and_then(|m| m.get(&gid))
+                                        .or_else(|| cmaps.iter().find_map(|m| m.get(&gid)))
+                                    {
+                                        decoded.push_str(s);
+                                    }
+                                }
+                                k += 4;
+                            }
+                            i += gt_rel + 2;
+                            continue;
+                        }
+                    }
+                    i += 1;
+                }
+                decoded.push('\n');
+            }
+        }
+        decoded
+    }
+
+    #[test]
+    fn renders_pdf_with_vector_svg_unicode_labels() {
+        let xml = r##"<svg viewBox="0 0 400 200" xmlns="http://www.w3.org/2000/svg">
+            <rect x="0" y="0" width="400" height="200" fill="#F8FAFC"/>
+            <text x="200" y="32" font-size="16" font-weight="bold" text-anchor="middle" fill="#0F172A">$1.4M</text>
+            <g transform="translate(20, 60)">
+                <text x="360" y="40" font-size="12" text-anchor="end" fill="#2563EB">98.4%</text>
+            </g>
+            <text x="20" y="150" font-size="12" fill="#10B981">α/β • ₹420 • €99 • 36° • π</text>
+        </svg>"##;
+        let svg = parse_svg(xml).expect("svg must parse");
+        assert_eq!(svg.labels.len(), 3);
+
+        let mut page = PageScene::new(A4_WIDTH_CPT, A4_HEIGHT_CPT, Rgb::WHITE);
+        page.ops.push(DisplayOp::MediaBox {
+            x: 5000,
+            y: 10000,
+            w: 40000,
+            h: 20000,
+            slot_id: 0,
+        });
+        let mut dl = DisplayList::new();
+        dl.pages.push(page);
+
+        let mut assets = RichDocAssets::default();
+        assets.slots.push(MediaSlotAsset::Svg(svg));
+
+        let pdf = emit_rich_pdf(&dl, &assets, None);
+        assert!(pdf.starts_with(b"%PDF-1.4\n"), "valid PDF header required");
+        assert!(pdf.ends_with(b"%%EOF\n"), "valid PDF EOF required");
+        let pdf_lossy = String::from_utf8_lossy(&pdf);
+        assert!(pdf_lossy.contains("/Subtype /Type0"), "Type0 TrueType font required");
+        assert!(pdf_lossy.contains("/CIDFontType2"), "TrueType CIDFont required");
+        assert!(pdf_lossy.contains("/F1 "), "Regular Inter TrueType font must be embedded");
+        assert!(pdf_lossy.contains("/F2 "), "Bold Inter TrueType font must be embedded");
+
+        // Decompress all streams and separate ToUnicode CMaps from page content stream
+        let streams = extract_flate_streams(&pdf);
+        let mut cmaps: Vec<HashMap<u16, String>> = Vec::new();
+        let mut page_content = String::new();
+        for st in &streams {
+            if let Ok(txt) = std::str::from_utf8(st) {
+                if txt.contains("begincmap") {
+                    cmaps.push(parse_bfchar_map(txt));
+                } else if txt.contains("re W n") && txt.contains("BT ") {
+                    page_content = txt.to_string();
+                }
+            }
+        }
+        assert!(cmaps.len() >= 2, "expected Regular + Bold ToUnicode CMaps, got {}", cmaps.len());
+        assert!(!page_content.is_empty(), "expected decompressed page content stream with SVG + text");
+
+        // Verify every Unicode label character is mapped in the embedded ToUnicode CMaps
+        let all_mapped: String = cmaps
+            .iter()
+            .flat_map(|m| m.values().map(|s| s.as_str()))
+            .collect();
+        for ch in "$1.4M98.4%α/β₹€°π".chars() {
+            assert!(
+                all_mapped.contains(ch),
+                "expected Unicode char '{ch}' in subsetted font ToUnicode CMaps (mapped: {all_mapped:?})"
+            );
+        }
+
+        // Verify the rendered page content stream decodes to our exact label strings
+        let decoded_text = decode_content_stream_text(&page_content, &cmaps);
+        assert!(decoded_text.contains("$1.4M"), "missing '$1.4M' in decoded PDF text:\n{decoded_text}");
+        assert!(decoded_text.contains("98.4%"), "missing '98.4%' in decoded PDF text:\n{decoded_text}");
+        assert!(decoded_text.contains("α/β"), "missing 'α/β' in decoded PDF text:\n{decoded_text}");
+        assert!(decoded_text.contains("₹420"), "missing '₹420' in decoded PDF text:\n{decoded_text}");
+        assert!(decoded_text.contains("€99"), "missing '€99' in decoded PDF text:\n{decoded_text}");
+        assert!(decoded_text.contains("36°"), "missing '36°' in decoded PDF text:\n{decoded_text}");
+        assert!(decoded_text.contains('π'), "missing 'π' in decoded PDF text:\n{decoded_text}");
+
+        // Verify exact RGB colors emitted for labels (#0F172A, #2563EB, #10B981)
+        assert!(page_content.contains("0.059 0.090 0.165 rg"), "missing #0F172A label color");
+        assert!(page_content.contains("0.145 0.388 0.922 rg"), "missing #2563EB label color");
+        assert!(page_content.contains("0.063 0.725 0.506 rg"), "missing #10B981 label color");
+    }
+
+    #[test]
+    fn vector_svg_label_alignment_shifts_x_by_measured_ttf_width() {
+        let svg = VectorSvg {
+            vb_x: 0.0,
+            vb_y: 0.0,
+            vb_w: 400.0,
+            vb_h: 200.0,
+            pdf_ops: "0 0 400 200 re f\n".to_string(),
+            labels: vec![
+                VectorLabel {
+                    x: 200.0,
+                    y: 50.0,
+                    text: "$1.4M".to_string(),
+                    size_pt: 14.0,
+                    bold: false,
+                    align: 0,
+                    rgb: (15, 23, 42),
+                },
+                VectorLabel {
+                    x: 200.0,
+                    y: 90.0,
+                    text: "$1.4M".to_string(),
+                    size_pt: 14.0,
+                    bold: false,
+                    align: 1,
+                    rgb: (15, 23, 42),
+                },
+                VectorLabel {
+                    x: 200.0,
+                    y: 130.0,
+                    text: "$1.4M".to_string(),
+                    size_pt: 14.0,
+                    bold: false,
+                    align: 2,
+                    rgb: (15, 23, 42),
+                },
+            ],
+        };
+
+        let mut page = PageScene::new(A4_WIDTH_CPT, A4_HEIGHT_CPT, Rgb::WHITE);
+        page.ops.push(DisplayOp::MediaBox {
+            x: 5000,
+            y: 10000,
+            w: 40000,
+            h: 20000,
+            slot_id: 0,
+        });
+        let mut dl = DisplayList::new();
+        dl.pages.push(page);
+        let mut assets = RichDocAssets::default();
+        assets.slots.push(MediaSlotAsset::Svg(svg));
+
+        let pdf = emit_rich_pdf(&dl, &assets, None);
+        let streams = extract_flate_streams(&pdf);
+        let page_content = streams
+            .iter()
+            .filter_map(|s| std::str::from_utf8(s).ok())
+            .find(|t| t.contains("re W n") && t.contains("Tm"))
+            .expect("page content stream must exist");
+
+        // Extract the three `1 0 0 1 <x> <y> Tm` x-positions
+        let xs: Vec<f64> = page_content
+            .lines()
+            .filter_map(|l| {
+                let parts: Vec<&str> = l.split_whitespace().collect();
+                if parts.len() >= 7 && parts[0] == "1" && parts[1] == "0" && parts[6] == "Tm" {
+                    parts[4].parse::<f64>().ok()
+                } else {
+                    None
+                }
+            })
+            .collect();
+        assert_eq!(xs.len(), 3, "expected 3 aligned text matrices, got {xs:?}");
+        // Left-aligned starts at ox_pt + 200 = 250.0; center is 250 - w/2; right is 250 - w
+        assert!((xs[0] - 250.0).abs() < 0.05, "left x should be ~250.0, got {}", xs[0]);
+        let half_w = xs[0] - xs[1];
+        let full_w = xs[0] - xs[2];
+        assert!(half_w > 10.0, "center alignment should shift left by >10pt, got {half_w}");
+        assert!(
+            (full_w - 2.0 * half_w).abs() < 0.15,
+            "right shift ({full_w}) should be 2x center shift ({half_w})"
+        );
+    }
+}
+

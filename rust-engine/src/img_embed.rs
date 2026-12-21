@@ -424,12 +424,31 @@ fn emit_media_directive(out: &mut String, id: usize, w_pt: u32, h_pt: u32, align
     out.push_str(":::\n");
 }
 
+fn fit_vector_dims(w: f64, h: f64) -> (u32, u32) {
+    let cw = w.max(16.0);
+    let ch = h.max(16.0);
+    let w_pt = (cw.round() as u32).clamp(80, 480);
+    let h_pt = ((w_pt as f64 * ch / cw).round() as u32).clamp(40, 380);
+    (w_pt, h_pt)
+}
+
 pub fn extract_rich_content(
     rdoc: &str,
     base_dir: Option<&Path>,
     override_font: Option<&str>,
     override_watermark: Option<&str>,
     logo_base64: Option<&str>,
+) -> (String, RichDocAssets) {
+    extract_rich_content_at_frame(rdoc, base_dir, override_font, override_watermark, logo_base64, 0.0)
+}
+
+pub fn extract_rich_content_at_frame(
+    rdoc: &str,
+    base_dir: Option<&Path>,
+    override_font: Option<&str>,
+    override_watermark: Option<&str>,
+    logo_base64: Option<&str>,
+    frame_ms: f64,
 ) -> (String, RichDocAssets) {
     let mut assets = RichDocAssets::default();
     if let Some(f) = override_font.filter(|s| !s.trim().is_empty()) {
@@ -564,6 +583,228 @@ pub fn extract_rich_content(
                 assets.slots.push(MediaSlotAsset::Svg(svg));
                 emit_media_directive(&mut out, slot_id, w_pt, h_pt, &align, &caption);
             }
+            continue;
+        }
+
+        if trimmed.eq_ignore_ascii_case(":::canvas") || trimmed.to_ascii_lowercase().starts_with(":::canvas ") {
+            let mut w = 480.0_f64;
+            let mut h = 220.0_f64;
+            let mut block_frame: Option<f64> = None;
+            let mut align = "center".to_string();
+            let mut caption = String::new();
+            let mut script_buf = String::new();
+            i += 1;
+            while i < lines.len() {
+                let lt = lines[i].trim();
+                if lt == ":::" {
+                    i += 1;
+                    break;
+                }
+                if lt.starts_with(":::") {
+                    break;
+                }
+                if script_buf.is_empty() {
+                    if lt.is_empty() {
+                        i += 1;
+                        continue;
+                    }
+                    if let Some((k, v)) = lt.split_once(':') {
+                        let kl = k.trim().to_ascii_lowercase();
+                        let val = v.trim();
+                        match kl.as_str() {
+                            "width" => {
+                                if let Ok(n) = val.trim_end_matches("px").trim_end_matches("pt").trim().parse::<f64>() {
+                                    w = n.clamp(32.0, 2400.0);
+                                }
+                                i += 1;
+                                continue;
+                            }
+                            "height" => {
+                                if let Ok(n) = val.trim_end_matches("px").trim_end_matches("pt").trim().parse::<f64>() {
+                                    h = n.clamp(32.0, 2400.0);
+                                }
+                                i += 1;
+                                continue;
+                            }
+                            "frame" | "frame_ms" => {
+                                if let Ok(ms) = val.trim_end_matches("ms").trim().parse::<f64>() {
+                                    block_frame = Some(ms);
+                                }
+                                i += 1;
+                                continue;
+                            }
+                            "align" => {
+                                let al = val.to_ascii_lowercase();
+                                if al == "left" || al == "right" || al == "center" {
+                                    align = al;
+                                }
+                                i += 1;
+                                continue;
+                            }
+                            "caption" => {
+                                caption = val.to_string();
+                                i += 1;
+                                continue;
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+                script_buf.push_str(lines[i]);
+                script_buf.push('\n');
+                i += 1;
+            }
+            if !script_buf.trim().is_empty() {
+                let effective_frame = block_frame.unwrap_or(frame_ms);
+                let svg = crate::canvas_2d::eval_canvas_js(w, h, &script_buf, effective_frame);
+                let (w_pt, h_pt) = fit_vector_dims(w, h);
+                let slot_id = assets.slots.len();
+                assets.slots.push(MediaSlotAsset::Svg(svg));
+                emit_media_directive(&mut out, slot_id, w_pt, h_pt, &align, &caption);
+            }
+            continue;
+        }
+
+        if trimmed.eq_ignore_ascii_case(":::chartjs") || trimmed.to_ascii_lowercase().starts_with(":::chartjs ") {
+            let mut w = 480.0_f64;
+            let mut h = 220.0_f64;
+            let mut align = "center".to_string();
+            let mut caption = String::new();
+            let mut cfg_buf = String::new();
+            i += 1;
+            while i < lines.len() {
+                let lt = lines[i].trim();
+                if lt == ":::" {
+                    i += 1;
+                    break;
+                }
+                if lt.starts_with(":::") {
+                    break;
+                }
+                if cfg_buf.is_empty() && !lt.starts_with('{') {
+                    if lt.is_empty() {
+                        i += 1;
+                        continue;
+                    }
+                    if let Some((k, v)) = lt.split_once(':') {
+                        let kl = k.trim().to_ascii_lowercase();
+                        let val = v.trim();
+                        match kl.as_str() {
+                            "width" => {
+                                if let Ok(n) = val.trim_end_matches("px").trim_end_matches("pt").trim().parse::<f64>() {
+                                    w = n.clamp(32.0, 2400.0);
+                                }
+                                i += 1;
+                                continue;
+                            }
+                            "height" => {
+                                if let Ok(n) = val.trim_end_matches("px").trim_end_matches("pt").trim().parse::<f64>() {
+                                    h = n.clamp(32.0, 2400.0);
+                                }
+                                i += 1;
+                                continue;
+                            }
+                            "align" => {
+                                let al = val.to_ascii_lowercase();
+                                if al == "left" || al == "right" || al == "center" {
+                                    align = al;
+                                }
+                                i += 1;
+                                continue;
+                            }
+                            "caption" => {
+                                caption = val.to_string();
+                                i += 1;
+                                continue;
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+                cfg_buf.push_str(lines[i]);
+                cfg_buf.push('\n');
+                i += 1;
+            }
+            if let Some(svg) = crate::canvas_2d::compile_chartjs(w, h, &cfg_buf) {
+                let (w_pt, h_pt) = fit_vector_dims(w, h);
+                let slot_id = assets.slots.len();
+                assets.slots.push(MediaSlotAsset::Svg(svg));
+                emit_media_directive(&mut out, slot_id, w_pt, h_pt, &align, &caption);
+            } else {
+                eprintln!("rattledoc warning: failed to compile :::chartjs config block");
+            }
+            continue;
+        }
+
+        if trimmed.eq_ignore_ascii_case(":::3d")
+            || trimmed.to_ascii_lowercase().starts_with(":::3d ")
+            || trimmed.eq_ignore_ascii_case(":::webgl")
+            || trimmed.to_ascii_lowercase().starts_with(":::webgl ")
+        {
+            let mut w = 460.0_f64;
+            let mut h = 240.0_f64;
+            let mut block_frame: Option<f64> = None;
+            let mut align = "center".to_string();
+            let mut caption = String::new();
+            let mut body_buf = String::new();
+            let inline_arg = trimmed
+                .split_once(' ')
+                .map(|(_, rest)| rest.trim())
+                .unwrap_or("");
+            if !inline_arg.is_empty() {
+                body_buf.push_str(&format!("scene: {inline_arg}\n"));
+            }
+            i += 1;
+            while i < lines.len() {
+                let lt = lines[i].trim();
+                if lt == ":::" {
+                    i += 1;
+                    break;
+                }
+                if lt.starts_with(":::") {
+                    break;
+                }
+                if let Some((k, v)) = lt.split_once(':') {
+                    let kl = k.trim().to_ascii_lowercase();
+                    let val = v.trim();
+                    match kl.as_str() {
+                        "width" => {
+                            if let Ok(n) = val.trim_end_matches("px").trim_end_matches("pt").trim().parse::<f64>() {
+                                w = n.clamp(32.0, 2400.0);
+                            }
+                        }
+                        "height" => {
+                            if let Ok(n) = val.trim_end_matches("px").trim_end_matches("pt").trim().parse::<f64>() {
+                                h = n.clamp(32.0, 2400.0);
+                            }
+                        }
+                        "frame" | "frame_ms" => {
+                            if let Ok(ms) = val.trim_end_matches("ms").trim().parse::<f64>() {
+                                block_frame = Some(ms);
+                            }
+                        }
+                        "align" => {
+                            let al = val.to_ascii_lowercase();
+                            if al == "left" || al == "right" || al == "center" {
+                                align = al;
+                            }
+                        }
+                        "caption" => {
+                            caption = val.to_string();
+                        }
+                        _ => {}
+                    }
+                }
+                body_buf.push_str(lines[i]);
+                body_buf.push('\n');
+                i += 1;
+            }
+            let effective_frame = block_frame.unwrap_or(frame_ms);
+            let svg = crate::canvas_2d::compile_3d_scene(w, h, &body_buf, effective_frame);
+            let (w_pt, h_pt) = fit_vector_dims(w, h);
+            let slot_id = assets.slots.len();
+            assets.slots.push(MediaSlotAsset::Svg(svg));
+            emit_media_directive(&mut out, slot_id, w_pt, h_pt, &align, &caption);
             continue;
         }
 
@@ -775,4 +1016,117 @@ pub fn extract_rich_content(
     }
 
     (out, assets)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn extracts_canvas_chartjs_3d_and_webgl_blocks_at_frame() {
+        let rdoc = r#"---
+title: Vector Graphics Test
+---
+
+:::canvas
+width: 640
+height: 320
+caption: Live Harmonic Wave
+ctx.fillStyle = '#0B0E14';
+ctx.fillRect(0, 0, width, height);
+ctx.fillStyle = '#FFFFFF';
+ctx.fillText('t=' + frame, 20, 30);
+:::
+
+:::chartjs
+width: 500
+height: 250
+caption: Revenue Mix
+{
+  type: 'line',
+  data: {
+    labels: ['Q1', 'Q2', 'Q3', 'Q4'],
+    datasets: [{ label: 'ARR', data: [100, 180, 290, 420], borderColor: '#2563EB' }]
+  }
+}
+:::
+
+:::3d
+width: 480
+height: 240
+scene: surface
+title: Volatility Surface
+caption: Shaded 3D Mesh
+:::
+
+:::webgl
+width: 400
+height: 200
+frame: 1200
+scene: torus
+title: Torus Override
+:::
+"#;
+
+        let (out_500, assets_500) = extract_rich_content_at_frame(rdoc, None, None, None, None, 500.0);
+        assert_eq!(assets_500.slots.len(), 4);
+
+        // Slot 0: :::canvas (640x320 -> 480x240 exact 2:1 aspect ratio, uses frame_ms=500)
+        assert!(out_500.contains(":::media\nid: 0\nwidth: 480\nheight: 240\nalign: center\ncaption: Live Harmonic Wave\n:::"));
+        match &assets_500.slots[0] {
+            MediaSlotAsset::Svg(svg) => {
+                assert_eq!(svg.vb_w, 640.0);
+                assert_eq!(svg.vb_h, 320.0);
+                assert!(svg.labels.iter().any(|l| l.text == "t=500"));
+            }
+            _ => panic!("expected Svg asset for :::canvas"),
+        }
+
+        // Slot 1: :::chartjs
+        assert!(out_500.contains(":::media\nid: 1\nwidth: 480\nheight: 240\nalign: center\ncaption: Revenue Mix\n:::"));
+        match &assets_500.slots[1] {
+            MediaSlotAsset::Svg(svg) => {
+                assert!(svg.labels.iter().any(|l| l.text == "Q4"));
+                assert!(svg.pdf_ops.contains("S Q\n"));
+            }
+            _ => panic!("expected Svg asset for :::chartjs"),
+        }
+
+        // Slot 2: :::3d uses frame_ms=500
+        let yaw_500 = match &assets_500.slots[2] {
+            MediaSlotAsset::Svg(svg) => {
+                assert!(svg.labels.iter().any(|l| l.text == "Volatility Surface"));
+                svg.labels.last().map(|l| l.text.clone()).unwrap_or_default()
+            }
+            _ => panic!("expected Svg asset for :::3d"),
+        };
+
+        // Slot 3: :::webgl overrides frame_ms with block frame: 1200
+        let yaw_webgl_override = match &assets_500.slots[3] {
+            MediaSlotAsset::Svg(svg) => {
+                assert!(svg.labels.iter().any(|l| l.text == "Torus Override"));
+                svg.labels.last().map(|l| l.text.clone()).unwrap_or_default()
+            }
+            _ => panic!("expected Svg asset for :::webgl"),
+        };
+
+        // Compare with frame_ms = 0 via extract_rich_content delegation
+        let (_, assets_0) = extract_rich_content(rdoc, None, None, None, None);
+        assert_eq!(assets_0.slots.len(), 4);
+        match &assets_0.slots[0] {
+            MediaSlotAsset::Svg(svg) => assert!(svg.labels.iter().any(|l| l.text == "t=0")),
+            _ => panic!("expected Svg asset for :::canvas at frame 0"),
+        }
+        let yaw_0 = match &assets_0.slots[2] {
+            MediaSlotAsset::Svg(svg) => svg.labels.last().map(|l| l.text.clone()).unwrap_or_default(),
+            _ => panic!("expected Svg asset for :::3d at frame 0"),
+        };
+        assert_ne!(yaw_0, yaw_500, "3D scene should rotate deterministically with frame_ms");
+
+        let yaw_webgl_at_0 = match &assets_0.slots[3] {
+            MediaSlotAsset::Svg(svg) => svg.labels.last().map(|l| l.text.clone()).unwrap_or_default(),
+            _ => panic!("expected Svg asset for :::webgl at frame 0"),
+        };
+        assert_eq!(yaw_webgl_override, yaw_webgl_at_0, "block-level frame: should override global frame_ms");
+    }
 }

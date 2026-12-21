@@ -15,13 +15,13 @@ use std::path::Path;
 use std::process::Command;
 
 const SERVER_NAME: &str = "rattledoc";
-const SERVER_VERSION: &str = "2.5.0";
+const SERVER_VERSION: &str = "3.0.0";
 const PROTOCOL_VERSION: &str = "2024-11-05";
 
 const TOOLS_SCHEMA_JSON: &str = r#"[
   {
     "name": "list_templates",
-    "description": "List all 14 built-in universal RattleDoc templates (academic papers, whitepapers, NDAs/contracts, certificates, API docs, newsletters, pitch decks, reports, resumes, proposals, and invoices).",
+    "description": "List all 15 built-in universal RattleDoc templates (including Canvas/Chart.js/3D WebGL dashboard, academic papers, whitepapers, NDAs/contracts, certificates, API docs, newsletters, pitch decks, reports, resumes, proposals, and invoices).",
     "inputSchema": {
       "type": "object",
       "properties": {},
@@ -36,7 +36,7 @@ const TOOLS_SCHEMA_JSON: &str = r#"[
       "properties": {
         "template_id": {
           "type": "string",
-          "description": "Template ID: academic-paper, whitepaper, contract-nda, certificate, api-docs, newsletter, pitch-deck, board-report, proposal, investor-update, one-pager, tech-spec, resume, or invoice"
+          "description": "Template ID: canvas-3d-dashboard, academic-paper, whitepaper, contract-nda, certificate, api-docs, newsletter, pitch-deck, board-report, proposal, investor-update, one-pager, tech-spec, resume, or invoice"
         }
       },
       "required": ["template_id"]
@@ -44,11 +44,11 @@ const TOOLS_SCHEMA_JSON: &str = r#"[
   },
   {
     "name": "render_pdf",
-    "description": "Render .rdoc markup into a crisp TrueType Unicode PDF 1.4 (with native ₹/€/£/¥, custom .ttf web/non-Latin fonts, inline PNG/JPEG images, vector QR codes, and watermarks) in milliseconds with zero Chrome.",
+    "description": "Render .rdoc markup into a crisp TrueType Unicode PDF 1.4 with native HTML5 <canvas> 2D JS, Chart.js, :::3d WebGL shaded surfaces, CSS @keyframes --frame timestamp capture, custom .ttf web/non-Latin fonts, inline PNG/JPEG/SVG, vector QR codes, and watermarks in milliseconds with zero Chrome.",
     "inputSchema": {
       "type": "object",
       "properties": {
-        "rdoc": { "type": "string", "description": "Full .rdoc markup source" },
+        "rdoc": { "type": "string", "description": "Full .rdoc markup source (supports :::canvas, :::chartjs, :::3d/:::webgl, :::svg, :::math, :::chart, :::kpi, :::table)" },
         "template": { "type": "string", "description": "Optional built-in template ID if rdoc is omitted" },
         "output_path": { "type": "string", "description": "File path to write the generated .pdf (recommended)" },
         "theme": { "type": "string", "description": "Optional theme override: slate, ocean, forest, warm, dark" },
@@ -63,6 +63,8 @@ const TOOLS_SCHEMA_JSON: &str = r#"[
         "logo_base64": { "type": "string", "description": "Optional base64 PNG/JPEG logo for Page 1" },
         "base_dir": { "type": "string", "description": "Optional directory to resolve relative image paths in :::image or ![alt](path)" },
         "footer": { "type": "string", "description": "Optional page footer template" },
+        "frame_ms": { "type": "number", "description": "Optional timestamp in milliseconds for deterministic HTML5 <canvas>, :::3d rotation, and CSS @keyframes frame capture" },
+        "frame": { "type": "number", "description": "Alias for frame_ms (milliseconds)" },
         "preview": { "type": "boolean", "description": "If true, also return a rendered PNG image of Page 1 inline for visual verification" },
         "open_app": { "type": "boolean", "description": "If true on macOS, also open the generated PDF" }
       }
@@ -70,7 +72,7 @@ const TOOLS_SCHEMA_JSON: &str = r#"[
   },
   {
     "name": "render_slides",
-    "description": "Render a .rdoc slide deck into Retina Inter 4.1 PNG images, a .zip bundle, or a native PowerPoint/Google Slides .pptx file.",
+    "description": "Render a .rdoc slide deck (with native HTML5 <canvas>, Chart.js, :::3d WebGL surfaces & --frame timestamp capture) into Retina Inter 4.1 PNG images, a .zip bundle, or a native PowerPoint/Google Slides .pptx file.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -82,7 +84,9 @@ const TOOLS_SCHEMA_JSON: &str = r#"[
         "page": { "type": "string" },
         "accent": { "type": "string" },
         "watermark": { "type": "string" },
-        "base_dir": { "type": "string" }
+        "base_dir": { "type": "string" },
+        "frame_ms": { "type": "number", "description": "Optional timestamp in milliseconds for deterministic HTML5 <canvas>, :::3d rotation, and animation frame capture" },
+        "frame": { "type": "number", "description": "Alias for frame_ms (milliseconds)" }
       },
       "required": ["format", "output_path"]
     }
@@ -233,17 +237,19 @@ const TOOLS_SCHEMA_JSON: &str = r#"[
   },
   {
     "name": "render_html",
-    "description": "Compile an HTML5+CSS document (with optional {{mustache}} data JSON, @page headers/footers, flex/grid columns, repeating-header tables, inline vector <svg>, syntax-highlighted code, and HarfBuzz OpenType shaping) directly to a compact PDF in ~3 ms with zero Chrome.",
+    "description": "Compile an HTML5+CSS document with native HTML5 <canvas> 2D JS, Chart.js, :::3d WebGL surfaces, CSS @keyframes evaluated at frame_ms (--frame), {{mustache}} data JSON, @page headers/footers, flex/grid columns, repeating-header tables, inline vector <svg>, and HarfBuzz OpenType shaping directly to a compact PDF in ~3 ms with zero Chrome.",
     "inputSchema": {
       "type": "object",
       "properties": {
-        "html": { "type": "string", "description": "HTML+CSS document or fragment (supports {{var}}, {{#each}}, {{#if}}, @page, display:flex/grid, tables, inline <svg>, <img>)." },
+        "html": { "type": "string", "description": "HTML+CSS document or fragment (supports <canvas> 2D JS, Chart.js, data-mode=\"3d\" WebGL, CSS @keyframes, {{var}}, {{#each}}, {{#if}}, @page, display:flex/grid, tables, inline <svg>, <img>)." },
         "data": { "type": "object", "description": "Optional JSON context for {{mustache}} template interpolation." },
         "output_path": { "type": "string", "description": "Optional path to write the PDF; omit to return pdf_base64." },
         "font": { "type": "string", "description": "Optional font path or comma-separated fallback chain (.ttf, .ttc, .otf)." },
         "watermark": { "type": "string", "description": "Optional diagonal translucent watermark text." },
         "password": { "type": "string", "description": "Optional AES-128 user password to encrypt the PDF." },
         "base_dir": { "type": "string", "description": "Optional base directory for resolving relative <img> paths." },
+        "frame_ms": { "type": "number", "description": "Optional animation timestamp in milliseconds for deterministic HTML5 <canvas>, 3D rotation, and CSS @keyframes capture." },
+        "frame": { "type": "number", "description": "Alias for frame_ms (milliseconds)." },
         "preview": { "type": "boolean", "description": "If true, also return page 1 as an inline PNG image." }
       },
       "required": ["html"]
@@ -251,7 +257,7 @@ const TOOLS_SCHEMA_JSON: &str = r#"[
   },
   {
     "name": "render_markdown",
-    "description": "Render any GitHub Flavored Markdown document into a publication-grade PDF with automatic PDF /Outlines sidebar bookmarks, clickable 2-pass Table of Contents, native 2D vector LaTeX math ($$...$$ and $...$), multi-language syntax-highlighted code blocks, GitHub Alerts, and footnotes.",
+    "description": "Render any GitHub Flavored Markdown document into a publication-grade PDF with automatic PDF /Outlines sidebar bookmarks, clickable 2-pass Table of Contents, native 2D vector LaTeX math ($$...$$ and $...$), HTML5 <canvas>/Chart.js/:::3d blocks, multi-language syntax-highlighted code blocks, GitHub Alerts, and footnotes.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -263,6 +269,8 @@ const TOOLS_SCHEMA_JSON: &str = r#"[
         "font": { "type": "string", "description": "Optional font path or comma-separated fallback chain (.ttf, .ttc, .otf)." },
         "watermark": { "type": "string", "description": "Optional diagonal translucent watermark text." },
         "password": { "type": "string", "description": "Optional AES-128 user password to encrypt the PDF." },
+        "frame_ms": { "type": "number", "description": "Optional timestamp in milliseconds for deterministic <canvas> & :::3d frame capture." },
+        "frame": { "type": "number", "description": "Alias for frame_ms (milliseconds)." },
         "output_path": { "type": "string", "description": "Optional path to write the PDF; omit to return pdf_base64." },
         "base_dir": { "type": "string", "description": "Optional base directory for resolving relative image paths." },
         "preview": { "type": "boolean", "description": "If true, also return page 1 as an inline PNG image." }
@@ -290,6 +298,11 @@ fn extract_brand_kit(args: &JsonValue) -> BrandKit {
         let owner = get_s("owner_password");
         crate::pdf_crypto::PdfEncryptOptions::with_passwords(&pw, owner.as_deref())
     });
+    let frame_ms = args
+        .get("frame_ms")
+        .or_else(|| args.get("frame"))
+        .and_then(|v| v.as_f64().or_else(|| v.as_str().and_then(|s| s.parse::<f64>().ok())))
+        .unwrap_or(0.0);
     BrandKit {
         theme: get_s("theme"),
         page: get_s("page"),
@@ -307,6 +320,7 @@ fn extract_brand_kit(args: &JsonValue) -> BrandKit {
         base_dir,
         pdfa3,
         encrypt,
+        frame_ms,
         ..Default::default()
     }
 }
@@ -346,7 +360,7 @@ fn try_open_path(path: &str) {
     }
 }
 
-const RDOC_SYNTAX_GUIDE: &str = r#"# RattleDoc v2.2 `.rdoc` & GFM Syntax Reference
+const RDOC_SYNTAX_GUIDE: &str = r#"# RattleDoc v3.0 `.rdoc` & GFM Syntax Reference
 
 ## Frontmatter (`---` ... `---`)
 - `mode`: `report` | `deck` | `invoice`
@@ -357,10 +371,13 @@ const RDOC_SYNTAX_GUIDE: &str = r#"# RattleDoc v2.2 `.rdoc` & GFM Syntax Referen
 - `watermark`: auto-fitted diagonal translucent watermark text (`PAID`, `DRAFT`, `CONFIDENTIAL`)
 - `title`, `subtitle`, `author`, `date`, `header`, `footer` (supports `{page}` and `{pages}`)
 
-## Standard Markdown (GFM) & Rich Blocks
+## Standard Markdown (GFM) & Rich Vector Graphics Blocks
 - `===` slide / page break, `---` horizontal rule, `# / ## / ###` headings, `[Label](https://...)` clickable links
 - Inline: `***bold italic***`, `**bold**`, `*italic*`, `` `code` ``, backslash escapes (`\*`, `\|`, `\\`)
 - GFM pipe tables (`| Col1 | Col2 |\n| :--- | ---: |`), `> blockquotes`, and `- [x]` / `- [ ]` vector checkboxes
+- `:::canvas` (`width:`, `height:`, `frame:`, `caption:` + HTML5 2D JS using `ctx`, `Math`, `frame`, `time` — zero V8!)
+- `:::chartjs` (`width:`, `height:`, `caption:` + Chart.js config for `line`, `area`, `bar`, `doughnut`, `pie`, `radar`, `scatter`, `polarArea`)
+- `:::3d` / `:::webgl` (`scene: surface|torus|icosahedron|helix|terrain|sphere`, `palette: cobalt|emerald|inferno|plasma|viridis`, `yaw:`, `pitch:`, `title:`, `caption:`)
 - `:::cover` (`badge:`, `title:`, `subtitle:`, `meta:`)
 - `:::kpi` (`Label | Value | Delta | up|down|neutral`)
 - `:::table` (`align: l,c,r`, pipe-separated header + rows; auto-shrinks wide 6–12+ column tables)
@@ -408,7 +425,7 @@ fn tool_err(msg: &str) -> String {
 fn call_tool(name: &str, args: &JsonValue) -> String {
     match name {
         "list_templates" => {
-            let mut out = String::from("Available RattleDoc v2.2 Templates:\n");
+            let mut out = String::from("Available RattleDoc v3.0 Templates:\n");
             for t in TEMPLATES {
                 out.push_str(&format!("- {} — {} [{}] ({})\n", t.id, t.name, t.category, t.badge));
             }
@@ -439,7 +456,7 @@ fn call_tool(name: &str, args: &JsonValue) -> String {
                     try_open_path(path);
                 }
                 let meta = format!(
-                    r#"{{"ok":true,"output_path":"{}","size_bytes":{},"elapsed_ms":{:.2},"engine":"rattledoc-2.2"}}"#,
+                    r#"{{"ok":true,"output_path":"{}","size_bytes":{},"elapsed_ms":{:.2},"engine":"rattledoc-3.0"}}"#,
                     escape_json(path),
                     pdf_bytes.len(),
                     ms
@@ -447,7 +464,7 @@ fn call_tool(name: &str, args: &JsonValue) -> String {
                 tool_ok_with_preview(&meta, &rdoc, &kit, want_preview)
             } else {
                 let meta = format!(
-                    r#"{{"ok":true,"size_bytes":{},"elapsed_ms":{:.2},"pdf_base64":"{}"}}"#,
+                    r#"{{"ok":true,"size_bytes":{},"elapsed_ms":{:.2},"engine":"rattledoc-3.0","pdf_base64":"{}"}}"#,
                     pdf_bytes.len(),
                     ms,
                     base64_encode(&pdf_bytes)
@@ -473,7 +490,7 @@ fn call_tool(name: &str, args: &JsonValue) -> String {
                         return tool_err(&e);
                     }
                     tool_ok(&format!(
-                        r#"{{"ok":true,"format":"pptx","output_path":"{}","slides":{},"size_bytes":{},"elapsed_ms":{:.2}}}"#,
+                        r#"{{"ok":true,"format":"pptx","output_path":"{}","slides":{},"size_bytes":{},"elapsed_ms":{:.2},"engine":"rattledoc-3.0"}}"#,
                         escape_json(out_path),
                         slides,
                         bytes.len(),
@@ -493,7 +510,7 @@ fn call_tool(name: &str, args: &JsonValue) -> String {
                         return tool_err(&e);
                     }
                     tool_ok(&format!(
-                        r#"{{"ok":true,"format":"zip","output_path":"{}","slides":{},"size_bytes":{},"elapsed_ms":{:.2}}}"#,
+                        r#"{{"ok":true,"format":"zip","output_path":"{}","slides":{},"size_bytes":{},"elapsed_ms":{:.2},"engine":"rattledoc-3.0"}}"#,
                         escape_json(out_path),
                         slides.len(),
                         zip_bytes.len(),
@@ -514,7 +531,7 @@ fn call_tool(name: &str, args: &JsonValue) -> String {
                         }
                     }
                     tool_ok(&format!(
-                        r#"{{"ok":true,"format":"png","output_dir":"{}","slides":{},"total_bytes":{},"elapsed_ms":{:.2}}}"#,
+                        r#"{{"ok":true,"format":"png","output_dir":"{}","slides":{},"total_bytes":{},"elapsed_ms":{:.2},"engine":"rattledoc-3.0"}}"#,
                         escape_json(out_path),
                         slides.len(),
                         total_bytes,
@@ -687,8 +704,8 @@ fn call_tool(name: &str, args: &JsonValue) -> String {
             } else {
                 raw_html.to_string()
             };
-            let rdoc = crate::html_css::html_to_rdoc(&html);
             let kit = extract_brand_kit(args);
+            let rdoc = crate::html_css::html_to_rdoc_at_frame(&html, kit.frame_ms);
             let want_preview = args.get("preview").and_then(|v| v.as_bool()).unwrap_or(false);
             let (pdf_bytes, ms) = render_pdf_native(&rdoc, &kit);
             if let Some(path) = args.get("output_path").and_then(|v| v.as_str()).filter(|s| !s.is_empty()) {
@@ -696,7 +713,7 @@ fn call_tool(name: &str, args: &JsonValue) -> String {
                     return tool_err(&e);
                 }
                 let meta = format!(
-                    r#"{{"ok":true,"output_path":"{}","size_bytes":{},"elapsed_ms":{:.2},"engine":"rattledoc-2.5"}}"#,
+                    r#"{{"ok":true,"output_path":"{}","size_bytes":{},"elapsed_ms":{:.2},"engine":"rattledoc-3.0"}}"#,
                     escape_json(path),
                     pdf_bytes.len(),
                     ms
@@ -704,7 +721,7 @@ fn call_tool(name: &str, args: &JsonValue) -> String {
                 tool_ok_with_preview(&meta, &rdoc, &kit, want_preview)
             } else {
                 let meta = format!(
-                    r#"{{"ok":true,"size_bytes":{},"elapsed_ms":{:.2},"engine":"rattledoc-2.5","pdf_base64":"{}"}}"#,
+                    r#"{{"ok":true,"size_bytes":{},"elapsed_ms":{:.2},"engine":"rattledoc-3.0","pdf_base64":"{}"}}"#,
                     pdf_bytes.len(),
                     ms,
                     base64_encode(&pdf_bytes)
@@ -732,7 +749,7 @@ fn call_tool(name: &str, args: &JsonValue) -> String {
                     return tool_err(&e);
                 }
                 let meta = format!(
-                    r#"{{"ok":true,"output_path":"{}","size_bytes":{},"elapsed_ms":{:.2},"engine":"rattledoc-2.5"}}"#,
+                    r#"{{"ok":true,"output_path":"{}","size_bytes":{},"elapsed_ms":{:.2},"engine":"rattledoc-3.0"}}"#,
                     escape_json(path),
                     pdf_bytes.len(),
                     ms
@@ -740,7 +757,7 @@ fn call_tool(name: &str, args: &JsonValue) -> String {
                 tool_ok_with_preview(&meta, &rdoc, &kit, want_preview)
             } else {
                 let meta = format!(
-                    r#"{{"ok":true,"size_bytes":{},"elapsed_ms":{:.2},"engine":"rattledoc-2.5","pdf_base64":"{}"}}"#,
+                    r#"{{"ok":true,"size_bytes":{},"elapsed_ms":{:.2},"engine":"rattledoc-3.0","pdf_base64":"{}"}}"#,
                     pdf_bytes.len(),
                     ms,
                     base64_encode(&pdf_bytes)
@@ -754,7 +771,7 @@ fn call_tool(name: &str, args: &JsonValue) -> String {
 
 fn resources_list_json() -> String {
     let mut items = Vec::with_capacity(TEMPLATES.len() + 1);
-    items.push(r#"{"uri":"rattledoc://syntax","name":"RattleDoc v2.2 Syntax Reference","description":"Complete .rdoc + GFM markup, bar/hbar/line/pie charts, subsetted TrueType fonts, RTL/CJK, images, QR v1-v20, and structured JSON report/invoice reference","mimeType":"text/markdown"}"#.to_string());
+    items.push(r#"{"uri":"rattledoc://syntax","name":"RattleDoc v3.0 Syntax Reference","description":"Complete .rdoc + GFM markup, HTML5 <canvas>, Chart.js, :::3d WebGL surfaces, bar/hbar/line/pie charts, subsetted TrueType fonts, RTL/CJK, images, QR v1-v20, and structured JSON report/invoice reference","mimeType":"text/markdown"}"#.to_string());
     for t in TEMPLATES {
         items.push(format!(
             r#"{{"uri":"rattledoc://templates/{}","name":"{}","description":"{} ({})","mimeType":"text/plain"}}"#,
@@ -908,4 +925,43 @@ claude mcp add rattledoc -- "{exe}" mcp
   }}
 }}"#
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mcp_tools_schema_parses_and_exposes_frame_ms() {
+        let parsed = parse_json(TOOLS_SCHEMA_JSON).expect("TOOLS_SCHEMA_JSON must be valid JSON");
+        let tools = parsed.as_array().expect("tools must be an array");
+        for target in ["render_pdf", "render_html", "render_slides"] {
+            let tool = tools
+                .iter()
+                .find(|t| t.get("name").and_then(|v| v.as_str()) == Some(target))
+                .unwrap_or_else(|| panic!("missing tool {target}"));
+            let props = tool
+                .get("inputSchema")
+                .and_then(|s| s.get("properties"))
+                .expect("inputSchema.properties");
+            assert!(props.get("frame_ms").is_some(), "{target} missing frame_ms");
+            assert!(props.get("frame").is_some(), "{target} missing frame alias");
+        }
+    }
+
+    #[test]
+    fn mcp_renders_canvas_3d_dashboard_and_html_at_frame() {
+        let req0 = r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"render_pdf","arguments":{"template":"canvas-3d-dashboard","frame_ms":0}}}"#;
+        let req500 = r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"render_pdf","arguments":{"template":"canvas-3d-dashboard","frame_ms":500}}}"#;
+        let r0 = handle_mcp_message(req0).expect("response for frame 0");
+        let r500 = handle_mcp_message(req500).expect("response for frame 500");
+        assert!(r0.contains("rattledoc-3.0"), "render_pdf should report rattledoc-3.0");
+        assert!(r500.contains("rattledoc-3.0"), "render_pdf@500 should report rattledoc-3.0");
+        assert_ne!(r0, r500, "different frame_ms should produce distinct animated canvas/3D PDF output");
+
+        let html_req = r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"render_html","arguments":{"html":"<style>@keyframes fade { from { opacity: 0; } to { opacity: 1; } }</style><h1 style=\"animation: fade 1s\">Live</h1><canvas id=\"c\" width=\"300\" height=\"120\"></canvas><script>const ctx = document.getElementById('c').getContext('2d'); ctx.fillStyle = '#2563EB'; ctx.fillRect(0, 0, 120 + frame * 0.1, 60);</script>","frame":500}}}"#;
+        let hr = handle_mcp_message(html_req).expect("response for render_html");
+        assert!(hr.contains("rattledoc-3.0"), "render_html should report rattledoc-3.0");
+        assert!(hr.contains("pdf_base64"), "render_html should return pdf_base64");
+    }
 }

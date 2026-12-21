@@ -437,8 +437,14 @@ impl AppState {
                 items.push((1, "Cover Block".to_string(), idx + 1));
             } else if t.starts_with(":::kpi") {
                 items.push((2, "KPI Metrics".to_string(), idx + 1));
+            } else if t.starts_with(":::chartjs") {
+                items.push((2, "Chart.js Vector Chart".to_string(), idx + 1));
             } else if t.starts_with(":::chart") {
                 items.push((2, "Vector Chart".to_string(), idx + 1));
+            } else if t.starts_with(":::canvas") {
+                items.push((2, "HTML5 Canvas 2D".to_string(), idx + 1));
+            } else if t.starts_with(":::3d") || t.starts_with(":::webgl") {
+                items.push((2, "3D WebGL Surface".to_string(), idx + 1));
             } else if t.starts_with(":::svg") {
                 items.push((2, "Vector SVG Diagram".to_string(), idx + 1));
             } else if t.starts_with("$$") || t.starts_with(":::math") {
@@ -940,6 +946,9 @@ impl AppState {
 
     pub fn insert_slash_snippet(&mut self, cmd: &str) {
         let snippet = match cmd {
+            "/canvas" | "canvas" => "\n:::canvas\nwidth: 460\nheight: 150\ncaption: HTML5 Canvas 2D Telemetry Waveform\nctx.fillStyle = '#0B0E14';\nctx.fillRect(0, 0, width, height);\nctx.strokeStyle = '#38BDF8';\nctx.lineWidth = 2.2;\nctx.beginPath();\nfor (let i = 0; i <= 44; i++) {\n  const x = 16 + i * 9.8;\n  const y = 78 + Math.sin(i * 0.32 + frame * 0.004) * 34;\n  if (i === 0) { ctx.moveTo(x, y); } else { ctx.lineTo(x, y); }\n}\nctx.stroke();\nctx.fillStyle = '#F8FAFC';\nctx.font = 'bold 11px Inter';\nctx.fillText('Live Canvas 2D Vector Signal', 16, 22);\n:::\n",
+            "/chartjs" | "chartjs" => "\n:::chartjs\nwidth: 460\nheight: 175\ncaption: Multi-Series Chart.js Comparison\n{\n  type: 'line',\n  data: {\n    labels: ['Q1', 'Q2', 'Q3', 'Q4'],\n    datasets: [\n      { label: 'Actual ($K)', data: [180, 310, 490, 740], borderColor: '#2563EB', fill: true, tension: 0.4 },\n      { label: 'Target ($K)', data: [200, 290, 420, 610], borderColor: '#10B981', fill: false, tension: 0.35 }\n    ]\n  },\n  options: { plugins: { title: { text: 'Quarterly Growth Trajectory' } } }\n}\n:::\n",
+            "/3d" | "3d" | "/webgl" | "webgl" => "\n:::3d\nwidth: 460\nheight: 200\nscene: surface\npalette: cobalt\ntitle: 3D Volatility & Loss Surface\nyaw: 38\npitch: 28\ngrid: 16\ncaption: Pure-Rust Painter-Sorted 3D WebGL Surface\n:::\n",
             "/math" | "math" => "\n$$\n\\mathcal{L}(\\theta) = \\sum_{i=1}^{n} \\frac{\\sqrt{x_i^2 + \\epsilon}}{n} \\tag{1}\n$$\n",
             "/code" | "code" => "\n```rust\npub fn render_fast(input: &str) -> Vec<u8> {\n    // Zero-Chrome vector layout (~3.4 ms)\n    rattledoc::compile(input)\n}\n```\n",
             "/toc" | "toc" => "\n:::toc\n:::\n",
@@ -952,7 +961,7 @@ impl AppState {
             "/svg" | "svg" => "\n:::svg\nwidth: 440\nheight: 110\ncaption: Vector Architecture Diagram\n<svg viewBox=\"0 0 440 110\" xmlns=\"http://www.w3.org/2000/svg\">\n  <rect x=\"10\" y=\"24\" width=\"110\" height=\"60\" rx=\"10\" fill=\"#EFF6FF\" stroke=\"#2563EB\" stroke-width=\"1.5\"/>\n  <rect x=\"164\" y=\"24\" width=\"112\" height=\"60\" rx=\"10\" fill=\"#F0FDF4\" stroke=\"#16A34A\" stroke-width=\"1.5\"/>\n  <rect x=\"320\" y=\"24\" width=\"110\" height=\"60\" rx=\"10\" fill=\"#FAF5FF\" stroke=\"#7C3AED\" stroke-width=\"1.5\"/>\n  <line x1=\"120\" y1=\"54\" x2=\"164\" y2=\"54\" stroke=\"#64748B\" stroke-width=\"1.5\"/>\n  <line x1=\"276\" y1=\"54\" x2=\"320\" y2=\"54\" stroke=\"#64748B\" stroke-width=\"1.5\"/>\n</svg>\n:::\n",
             "/page" | "/slide" | "page" => "\n===\n\n# New Page\n\nStart writing here or insert blocks from Math/SVG.\n",
             _ => {
-                self.push_toast(format!("Unknown command {cmd}"), Some("Try /math, /code, /toc, /chart, /kpi, /table, /qr, /sig, /page".into()), None);
+                self.push_toast(format!("Unknown command {cmd}"), Some("Try /canvas, /chartjs, /3d, /math, /code, /toc, /chart, /kpi, /table, /qr, /sig, /page".into()), None);
                 return;
             }
         };

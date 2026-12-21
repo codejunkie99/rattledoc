@@ -48,6 +48,10 @@ fn main() {
             ("math", |s: &mut AppState| {
                 s.active_rail = RailSection::MathSvg;
             }),
+            ("canvas3d", |s: &mut AppState| {
+                s.load_template("canvas-3d-dashboard");
+                s.active_rail = RailSection::MathSvg;
+            }),
             ("lock", |s: &mut AppState| {
                 s.active_rail = RailSection::LockSign;
             }),
@@ -99,8 +103,8 @@ mod tests {
     use rune::{Env, Key, KeyEvent, Mods, Runtime};
 
     #[test]
-    fn all_14_templates_roundtrip_and_render_in_rune() {
-        assert_eq!(TEMPLATES.len(), 14, "14 universal templates bundled");
+    fn all_15_templates_roundtrip_and_render_in_rune() {
+        assert_eq!(TEMPLATES.len(), 15, "15 universal templates bundled");
         for t in TEMPLATES {
             let parsed = rdoc_model::parse_rdoc(t.content);
             assert!(!parsed.blocks.is_empty(), "template {} should have blocks", t.id);
@@ -134,12 +138,27 @@ mod tests {
         rt.frame(0.2);
         assert_eq!(rt.state.active_rail, RailSection::Templates);
 
-        // 3. Click Math/SVG on left rail and insert /math
+        // 3. Click Math/SVG on left rail and verify /canvas, /chartjs, /3d insert buttons
         let (sx, sy) = rt.find("rail-math").expect("rail-math visible");
         rt.pointer_down(sx, sy);
         rt.pointer_up(sx, sy);
         rt.frame(0.3);
         assert_eq!(rt.state.active_rail, RailSection::MathSvg);
+        assert!(rt.find("ins-/canvas").is_some(), "ins-/canvas button visible");
+        assert!(rt.find("ins-/chartjs").is_some(), "ins-/chartjs button visible");
+        assert!(rt.find("ins-/3d").is_some(), "ins-/3d button visible");
+
+        // Insert /canvas snippet via button press and confirm :::canvas is added & rendered
+        let (cx, cy) = rt.find("ins-/canvas").expect("ins-/canvas visible");
+        rt.pointer_down(cx, cy);
+        rt.pointer_up(cx, cy);
+        rt.frame(0.35);
+        assert!(rt.state.code_edit.text.contains(":::canvas"));
+
+        // Load flagship 15th template (canvas-3d-dashboard) and verify multi-page live GPU render
+        rt.state.load_template("canvas-3d-dashboard");
+        rt.frame(0.38);
+        assert!(rt.state.pages.len() >= 2, "canvas-3d-dashboard renders multi-page live preview");
 
         // 4. Switch top bar to Review mode and History mode
         let (rx, ry) = rt.find("seg-review").expect("seg-review visible");

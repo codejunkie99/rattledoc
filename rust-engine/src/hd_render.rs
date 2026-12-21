@@ -252,6 +252,39 @@ fn draw_text_run_hd(
     }
 }
 
+fn measure_text_px(s: Scale, font: FontId, font_size_cpt: u32, bytes: &[u8]) -> f32 {
+    if bytes.is_empty() || font_size_cpt == 0 {
+        return 0.0;
+    }
+    let clean = utf8_to_atlas_ascii(bytes);
+    let px_per_cpt = (s.out_w as f32) / (s.page_w as f32);
+    let size_px = ((font_size_cpt as f32) * px_per_cpt).clamp(6.0, 220.0);
+    let scale = size_px / ATLAS_EM;
+    let font_id = font.as_u8() as usize;
+
+    let track_px = if font_id != 3 && size_px >= 22.0 {
+        -0.018 * size_px
+    } else if font_id != 3 && size_px <= 11.0 {
+        0.012 * size_px
+    } else {
+        0.0
+    };
+
+    let mut inter_w = 0.0f32;
+    let mut afm_sum = 0u64;
+    for &ch in &clean {
+        inter_w += glyph_meta(font_id, ch).adv * scale + track_px;
+        afm_sum += afm_width(font, ch) as u64;
+    }
+    let afm_px = ((afm_sum as f32) * (font_size_cpt as f32) / 1000.0) * px_per_cpt;
+    let adv_scale = if inter_w > 1.0 && afm_px > 1.0 && inter_w > afm_px * 1.02 {
+        (afm_px / inter_w).max(0.86)
+    } else {
+        1.0
+    };
+    inter_w * adv_scale
+}
+
 /* Crisp antialiased shape helpers (matching rt_core::png::draw z-order 1:1) */
 fn scale_alpha_cov4(alpha: u8, cov: u32) -> u8 {
     (((alpha as u32) * cov + 2) / 4) as u8
@@ -514,6 +547,871 @@ fn draw_fill_sector_px(
     }
 }
 
+#[derive(Clone)]
+struct PdfGState {
+    fill_rgb: Rgb,
+    stroke_rgb: Rgb,
+    line_w: f64,
+    ctm: [f64; 6],
+    dash: Vec<f64>,
+    dash_phase: f64,
+}
+
+struct Subpath {
+    pts: Vec<(f64, f64)>,
+    closed: bool,
+}
+
+struct FillEdge {
+    y_min: f64,
+    y_max: f64,
+    x_at_ymin: f64,
+    inv_slope: f64,
+    dir: i32,
+}
+
+#[inline]
+fn f64_rgb(r: f64, g: f64, b: f64) -> Rgb {
+    Rgb::new(
+        (r.clamp(0.0, 1.0) * 255.0 + 0.5) as u8,
+        (g.clamp(0.0, 1.0) * 255.0 + 0.5) as u8,
+        (b.clamp(0.0, 1.0) * 255.0 + 0.5) as u8,
+    )
+}
+
+#[inline]
+fn apply_ctm(m: [f64; 6], x: f64, y: f64) -> (f64, f64) {
+    (m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5])
+}
+
+#[inline]
+fn concat_ctm(cur: [f64; 6], m: [f64; 6]) -> [f64; 6] {
+    [
+        cur[0] * m[0] + cur[2] * m[1],
+        cur[1] * m[0] + cur[3] * m[1],
+        cur[0] * m[2] + cur[2] * m[3],
+        cur[1] * m[2] + cur[3] * m[3],
+        cur[0] * m[4] + cur[2] * m[5] + cur[4],
+        cur[1] * m[4] + cur[3] * m[5] + cur[5],
+    ]
+}
+
+#[inline]
+fn ctm_avg_scale(m: [f64; 6]) -> f64 {
+    let sx = (m[0] * m[0] + m[1] * m[1]).sqrt();
+    let sy = (m[2] * m[2] + m[3] * m[3]).sqrt();
+    0.5 * (sx + sy)
+}
+
+fn subdivide_cubic(
+    p0: (f64, f64),
+    p1: (f64, f64),
+    p2: (f64, f64),
+    p3: (f64, f64),
+    out: &mut Vec<(f64, f64)>,
+) {
+    let d01 = (p1.0 - p0.0).hypot(p1.1 - p0.1);
+    let d12 = (p2.0 - p1.0).hypot(p2.1 - p1.1);
+    let d23 = (p3.0 - p2.0).hypot(p3.1 - p2.1);
+    let poly_len = d01 + d12 + d23;
+    if poly_len < 0.25 {
+        out.push(p3);
+        return;
+    }
+    let steps = ((poly_len / 8.0).ceil() as usize).clamp(12, 16);
+    for i in 1..=steps {
+        let t = i as f64 / steps as f64;
+        let u = 1.0 - t;
+        let u2 = u * u;
+        let t2 = t * t;
+        let b0 = u2 * u;
+        let b1 = 3.0 * u2 * t;
+        let b2 = 3.0 * u * t2;
+        let b3 = t2 * t;
+        let x = b0 * p0.0 + b1 * p1.0 + b2 * p2.0 + b3 * p3.0;
+        let y = b0 * p0.1 + b1 * p1.1 + b2 * p2.1 + b3 * p3.1;
+        out.push((x, y));
+    }
+}
+
+#[inline]
+fn add_cov_span(cov_row: &mut [f32], col_start: i32, col_end: i32, x0: f64, x1: f64, weight: f32) {
+    let sx0 = x0.max(col_start as f64);
+    let sx1 = x1.min(col_end as f64);
+    if sx1 <= sx0 {
+        return;
+    }
+    let ix0 = (sx0.floor() as i32).clamp(col_start, col_end - 1);
+    let ix1 = (sx1.floor() as i32).min(col_end);
+    if ix0 == ix1 {
+        cov_row[(ix0 - col_start) as usize] += weight * (sx1 - sx0) as f32;
+        return;
+    }
+    let left_frac = ((ix0 + 1) as f64 - sx0).clamp(0.0, 1.0) as f32;
+    cov_row[(ix0 - col_start) as usize] += weight * left_frac;
+    let full_end = ix1.min(col_end);
+    for ix in (ix0 + 1)..full_end {
+        cov_row[(ix - col_start) as usize] += weight;
+    }
+    if ix1 < col_end {
+        let right_frac = (sx1 - ix1 as f64).clamp(0.0, 1.0) as f32;
+        if right_frac > 0.0 {
+            cov_row[(ix1 - col_start) as usize] += weight * right_frac;
+        }
+    }
+}
+
+/// 4x vertical supersampled + analytic horizontal coverage scanline polygon filler.
+/// Supports concave polygons, multiple subpaths, even-odd (`f*`), and non-zero winding (`f`).
+fn fill_path_aa(
+    c: &mut Canvas,
+    subpaths: &[Subpath],
+    clip: (u32, u32, u32, u32),
+    color: Rgb,
+    evenodd: bool,
+    cov_row: &mut Vec<f32>,
+) {
+    let mut edges: Vec<FillEdge> = Vec::new();
+    let mut min_x = f64::INFINITY;
+    let mut max_x = f64::NEG_INFINITY;
+    let mut min_y = f64::INFINITY;
+    let mut max_y = f64::NEG_INFINITY;
+
+    let mut push_edge = |a: (f64, f64), b: (f64, f64)| {
+        let dy = b.1 - a.1;
+        if dy.abs() < 1e-9 {
+            return;
+        }
+        min_x = min_x.min(a.0).min(b.0);
+        max_x = max_x.max(a.0).max(b.0);
+        min_y = min_y.min(a.1).min(b.1);
+        max_y = max_y.max(a.1).max(b.1);
+        if a.1 < b.1 {
+            edges.push(FillEdge {
+                y_min: a.1,
+                y_max: b.1,
+                x_at_ymin: a.0,
+                inv_slope: (b.0 - a.0) / dy,
+                dir: 1,
+            });
+        } else {
+            edges.push(FillEdge {
+                y_min: b.1,
+                y_max: a.1,
+                x_at_ymin: b.0,
+                inv_slope: (a.0 - b.0) / (-dy),
+                dir: -1,
+            });
+        }
+    };
+
+    for sp in subpaths {
+        if sp.pts.len() < 2 {
+            continue;
+        }
+        for w in sp.pts.windows(2) {
+            push_edge(w[0], w[1]);
+        }
+        // PDF `f` / `f*` implicitly closes every open subpath
+        let first = sp.pts[0];
+        let last = sp.pts[sp.pts.len() - 1];
+        if (first.0 - last.0).abs() > 1e-9 || (first.1 - last.1).abs() > 1e-9 {
+            push_edge(last, first);
+        }
+    }
+
+    if edges.is_empty() {
+        return;
+    }
+
+    let row_start = (min_y.floor() as i32).max(clip.1 as i32);
+    let row_end = (max_y.ceil() as i32).min(clip.3 as i32);
+    let col_start = (min_x.floor() as i32).max(clip.0 as i32);
+    let col_end = (max_x.ceil() as i32).min(clip.2 as i32);
+    if row_start >= row_end || col_start >= col_end {
+        return;
+    }
+
+    let row_w = (col_end - col_start) as usize;
+    cov_row.clear();
+    cov_row.resize(row_w, 0.0);
+
+    let mut crossings: Vec<(f64, i32)> = Vec::with_capacity(16);
+    let stride = (c.w as usize) * 3;
+    let buf = c.pixels.as_mut_slice();
+    let sr = color.r as u32;
+    let sg = color.g as u32;
+    let sb = color.b as u32;
+
+    for py in row_start..row_end {
+        cov_row.fill(0.0);
+        for sub in 0..4 {
+            let sub_y = py as f64 + (sub as f64 + 0.5) * 0.25;
+            crossings.clear();
+            for e in &edges {
+                if e.y_min <= sub_y && sub_y < e.y_max {
+                    let x = e.x_at_ymin + (sub_y - e.y_min) * e.inv_slope;
+                    crossings.push((x, e.dir));
+                }
+            }
+            if crossings.len() < 2 {
+                continue;
+            }
+            crossings.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
+            if evenodd {
+                let mut inside = false;
+                let mut span_start = 0.0f64;
+                for &(x, _) in &crossings {
+                    if !inside {
+                        span_start = x;
+                        inside = true;
+                    } else {
+                        add_cov_span(cov_row, col_start, col_end, span_start, x, 0.25);
+                        inside = false;
+                    }
+                }
+            } else {
+                let mut winding = 0i32;
+                let mut span_start = 0.0f64;
+                for &(x, dir) in &crossings {
+                    let was_inside = winding != 0;
+                    winding += dir;
+                    let now_inside = winding != 0;
+                    if !was_inside && now_inside {
+                        span_start = x;
+                    } else if was_inside && !now_inside {
+                        add_cov_span(cov_row, col_start, col_end, span_start, x, 0.25);
+                    }
+                }
+            }
+        }
+
+        let row_off = (py as usize) * stride;
+        for (i, &cov) in cov_row.iter().enumerate() {
+            if cov <= 0.002 {
+                continue;
+            }
+            let idx = row_off + ((col_start as usize) + i) * 3;
+            if cov >= 0.996 {
+                buf[idx] = color.r;
+                buf[idx + 1] = color.g;
+                buf[idx + 2] = color.b;
+            } else {
+                let a = (cov * 255.0 + 0.5).clamp(1.0, 254.0) as u32;
+                let inv = 255 - a;
+                buf[idx] = ((sr * a + (buf[idx] as u32) * inv + 127) / 255) as u8;
+                buf[idx + 1] = ((sg * a + (buf[idx + 1] as u32) * inv + 127) / 255) as u8;
+                buf[idx + 2] = ((sb * a + (buf[idx + 2] as u32) * inv + 127) / 255) as u8;
+            }
+        }
+    }
+}
+
+fn collect_dashed_segments(
+    pts: &[(f64, f64)],
+    closed: bool,
+    dash: &[f64],
+    phase: f64,
+    out: &mut Vec<((f64, f64), (f64, f64))>,
+) {
+    if pts.len() < 2 {
+        return;
+    }
+    let mut raw: Vec<((f64, f64), (f64, f64))> = Vec::with_capacity(pts.len());
+    for w in pts.windows(2) {
+        raw.push((w[0], w[1]));
+    }
+    if closed {
+        let first = pts[0];
+        let last = pts[pts.len() - 1];
+        if (first.0 - last.0).abs() > 1e-9 || (first.1 - last.1).abs() > 1e-9 {
+            raw.push((last, first));
+        }
+    }
+
+    if dash.is_empty() || dash.iter().all(|&v| v <= 1e-6) {
+        out.extend(raw);
+        return;
+    }
+
+    let mut pat: Vec<f64> = dash.iter().map(|&v| v.max(0.0)).collect();
+    if pat.len() % 2 == 1 {
+        let copy = pat.clone();
+        pat.extend(copy);
+    }
+    let pat_len: f64 = pat.iter().sum();
+    if pat_len <= 1e-6 {
+        out.extend(raw);
+        return;
+    }
+
+    let mut phase_rem = phase.rem_euclid(pat_len);
+    let mut pat_idx = 0usize;
+    while phase_rem >= pat[pat_idx] && pat[pat_idx] > 1e-9 {
+        phase_rem -= pat[pat_idx];
+        pat_idx = (pat_idx + 1) % pat.len();
+    }
+    let mut drawing = (pat_idx & 1) == 0;
+    let mut rem = (pat[pat_idx] - phase_rem).max(0.0);
+
+    for (a, b) in raw {
+        let dx = b.0 - a.0;
+        let dy = b.1 - a.1;
+        let seg_len = dx.hypot(dy);
+        if seg_len <= 1e-9 {
+            continue;
+        }
+        let mut dist = 0.0;
+        while dist < seg_len - 1e-9 {
+            if rem <= 1e-9 {
+                pat_idx = (pat_idx + 1) % pat.len();
+                drawing = (pat_idx & 1) == 0;
+                rem = pat[pat_idx];
+                if rem <= 1e-9 {
+                    break;
+                }
+            }
+            let step = rem.min(seg_len - dist);
+            if drawing {
+                let t0 = dist / seg_len;
+                let t1 = (dist + step) / seg_len;
+                out.push((
+                    (a.0 + dx * t0, a.1 + dy * t0),
+                    (a.0 + dx * t1, a.1 + dy * t1),
+                ));
+            }
+            dist += step;
+            rem -= step;
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn rasterize_capsule_segment(
+    seg: ((f64, f64), (f64, f64)),
+    r: f64,
+    alpha_scale: f64,
+    clip: (u32, u32, u32, u32),
+    mut emit: impl FnMut(u32, u32, u8),
+) {
+    let ((x0, y0), (x1, y1)) = seg;
+    let pad = r + 1.0;
+    let dx = x1 - x0;
+    let dy = y1 - y0;
+    let len2 = dx * dx + dy * dy;
+    let len = len2.sqrt();
+    let inv_len2 = if len2 > 1e-12 { 1.0 / len2 } else { 0.0 };
+
+    let y_start = ((y0.min(y1) - pad).floor() as i32).max(clip.1 as i32);
+    let y_end = ((y0.max(y1) + pad).ceil() as i32).min(clip.3 as i32);
+    if y_start >= y_end {
+        return;
+    }
+    let seg_x_lo = ((x0.min(x1) - pad).floor() as i32).max(clip.0 as i32);
+    let seg_x_hi = ((x0.max(x1) + pad).ceil() as i32).min(clip.2 as i32);
+    if seg_x_lo >= seg_x_hi {
+        return;
+    }
+
+    let use_band = dy.abs() > 1e-6 && len > 1e-6;
+    let slope_x = if use_band { dx / dy } else { 0.0 };
+    let hw = if use_band { pad * len / dy.abs() } else { 0.0 };
+
+    for py in y_start..y_end {
+        let py_c = py as f64 + 0.5;
+        let (rx0, rx1) = if use_band {
+            let x_line = x0 + (py_c - y0) * slope_x;
+            (
+                ((x_line - hw).floor() as i32).max(seg_x_lo),
+                ((x_line + hw).ceil() as i32).min(seg_x_hi),
+            )
+        } else {
+            (seg_x_lo, seg_x_hi)
+        };
+        if rx0 >= rx1 {
+            continue;
+        }
+        for px in rx0..rx1 {
+            let px_c = px as f64 + 0.5;
+            let dist = if inv_len2 > 0.0 {
+                let t = (((px_c - x0) * dx + (py_c - y0) * dy) * inv_len2).clamp(0.0, 1.0);
+                let cx = x0 + t * dx;
+                let cy = y0 + t * dy;
+                ((px_c - cx) * (px_c - cx) + (py_c - cy) * (py_c - cy)).sqrt()
+            } else {
+                ((px_c - x0) * (px_c - x0) + (py_c - y0) * (py_c - y0)).sqrt()
+            };
+            let cov = (r + 0.5 - dist).clamp(0.0, 1.0) * alpha_scale;
+            if cov > 0.002 {
+                let a = (cov * 255.0 + 0.5).clamp(1.0, 255.0) as u8;
+                emit(px as u32, py as u32, a);
+            }
+        }
+    }
+}
+
+/// Anti-aliased thick stroke rasterizer with round caps/joints and dash pattern support.
+#[allow(clippy::too_many_arguments)]
+fn stroke_path_aa(
+    c: &mut Canvas,
+    subpaths: &[Subpath],
+    clip: (u32, u32, u32, u32),
+    color: Rgb,
+    stroke_px: f64,
+    dash: &[f64],
+    dash_phase: f64,
+    alpha_buf: &mut Vec<u8>,
+) {
+    if stroke_px <= 0.0 {
+        return;
+    }
+    let mut segs: Vec<((f64, f64), (f64, f64))> = Vec::new();
+    for sp in subpaths {
+        collect_dashed_segments(&sp.pts, sp.closed, dash, dash_phase, &mut segs);
+    }
+    if segs.is_empty() {
+        return;
+    }
+
+    let r = (stroke_px * 0.5).max(0.5);
+    let alpha_scale = if stroke_px < 1.0 { stroke_px.clamp(0.15, 1.0) } else { 1.0 };
+
+    if segs.len() == 1 {
+        rasterize_capsule_segment(segs[0], r, alpha_scale, clip, |px, py, a| {
+            c.blend_pixel(px, py, color, a);
+        });
+        return;
+    }
+
+    let pad = r + 1.0;
+    let mut min_x = f64::INFINITY;
+    let mut max_x = f64::NEG_INFINITY;
+    let mut min_y = f64::INFINITY;
+    let mut max_y = f64::NEG_INFINITY;
+    for &(a, b) in &segs {
+        min_x = min_x.min(a.0).min(b.0);
+        max_x = max_x.max(a.0).max(b.0);
+        min_y = min_y.min(a.1).min(b.1);
+        max_y = max_y.max(a.1).max(b.1);
+    }
+
+    let bx0 = ((min_x - pad).floor() as i32).max(clip.0 as i32);
+    let by0 = ((min_y - pad).floor() as i32).max(clip.1 as i32);
+    let bx1 = ((max_x + pad).ceil() as i32).min(clip.2 as i32);
+    let by1 = ((max_y + pad).ceil() as i32).min(clip.3 as i32);
+    if bx0 >= bx1 || by0 >= by1 {
+        return;
+    }
+
+    let bw = (bx1 - bx0) as usize;
+    let bh = (by1 - by0) as usize;
+    if bw.saturating_mul(bh) <= 1_000_000 {
+        alpha_buf.clear();
+        alpha_buf.resize(bw * bh, 0);
+        let box_clip = (bx0 as u32, by0 as u32, bx1 as u32, by1 as u32);
+        for &seg in &segs {
+            rasterize_capsule_segment(seg, r, alpha_scale, box_clip, |px, py, a| {
+                let off = ((py as usize) - (by0 as usize)) * bw + ((px as usize) - (bx0 as usize));
+                if a > alpha_buf[off] {
+                    alpha_buf[off] = a;
+                }
+            });
+        }
+        let stride = (c.w as usize) * 3;
+        let buf = c.pixels.as_mut_slice();
+        let sr = color.r as u32;
+        let sg = color.g as u32;
+        let sb = color.b as u32;
+        for dy in 0..bh {
+            let row_off = ((by0 as usize) + dy) * stride;
+            let a_row = &alpha_buf[dy * bw..(dy + 1) * bw];
+            for (dx, &a_u8) in a_row.iter().enumerate() {
+                if a_u8 == 0 {
+                    continue;
+                }
+                let idx = row_off + ((bx0 as usize) + dx) * 3;
+                if a_u8 == 255 {
+                    buf[idx] = color.r;
+                    buf[idx + 1] = color.g;
+                    buf[idx + 2] = color.b;
+                } else {
+                    let a = a_u8 as u32;
+                    let inv = 255 - a;
+                    buf[idx] = ((sr * a + (buf[idx] as u32) * inv + 127) / 255) as u8;
+                    buf[idx + 1] = ((sg * a + (buf[idx + 1] as u32) * inv + 127) / 255) as u8;
+                    buf[idx + 2] = ((sb * a + (buf[idx + 2] as u32) * inv + 127) / 255) as u8;
+                }
+            }
+        }
+    } else {
+        for &seg in &segs {
+            rasterize_capsule_segment(seg, r, alpha_scale, clip, |px, py, a| {
+                c.blend_pixel(px, py, color, a);
+            });
+        }
+    }
+}
+
+fn tokenize_pdf_ops(ops: &str) -> Vec<&str> {
+    let bytes = ops.as_bytes();
+    let n = bytes.len();
+    let mut i = 0usize;
+    let mut out = Vec::new();
+    while i < n {
+        let b = bytes[i];
+        if b.is_ascii_whitespace() {
+            i += 1;
+            continue;
+        }
+        if b == b'%' {
+            while i < n && bytes[i] != b'\n' && bytes[i] != b'\r' {
+                i += 1;
+            }
+            continue;
+        }
+        if b == b'[' || b == b']' {
+            out.push(&ops[i..i + 1]);
+            i += 1;
+            continue;
+        }
+        let start = i;
+        while i < n && !bytes[i].is_ascii_whitespace() && bytes[i] != b'[' && bytes[i] != b']' && bytes[i] != b'%' {
+            i += 1;
+        }
+        out.push(&ops[start..i]);
+    }
+    out
+}
+
+/// Pure-Rust anti-aliased PDF vector ops rasterizer + TrueType label renderer for `<svg>`,
+/// HTML5 `<canvas>`, `Chart.js`, and `:::3d` scenes.
+fn draw_vector_svg_px(
+    c: &mut Canvas,
+    s: &Scale,
+    x0: u32,
+    y0: u32,
+    pw: u32,
+    ph: u32,
+    svg: &crate::svg_embed::VectorSvg,
+) {
+    if pw == 0 || ph == 0 || svg.vb_w <= 0.0 || svg.vb_h <= 0.0 {
+        return;
+    }
+    let clip_x0 = x0.min(c.w);
+    let clip_y0 = y0.min(c.h);
+    let clip_x1 = x0.saturating_add(pw).min(c.w);
+    let clip_y1 = y0.saturating_add(ph).min(c.h);
+    if clip_x0 >= clip_x1 || clip_y0 >= clip_y1 {
+        return;
+    }
+    let clip = (clip_x0, clip_y0, clip_x1, clip_y1);
+
+    // Aspect-preserving fit + centering matching `VectorSvg::emit_pdf` (top-down SVG -> top-down Canvas)
+    let vb_w = svg.vb_w.max(1e-6);
+    let vb_h = svg.vb_h.max(1e-6);
+    let fit_scale = (pw as f64 / vb_w).min(ph as f64 / vb_h);
+    let draw_w = vb_w * fit_scale;
+    let draw_h = vb_h * fit_scale;
+    let ox = x0 as f64 + (pw as f64 - draw_w) * 0.5;
+    let oy = y0 as f64 + (ph as f64 - draw_h) * 0.5;
+    let init_ctm = [
+        fit_scale,
+        0.0,
+        0.0,
+        fit_scale,
+        ox - svg.vb_x * fit_scale,
+        oy - svg.vb_y * fit_scale,
+    ];
+
+    let mut st = PdfGState {
+        fill_rgb: Rgb::BLACK,
+        stroke_rgb: Rgb::BLACK,
+        line_w: 1.0,
+        ctm: init_ctm,
+        dash: Vec::new(),
+        dash_phase: 0.0,
+    };
+    let mut gstack: Vec<PdfGState> = Vec::new();
+    let mut subpaths: Vec<Subpath> = Vec::new();
+    let mut cur_pt: Option<(f64, f64)> = None;
+    let mut nums: Vec<f64> = Vec::with_capacity(16);
+    let mut array_nums: Vec<f64> = Vec::new();
+    let mut in_array = false;
+    let mut cov_row: Vec<f32> = Vec::new();
+    let mut stroke_alpha_buf: Vec<u8> = Vec::new();
+    let mut scaled_dash: Vec<f64> = Vec::new();
+
+    for tok in tokenize_pdf_ops(&svg.pdf_ops) {
+        if tok == "[" {
+            in_array = true;
+            array_nums.clear();
+            continue;
+        }
+        if tok == "]" {
+            in_array = false;
+            continue;
+        }
+        if let Ok(v) = tok.parse::<f64>() {
+            if in_array {
+                array_nums.push(v);
+            } else {
+                nums.push(v);
+            }
+            continue;
+        }
+
+        match tok {
+            "q" => {
+                gstack.push(st.clone());
+                nums.clear();
+            }
+            "Q" => {
+                if let Some(prev) = gstack.pop() {
+                    st = prev;
+                }
+                nums.clear();
+            }
+            "cm" => {
+                if nums.len() >= 6 {
+                    let k = nums.len() - 6;
+                    let m = [nums[k], nums[k + 1], nums[k + 2], nums[k + 3], nums[k + 4], nums[k + 5]];
+                    st.ctm = concat_ctm(st.ctm, m);
+                }
+                nums.clear();
+            }
+            "rg" => {
+                if nums.len() >= 3 {
+                    let k = nums.len() - 3;
+                    st.fill_rgb = f64_rgb(nums[k], nums[k + 1], nums[k + 2]);
+                }
+                nums.clear();
+            }
+            "RG" => {
+                if nums.len() >= 3 {
+                    let k = nums.len() - 3;
+                    st.stroke_rgb = f64_rgb(nums[k], nums[k + 1], nums[k + 2]);
+                }
+                nums.clear();
+            }
+            "g" => {
+                if let Some(&v) = nums.last() {
+                    st.fill_rgb = f64_rgb(v, v, v);
+                }
+                nums.clear();
+            }
+            "G" => {
+                if let Some(&v) = nums.last() {
+                    st.stroke_rgb = f64_rgb(v, v, v);
+                }
+                nums.clear();
+            }
+            "w" => {
+                if let Some(&v) = nums.last() {
+                    st.line_w = v.max(0.0);
+                }
+                nums.clear();
+            }
+            "d" => {
+                st.dash_phase = nums.last().copied().unwrap_or(0.0);
+                st.dash.clear();
+                st.dash.extend_from_slice(&array_nums);
+                array_nums.clear();
+                nums.clear();
+            }
+            "m" => {
+                if nums.len() >= 2 {
+                    let k = nums.len() - 2;
+                    let p = apply_ctm(st.ctm, nums[k], nums[k + 1]);
+                    subpaths.push(Subpath { pts: vec![p], closed: false });
+                    cur_pt = Some(p);
+                }
+                nums.clear();
+            }
+            "l" => {
+                if nums.len() >= 2 {
+                    let k = nums.len() - 2;
+                    let p = apply_ctm(st.ctm, nums[k], nums[k + 1]);
+                    if let Some(sp) = subpaths.last_mut() {
+                        sp.pts.push(p);
+                    } else {
+                        subpaths.push(Subpath { pts: vec![p], closed: false });
+                    }
+                    cur_pt = Some(p);
+                }
+                nums.clear();
+            }
+            "c" => {
+                if nums.len() >= 6 {
+                    let k = nums.len() - 6;
+                    let p1 = apply_ctm(st.ctm, nums[k], nums[k + 1]);
+                    let p2 = apply_ctm(st.ctm, nums[k + 2], nums[k + 3]);
+                    let p3 = apply_ctm(st.ctm, nums[k + 4], nums[k + 5]);
+                    let p0 = cur_pt.unwrap_or(p1);
+                    if subpaths.is_empty() {
+                        subpaths.push(Subpath { pts: vec![p0], closed: false });
+                    }
+                    if let Some(sp) = subpaths.last_mut() {
+                        subdivide_cubic(p0, p1, p2, p3, &mut sp.pts);
+                    }
+                    cur_pt = Some(p3);
+                }
+                nums.clear();
+            }
+            "v" => {
+                if nums.len() >= 4 {
+                    let k = nums.len() - 4;
+                    let p2 = apply_ctm(st.ctm, nums[k], nums[k + 1]);
+                    let p3 = apply_ctm(st.ctm, nums[k + 2], nums[k + 3]);
+                    let p0 = cur_pt.unwrap_or(p2);
+                    if subpaths.is_empty() {
+                        subpaths.push(Subpath { pts: vec![p0], closed: false });
+                    }
+                    if let Some(sp) = subpaths.last_mut() {
+                        subdivide_cubic(p0, p0, p2, p3, &mut sp.pts);
+                    }
+                    cur_pt = Some(p3);
+                }
+                nums.clear();
+            }
+            "y" => {
+                if nums.len() >= 4 {
+                    let k = nums.len() - 4;
+                    let p1 = apply_ctm(st.ctm, nums[k], nums[k + 1]);
+                    let p3 = apply_ctm(st.ctm, nums[k + 2], nums[k + 3]);
+                    let p0 = cur_pt.unwrap_or(p1);
+                    if subpaths.is_empty() {
+                        subpaths.push(Subpath { pts: vec![p0], closed: false });
+                    }
+                    if let Some(sp) = subpaths.last_mut() {
+                        subdivide_cubic(p0, p1, p3, p3, &mut sp.pts);
+                    }
+                    cur_pt = Some(p3);
+                }
+                nums.clear();
+            }
+            "h" => {
+                if let Some(sp) = subpaths.last_mut() {
+                    sp.closed = true;
+                    cur_pt = sp.pts.first().copied();
+                }
+                nums.clear();
+            }
+            "re" => {
+                if nums.len() >= 4 {
+                    let k = nums.len() - 4;
+                    let (rx, ry, rw, rh) = (nums[k], nums[k + 1], nums[k + 2], nums[k + 3]);
+                    let p0 = apply_ctm(st.ctm, rx, ry);
+                    let p1 = apply_ctm(st.ctm, rx + rw, ry);
+                    let p2 = apply_ctm(st.ctm, rx + rw, ry + rh);
+                    let p3 = apply_ctm(st.ctm, rx, ry + rh);
+                    subpaths.push(Subpath {
+                        pts: vec![p0, p1, p2, p3],
+                        closed: true,
+                    });
+                    cur_pt = Some(p0);
+                }
+                nums.clear();
+            }
+            "f" | "F" | "f*" => {
+                let evenodd = tok == "f*";
+                fill_path_aa(c, &subpaths, clip, st.fill_rgb, evenodd, &mut cov_row);
+                subpaths.clear();
+                cur_pt = None;
+                nums.clear();
+            }
+            "S" | "s" => {
+                if tok == "s" {
+                    if let Some(sp) = subpaths.last_mut() {
+                        sp.closed = true;
+                    }
+                }
+                let sc = ctm_avg_scale(st.ctm);
+                let stroke_px = st.line_w * sc;
+                scaled_dash.clear();
+                scaled_dash.extend(st.dash.iter().map(|&v| v * sc));
+                stroke_path_aa(
+                    c,
+                    &subpaths,
+                    clip,
+                    st.stroke_rgb,
+                    stroke_px,
+                    &scaled_dash,
+                    st.dash_phase * sc,
+                    &mut stroke_alpha_buf,
+                );
+                subpaths.clear();
+                cur_pt = None;
+                nums.clear();
+            }
+            "B" | "B*" | "b" | "b*" => {
+                if tok == "b" || tok == "b*" {
+                    if let Some(sp) = subpaths.last_mut() {
+                        sp.closed = true;
+                    }
+                }
+                let evenodd = tok == "B*" || tok == "b*";
+                fill_path_aa(c, &subpaths, clip, st.fill_rgb, evenodd, &mut cov_row);
+                let sc = ctm_avg_scale(st.ctm);
+                let stroke_px = st.line_w * sc;
+                scaled_dash.clear();
+                scaled_dash.extend(st.dash.iter().map(|&v| v * sc));
+                stroke_path_aa(
+                    c,
+                    &subpaths,
+                    clip,
+                    st.stroke_rgb,
+                    stroke_px,
+                    &scaled_dash,
+                    st.dash_phase * sc,
+                    &mut stroke_alpha_buf,
+                );
+                subpaths.clear();
+                cur_pt = None;
+                nums.clear();
+            }
+            "n" => {
+                subpaths.clear();
+                cur_pt = None;
+                nums.clear();
+            }
+            _ => {
+                nums.clear();
+            }
+        }
+    }
+
+    // Render crisp TrueType vector labels on top using `draw_text_run_hd`
+    if !svg.labels.is_empty() {
+        let cpt_per_px_x = (s.page_w as f64) / (s.out_w.max(1) as f64);
+        let cpt_per_px_y = (s.page_h as f64) / (s.out_h.max(1) as f64);
+        for lbl in &svg.labels {
+            if lbl.text.is_empty() {
+                continue;
+            }
+            let (mut lx_px, ly_px) = apply_ctm(init_ctm, lbl.x, lbl.y);
+            if ly_px < (clip_y0 as f64) - 40.0 || ly_px > (clip_y1 as f64) + 40.0 {
+                continue;
+            }
+            let size_px = (lbl.size_pt * fit_scale).clamp(6.0, 220.0);
+            let font_size_cpt = (size_px * cpt_per_px_x).round().max(1.0) as u32;
+            let font = if lbl.bold { FontId::SansBold } else { FontId::Sans };
+            let bytes = lbl.text.as_bytes();
+            if lbl.align == 1 || lbl.align == 2 {
+                let tw_px = measure_text_px(*s, font, font_size_cpt, bytes) as f64;
+                if lbl.align == 1 {
+                    lx_px -= tw_px * 0.5;
+                } else {
+                    lx_px -= tw_px;
+                }
+            }
+            let x_cpt = (lx_px.max(0.0) * cpt_per_px_x).round() as u32;
+            let baseline_y_cpt = (ly_px.max(0.0) * cpt_per_px_y).round() as u32;
+            let color = Rgb::new(lbl.rgb.0, lbl.rgb.1, lbl.rgb.2);
+            draw_text_run_hd(c, *s, x_cpt, baseline_y_cpt, font, font_size_cpt, color, bytes);
+        }
+    }
+}
+
 pub fn render_scene_hd_rich(
     c: &mut Canvas,
     page: &PageScene,
@@ -591,9 +1489,8 @@ pub fn render_scene_hd_rich(
                         crate::img_embed::MediaSlotAsset::Qr(qr) => {
                             draw_qr_px(c, x0, y0, pw, ph, qr);
                         }
-                        crate::img_embed::MediaSlotAsset::Svg(_) => {
-                            c.fill_rect_px(x0, y0, pw, ph, Rgb::new(0xF8, 0xFA, 0xFC), 255);
-                            draw_stroke_rect_px(c, x0, y0, pw, ph, 1, Rgb::new(0xCB, 0xD5, 0xE1));
+                        crate::img_embed::MediaSlotAsset::Svg(svg) => {
+                            draw_vector_svg_px(c, &s, x0, y0, pw, ph, svg);
                         }
                         crate::img_embed::MediaSlotAsset::Math(math) => {
                             draw_fill_rounded_rect_px(c, x0, y0, pw, ph, s.len(600), Rgb::new(0xF8, 0xFA, 0xFC), 255);
@@ -647,3 +1544,145 @@ pub fn render_scene_hd_rich(
 pub fn render_scene_hd(c: &mut Canvas, page: &PageScene, text: &TextArena) {
     render_scene_hd_rich(c, page, text, &crate::img_embed::RichDocAssets::default());
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashSet;
+
+    fn distinct_non_bg_colors(c: &Canvas, x0: u32, y0: u32, w: u32, h: u32, bg: Rgb) -> usize {
+        let mut set: HashSet<(u8, u8, u8)> = HashSet::new();
+        let x1 = (x0 + w).min(c.w);
+        let y1 = (y0 + h).min(c.h);
+        for py in y0..y1 {
+            for px in x0..x1 {
+                let idx = ((py as usize) * (c.w as usize) + (px as usize)) * 3;
+                let col = (c.pixels[idx], c.pixels[idx + 1], c.pixels[idx + 2]);
+                if col != (bg.r, bg.g, bg.b) {
+                    set.insert(col);
+                }
+            }
+        }
+        set.len()
+    }
+
+    #[test]
+    fn rasterizes_3d_surface_and_chartjs_vectors_to_canvas() {
+        let bg = Rgb::WHITE;
+        let s = Scale::new(59528, 84189, 1190, 1684);
+
+        // 1. 3D shaded surface from `compile_3d_scene`
+        let svg_3d = crate::canvas_2d::compile_3d_scene(
+            440.0,
+            200.0,
+            "scene: surface\ntitle: Loss Landscape\nyaw: 42\n",
+            250.0,
+        );
+        let mut c3d = Canvas::new(1190, 1684, bg);
+        draw_vector_svg_px(&mut c3d, &s, 80, 120, 880, 400, &svg_3d);
+        let colors_3d = distinct_non_bg_colors(&c3d, 80, 120, 880, 400, bg);
+        assert!(
+            colors_3d > 25,
+            "expected rich shaded 3D colors inside target box, got {colors_3d}"
+        );
+        // Verify clipping: region outside box stays untouched background
+        assert_eq!(distinct_non_bg_colors(&c3d, 0, 0, 70, 100, bg), 0);
+
+        // 2. Chart.js line + area + dashed grid + TrueType labels from `compile_chartjs`
+        let cfg = r#"{
+            type: 'line',
+            data: {
+                labels: ['Q1', 'Q2', 'Q3', 'Q4'],
+                datasets: [{
+                    label: 'Revenue ($K)',
+                    data: [120, 240, 390, 580],
+                    borderColor: '#2563EB',
+                    fill: true,
+                    tension: 0.4,
+                }],
+            },
+            options: { plugins: { title: { text: 'ARR Growth' } } }
+        }"#;
+        let svg_chart = crate::canvas_2d::compile_chartjs(440.0, 190.0, cfg).expect("chartjs compiles");
+        let mut c_chart = Canvas::new(1190, 1684, bg);
+        draw_vector_svg_px(&mut c_chart, &s, 80, 600, 880, 380, &svg_chart);
+        let colors_chart = distinct_non_bg_colors(&c_chart, 80, 600, 880, 380, bg);
+        assert!(
+            colors_chart > 15,
+            "expected multi-color Chart.js vectors + labels inside target box, got {colors_chart}"
+        );
+
+        // 3. Verify top-down Y orientation (no Y-flip) & even-odd multi-subpath hole on raw <svg>
+        let raw_svg = r##"<svg viewBox="0 0 100 100" xmlns="http://www.w3.org/2000/svg">
+            <rect x="0" y="0" width="100" height="40" fill="#EF4444"/>
+            <rect x="0" y="60" width="100" height="40" fill="#10B981"/>
+        </svg>"##;
+        let parsed = crate::svg_embed::parse_svg(raw_svg).expect("svg parses");
+        let mut c_svg = Canvas::new(200, 200, bg);
+        let s_small = Scale::new(20000, 20000, 200, 200);
+        draw_vector_svg_px(&mut c_svg, &s_small, 0, 0, 200, 200, &parsed);
+        // Top strip (y = 30) should be red (#EF4444), bottom strip (y = 170) should be green (#10B981)
+        let top_idx = (30 * 200 + 100) * 3;
+        let bot_idx = (170 * 200 + 100) * 3;
+        assert!(c_svg.pixels[top_idx] > 200 && c_svg.pixels[top_idx + 1] < 100, "top rect must be red");
+        assert!(c_svg.pixels[bot_idx + 1] > 150 && c_svg.pixels[bot_idx] < 50, "bottom rect must be green");
+    }
+
+    #[test]
+    fn rasterizes_evenodd_holes_transforms_and_rich_mediabox() {
+        let bg = Rgb::WHITE;
+        // Nested square with inner hole using `f*` even-odd rule and `cm` translation
+        let hole_svg = crate::svg_embed::VectorSvg {
+            vb_x: 0.0,
+            vb_y: 0.0,
+            vb_w: 100.0,
+            vb_h: 100.0,
+            pdf_ops: "q 1 0 0 1 10 10 cm 0.145 0.388 0.922 rg 0.059 0.090 0.165 RG 2 w \
+                      0 0 80 80 re 25 25 30 30 re B* Q\n"
+                .to_string(),
+            labels: vec![crate::svg_embed::VectorLabel {
+                x: 50.0,
+                y: 94.0,
+                text: "Donut".to_string(),
+                size_pt: 10.0,
+                bold: true,
+                align: 1,
+                rgb: (15, 23, 42),
+            }],
+        };
+
+        let mut page = PageScene::new(20000, 20000, bg);
+        page.ops.push(DisplayOp::MediaBox {
+            x: 0,
+            y: 0,
+            w: 20000,
+            h: 20000,
+            slot_id: 0,
+        });
+        let mut assets = crate::img_embed::RichDocAssets::default();
+        assets.slots.push(crate::img_embed::MediaSlotAsset::Svg(hole_svg));
+        let text = TextArena::new();
+        let mut canvas = Canvas::new(200, 200, bg);
+        render_scene_hd_rich(&mut canvas, &page, &text, &assets);
+
+        // Center (50, 50) in SVG -> (100, 100) in 200x200 canvas lies inside the even-odd hole -> white!
+        let hole_idx = (100 * 200 + 100) * 3;
+        assert_eq!(
+            (canvas.pixels[hole_idx], canvas.pixels[hole_idx + 1], canvas.pixels[hole_idx + 2]),
+            (255, 255, 255),
+            "even-odd inner hole must stay background white"
+        );
+        // Ring body at SVG (20, 50) -> canvas (40, 100) must be blue (#2563EB)
+        let ring_idx = (100 * 200 + 40) * 3;
+        assert!(
+            canvas.pixels[ring_idx + 2] > 200 && canvas.pixels[ring_idx] < 60,
+            "outer ring must be filled blue"
+        );
+        // Label "Donut" near bottom should draw dark text pixels around y=170..195
+        assert!(
+            distinct_non_bg_colors(&canvas, 60, 170, 80, 25, bg) >= 2,
+            "centered bold label should render pixels via draw_text_run_hd"
+        );
+    }
+}
+

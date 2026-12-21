@@ -2,6 +2,7 @@
 //! structured invoice, REST API, and stdio MCP server engine.
 //! Zero external dependencies; shared by the CLI/API/MCP binary (`rattledoc`) and the native GPU Rune desktop app (`RattleDoc`).
 
+pub mod canvas_2d;
 pub mod deflate;
 pub mod doc_features;
 pub mod hd_render;

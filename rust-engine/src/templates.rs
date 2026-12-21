@@ -1,4 +1,4 @@
-//! 8 Commercial Production-Grade Templates shipped inside the single RattleDoc binary.
+//! 15 Commercial Production-Grade Templates shipped inside the single RattleDoc binary.
 
 pub struct Template {
     pub id: &'static str,
@@ -913,6 +913,189 @@ title: Tip of the Week
 Pass `--toc` on any long Markdown file (`rattledoc --md handbook.md handbook.pdf --toc`) to generate an exact 2-pass clickable Table of Contents and collapsible PDF sidebar bookmarks automatically.
 :::
 "#,
+    },
+    Template {
+        id: "canvas-3d-dashboard",
+        name: "Canvas, Chart.js & 3D WebGL Report",
+        category: "Analytics & Graphics",
+        badge: "Canvas + 3D",
+        content: r##"---
+mode: report
+page: a4
+theme: slate
+title: Real-Time Vector Telemetry & 3D Surface Analytics
+subtitle: Native HTML5 Canvas 2D, Chart.js & Painter-Sorted 3D WebGL Vectors — Zero Chromium
+author: Quantitative Systems & Graphics Lab
+date: December 21, 2026
+footer: RattleDoc 3.0 Vector Graphics Report · Zero Browser · Page {page} of {pages}
+---
+
+:::cover
+badge: RATTLEDOC 3.0 · VECTOR GRAPHICS REPORT
+title: Real-Time Telemetry, Chart.js & 3D Surface Analytics
+subtitle: Native HTML5 Canvas 2D JS, multi-series Chart.js & shaded 3D WebGL surfaces compiled directly to infinite-DPI PDF vectors
+meta: Quantitative Systems Lab · Zero V8 · Zero Chromium · December 21, 2026
+:::
+
+:::kpi
+Canvas Render | 1.9 ms | Zero V8 / Chrome | up
+Chart.js Engine | Native | Infinite-DPI PDF | up
+3D Surface Mesh | 256 faces | Painter + Phong | up
+Peak Memory | 4.8 MB | 30× leaner RSS | up
+:::
+
+# 1. Live HTML5 Canvas 2D Telemetry & Waveform
+
+Executed directly inside RattleDoc's zero-V8 JavaScript 2D canvas runtime — every arc, Bézier spline, and TrueType label compiles into pure resolution-independent PDF vector paths deterministic at `--frame <ms>`.
+
+:::canvas
+width: 480
+height: 155
+caption: Radial SLA telemetry gauge & dual-harmonic waveform synthesized via JS Canvas 2D (deterministic at --frame)
+const w = width;
+const h = height;
+ctx.fillStyle = '#0B0E14';
+ctx.fillRect(0, 0, w, h);
+ctx.strokeStyle = '#1E293B';
+ctx.lineWidth = 1;
+ctx.strokeRect(1, 1, w - 2, h - 2);
+const gx = 92;
+const gy = 88;
+const r = 46;
+ctx.strokeStyle = '#1E293B';
+ctx.lineWidth = 10;
+ctx.beginPath();
+ctx.arc(gx, gy, r, 0.75 * Math.PI, 2.25 * Math.PI, false);
+ctx.stroke();
+ctx.strokeStyle = '#38BDF8';
+ctx.lineWidth = 10;
+ctx.beginPath();
+ctx.arc(gx, gy, r, 0.75 * Math.PI, 2.02 * Math.PI, false);
+ctx.stroke();
+ctx.fillStyle = '#F8FAFC';
+ctx.font = 'bold 15px Inter';
+ctx.textAlign = 'center';
+ctx.fillText('94.8%', gx, gy + 5);
+ctx.fillStyle = '#94A3B8';
+ctx.font = '8.5px Inter';
+ctx.fillText('SLA HEALTH', gx, gy + 24);
+const phase = frame * 0.004;
+ctx.strokeStyle = '#1E293B';
+ctx.lineWidth = 0.7;
+for (let g = 0; g <= 3; g++) {
+  const gy2 = 36 + g * 30;
+  ctx.beginPath();
+  ctx.moveTo(176, gy2);
+  ctx.lineTo(w - 18, gy2);
+  ctx.stroke();
+}
+ctx.strokeStyle = '#38BDF8';
+ctx.lineWidth = 2.2;
+ctx.beginPath();
+for (let i = 0; i <= 48; i++) {
+  const px = 176 + i * 5.9;
+  const py = 82 + Math.sin(i * 0.28 + phase) * 28 + Math.sin(i * 0.62 - phase) * 9;
+  if (i === 0) { ctx.moveTo(px, py); } else { ctx.lineTo(px, py); }
+}
+ctx.stroke();
+ctx.strokeStyle = '#10B981';
+ctx.lineWidth = 1.6;
+ctx.beginPath();
+for (let i = 0; i <= 48; i++) {
+  const px = 176 + i * 5.9;
+  const py = 82 + Math.cos(i * 0.22 + phase) * 18;
+  if (i === 0) { ctx.moveTo(px, py); } else { ctx.lineTo(px, py); }
+}
+ctx.stroke();
+ctx.fillStyle = '#E2E8F0';
+ctx.font = 'bold 10px Inter';
+ctx.textAlign = 'left';
+ctx.fillText('Live Telemetry Gauge & Harmonic Signal', 14, 19);
+:::
+
+# 2. Multi-Series Chart.js Smooth Line & Bar Comparison
+
+Drop standard `Chart.js` configurations straight into `.rdoc` or HTML `<script>` blocks for smooth cubic Bézier curves and multi-series grouped bar comparisons.
+
+:::chartjs
+width: 480
+height: 175
+caption: Multi-series smooth throughput & latency trajectory compiled directly from Chart.js config
+{
+  type: 'line',
+  data: {
+    labels: ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun'],
+    datasets: [
+      {
+        label: 'Vector Pipeline (k/s)',
+        data: [180, 290, 410, 560, 720, 910],
+        borderColor: '#2563EB',
+        fill: true,
+        tension: 0.4,
+      },
+      {
+        label: 'Target Capacity (k/s)',
+        data: [220, 310, 390, 480, 610, 760],
+        borderColor: '#10B981',
+        fill: false,
+        tension: 0.35,
+      }
+    ]
+  },
+  options: { plugins: { title: { text: 'Monthly Render Throughput vs Target' } } }
+}
+:::
+
+===
+
+# 3. Regional Cluster Bar Comparison
+
+:::chartjs
+width: 480
+height: 175
+caption: Grouped multi-series bar comparison across production regions (Q3 vs Q4 2026)
+{
+  type: 'bar',
+  data: {
+    labels: ['US-East', 'EU-Central', 'AP-South', 'US-West'],
+    datasets: [
+      {
+        label: 'Q3 Volume (M)',
+        data: [14.2, 11.8, 9.4, 12.6],
+        backgroundColor: '#64748B',
+      },
+      {
+        label: 'Q4 Volume (M)',
+        data: [24.8, 19.5, 16.9, 21.4],
+        backgroundColor: '#2563EB',
+      }
+    ]
+  },
+  options: { plugins: { title: { text: 'Regional Document Volume Comparison (Millions)' } } }
+}
+:::
+
+# 4. Shaded 3D WebGL Volatility Surface
+
+Painter-sorted perspective projection with Lambert + Phong specular shading — rendered in pure Rust with zero GPU driver dependencies and controllable camera yaw via `--frame <ms>`.
+
+:::3d
+width: 480
+height: 210
+scene: surface
+palette: cobalt
+title: Implied Volatility & Loss Landscape Surface
+yaw: 38
+pitch: 28
+grid: 16
+caption: Pure-Rust 3D WebGL-Lite shaded volatility surface (cobalt palette, 256 painter-sorted polygons)
+:::
+
+:::callout info
+title: Deterministic Frame Capture (--frame)
+Pass `--frame 500` on the CLI or `"frame_ms": 500` in REST / MCP calls to freeze HTML5 `<canvas>` animations, 3D camera rotations, and CSS `@keyframes` transitions at any exact millisecond.
+:::
+"##,
     },
 ];
 

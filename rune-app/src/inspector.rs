@@ -3,8 +3,8 @@
 //! visible on the right half of the split workbench:
 //! - `Documents`: Tabbed line-numbered monospace code editor + optional inline AI Writer strip
 //! - `Outline`: Live Document Outline Tree (headings, blocks, and page jump cards)
-//! - `Templates`: 14 Universal Document Templates grid with category filter
-//! - `MathSvg`: Instant LaTeX math, Vector SVG, charts, KPIs, code, tables, QR & signatures
+//! - `Templates`: 15 Universal Document Templates grid with category filter
+//! - `MathSvg`: Instant HTML5 Canvas, Chart.js, 3D WebGL, LaTeX math, Vector SVG, charts, KPIs, code, tables, QR & signatures
 //! - `LockSign`: PDF/A-3b archival, Auto-TOC, AES-128 password encryption & page presets
 //! - `McpAi`: Built-in AI Agent Writer (Claude/OpenAI/Gemini/Ollama) + External MCP Sync (`rattledoc mcp`)
 
@@ -416,7 +416,7 @@ fn template_category_group(cat: &str) -> &'static str {
     match cat {
         "Research" | "Publication" | "Editorial" => "Publishing",
         "Legal" | "Credential" | "Personal" => "Legal & Docs",
-        "Engineering" => "Engineering",
+        "Engineering" | "Analytics & Graphics" => "Engineering",
         "Deck" => "Decks",
         _ => "Business",
     }
@@ -426,6 +426,7 @@ fn template_accent(cat: &str) -> Color {
     match cat {
         "Research" | "Publication" => rgb(59, 130, 246),
         "Engineering" => rgb(139, 92, 246),
+        "Analytics & Graphics" => rgb(16, 185, 129),
         "Legal" | "Credential" => rgb(20, 184, 166),
         "Deck" => rgb(14, 165, 233),
         "Editorial" => rgb(245, 158, 11),
@@ -433,7 +434,7 @@ fn template_accent(cat: &str) -> Color {
     }
 }
 
-/// 14 Universal Templates Grid docked inside the left Obsidian workbench pane.
+/// 15 Universal Templates Grid docked inside the left Obsidian workbench pane.
 fn templates_pane(s: &AppState) -> El {
     let cats = ["All", "Publishing", "Business", "Legal & Docs", "Engineering", "Decks"];
     let mut cat_bar = row().w_full().gap(5.0).items_center();
@@ -514,7 +515,7 @@ fn templates_pane(s: &AppState) -> El {
         .w_full()
         .h_full()
         .fill(OB.bg_editor)
-        .child(pane_header("Templates Grid", "14 publication-grade templates · 1-click live load", None))
+        .child(pane_header("Templates Grid", "15 publication-grade templates · 1-click live load", None))
         .child(
             col()
                 .w_full()
@@ -534,9 +535,12 @@ fn templates_pane(s: &AppState) -> El {
         )
 }
 
-/// Math, Vector SVG, Charts & Structured Block Inserter pane.
+/// Math, Vector SVG, HTML5 Canvas, Chart.js & 3D WebGL Block Inserter pane.
 fn math_svg_pane() -> El {
     let blocks = [
+        ("/canvas", "HTML5 Canvas 2D Script", "Zero-V8 JS radial gauge & harmonic waveform compiled to PDF vectors"),
+        ("/chartjs", "Chart.js Multi-Series Chart", "Native Chart.js JSON/JS smooth line, bar, doughnut, radar & polarArea"),
+        ("/3d", "3D WebGL Shaded Surface", "Painter-sorted Phong-lit 3D surface, helix, terrain & globe vectors"),
         ("/math", "LaTeX Display Equation", "2D vector fractions, roots, sums, matrices & equation tags"),
         ("/svg", "Inline Vector SVG Diagram", "Resolution-independent architecture boxes & flow arrows"),
         ("/chart", "Vector Bar / Line / Pie Chart", "Data-driven vector charts with clean legends"),
@@ -611,7 +615,7 @@ fn math_svg_pane() -> El {
         .w_full()
         .h_full()
         .fill(OB.bg_editor)
-        .child(pane_header("Math, SVG & Vector Blocks", "Click any block to insert straight into your document", None))
+        .child(pane_header("Math, Vector, Canvas & 3D", "Click any block to insert straight into your document", None))
         .child(
             col()
                 .w_full()

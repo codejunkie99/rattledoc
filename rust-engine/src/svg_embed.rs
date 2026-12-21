@@ -6,12 +6,25 @@
 use std::vec::Vec;
 
 #[derive(Clone, Debug)]
+pub struct VectorLabel {
+    pub x: f64,
+    pub y: f64,
+    pub text: String,
+    pub size_pt: f64,
+    pub bold: bool,
+    /// 0 = left, 1 = center, 2 = right
+    pub align: u8,
+    pub rgb: (u8, u8, u8),
+}
+
+#[derive(Clone, Debug)]
 pub struct VectorSvg {
     pub vb_x: f64,
     pub vb_y: f64,
     pub vb_w: f64,
     pub vb_h: f64,
     pub pdf_ops: String,
+    pub labels: Vec<VectorLabel>,
 }
 
 #[derive(Clone, Copy)]
@@ -20,6 +33,10 @@ struct Style {
     stroke: Option<(f64, f64, f64)>,
     stroke_w: f64,
     evenodd: bool,
+    font_size: f64,
+    font_bold: bool,
+    /// 0 = start/left, 1 = middle/center, 2 = end/right
+    text_align: u8,
 }
 
 impl Default for Style {
@@ -29,6 +46,9 @@ impl Default for Style {
             stroke: None,
             stroke_w: 1.0,
             evenodd: false,
+            font_size: 12.0,
+            font_bold: false,
+            text_align: 0,
         }
     }
 }
@@ -56,12 +76,19 @@ fn parse_color(raw: &str) -> Option<Option<(f64, f64, f64)>> {
             return Some(Some((r as f64 / 255.0, g as f64 / 255.0, bl as f64 / 255.0)));
         }
     }
-    if let Some(inner) = s.strip_prefix("rgb(").and_then(|x| x.strip_suffix(')')) {
+    if let Some(inner) = s
+        .strip_prefix("rgba(")
+        .or_else(|| s.strip_prefix("rgb("))
+        .and_then(|x| x.strip_suffix(')'))
+    {
         let parts: Vec<f64> = inner
             .split(',')
             .filter_map(|p| p.trim().trim_end_matches('%').parse::<f64>().ok())
             .collect();
         if parts.len() >= 3 {
+            if parts.len() >= 4 && parts[3] <= 0.01 {
+                return Some(None);
+            }
             return Some(Some((
                 (parts[0] / 255.0).clamp(0.0, 1.0),
                 (parts[1] / 255.0).clamp(0.0, 1.0),
@@ -88,6 +115,14 @@ fn parse_color(raw: &str) -> Option<Option<(f64, f64, f64)>> {
     Some(Some(named))
 }
 
+fn color_to_u8(c: (f64, f64, f64)) -> (u8, u8, u8) {
+    (
+        (c.0.clamp(0.0, 1.0) * 255.0).round() as u8,
+        (c.1.clamp(0.0, 1.0) * 255.0).round() as u8,
+        (c.2.clamp(0.0, 1.0) * 255.0).round() as u8,
+    )
+}
+
 fn parse_num(s: &str) -> Option<f64> {
     let trimmed = s
         .trim()
@@ -95,6 +130,33 @@ fn parse_num(s: &str) -> Option<f64> {
         .trim_end_matches("pt")
         .trim_end_matches('%');
     trimmed.parse::<f64>().ok()
+}
+
+fn parse_len_with_em(s: &str, font_size: f64) -> Option<f64> {
+    let trimmed = s.trim();
+    if let Some(em) = trimmed.strip_suffix("em") {
+        em.trim().parse::<f64>().ok().map(|v| v * font_size)
+    } else {
+        parse_num(trimmed)
+    }
+}
+
+fn parse_font_weight_bold(raw: &str) -> Option<bool> {
+    let s = raw.trim().to_ascii_lowercase();
+    match s.as_str() {
+        "bold" | "bolder" => Some(true),
+        "normal" | "lighter" => Some(false),
+        _ => s.parse::<u32>().ok().map(|n| n >= 600),
+    }
+}
+
+fn parse_text_anchor(raw: &str) -> Option<u8> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "start" | "left" => Some(0),
+        "middle" | "center" => Some(1),
+        "end" | "right" => Some(2),
+        _ => None,
+    }
 }
 
 fn parse_attrs(tag_body: &str) -> Vec<(String, String)> {
@@ -168,6 +230,17 @@ fn apply_style(base: Style, attrs: &[(String, String)]) -> Style {
     if let Some(v) = get_attr(attrs, "fill-rule") {
         st.evenodd = v.trim().eq_ignore_ascii_case("evenodd");
     }
+    if let Some(v) = get_attr(attrs, "font-size").and_then(parse_num) {
+        if v > 0.0 {
+            st.font_size = v;
+        }
+    }
+    if let Some(v) = get_attr(attrs, "font-weight").and_then(parse_font_weight_bold) {
+        st.font_bold = v;
+    }
+    if let Some(v) = get_attr(attrs, "text-anchor").and_then(parse_text_anchor) {
+        st.text_align = v;
+    }
     if let Some(css) = get_attr(attrs, "style") {
         for decl in css.split(';') {
             if let Some((k, v)) = decl.split_once(':') {
@@ -192,12 +265,230 @@ fn apply_style(base: Style, attrs: &[(String, String)]) -> Style {
                     "fill-rule" => {
                         st.evenodd = val.eq_ignore_ascii_case("evenodd");
                     }
+                    "font-size" => {
+                        if let Some(fs) = parse_num(val) {
+                            if fs > 0.0 {
+                                st.font_size = fs;
+                            }
+                        }
+                    }
+                    "font-weight" => {
+                        if let Some(b) = parse_font_weight_bold(val) {
+                            st.font_bold = b;
+                        }
+                    }
+                    "text-anchor" => {
+                        if let Some(a) = parse_text_anchor(val) {
+                            st.text_align = a;
+                        }
+                    }
                     _ => {}
                 }
             }
         }
     }
     st
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Transform2D {
+    /// Standard SVG/PDF affine matrix `[a, b, c, d, e, f]`:
+    /// `x' = a*x + c*y + e`, `y' = b*x + d*y + f`.
+    m: [f64; 6],
+}
+
+impl Transform2D {
+    fn identity() -> Self {
+        Self { m: [1.0, 0.0, 0.0, 1.0, 0.0, 0.0] }
+    }
+
+    fn concat(self, rhs: Self) -> Self {
+        let [a1, b1, c1, d1, e1, f1] = self.m;
+        let [a2, b2, c2, d2, e2, f2] = rhs.m;
+        Self {
+            m: [
+                a1 * a2 + c1 * b2,
+                b1 * a2 + d1 * b2,
+                a1 * c2 + c1 * d2,
+                b1 * c2 + d1 * d2,
+                a1 * e2 + c1 * f2 + e1,
+                b1 * e2 + d1 * f2 + f1,
+            ],
+        }
+    }
+
+    fn apply(self, x: f64, y: f64) -> (f64, f64) {
+        let [a, b, c, d, e, f] = self.m;
+        (a * x + c * y + e, b * x + d * y + f)
+    }
+
+    fn scale_factor(self) -> f64 {
+        let [a, b, c, d, _, _] = self.m;
+        let sy = c.hypot(d);
+        let sx = a.hypot(b);
+        if sy > 1e-6 {
+            sy
+        } else if sx > 1e-6 {
+            sx
+        } else {
+            1.0
+        }
+    }
+}
+
+fn parse_transform_matrix(raw: &str) -> Transform2D {
+    let mut acc = Transform2D::identity();
+    let mut rest = raw.trim();
+    while !rest.is_empty() {
+        let Some(lp) = rest.find('(') else { break };
+        let Some(rp_rel) = rest[lp + 1..].find(')') else { break };
+        let rp = lp + 1 + rp_rel;
+        let op = rest[..lp].trim().to_ascii_lowercase();
+        let nums: Vec<f64> = rest[lp + 1..rp]
+            .split(|c: char| c == ',' || c.is_ascii_whitespace())
+            .filter_map(|s| s.trim().parse::<f64>().ok())
+            .collect();
+        match op.as_str() {
+            "translate" if !nums.is_empty() => {
+                let tx = nums[0];
+                let ty = nums.get(1).copied().unwrap_or(0.0);
+                acc = acc.concat(Transform2D { m: [1.0, 0.0, 0.0, 1.0, tx, ty] });
+            }
+            "scale" if !nums.is_empty() => {
+                let sx = nums[0];
+                let sy = nums.get(1).copied().unwrap_or(sx);
+                acc = acc.concat(Transform2D { m: [sx, 0.0, 0.0, sy, 0.0, 0.0] });
+            }
+            "rotate" if !nums.is_empty() => {
+                let rad = nums[0].to_radians();
+                let (c, s) = (rad.cos(), rad.sin());
+                if nums.len() >= 3 {
+                    let (cx, cy) = (nums[1], nums[2]);
+                    acc = acc
+                        .concat(Transform2D { m: [1.0, 0.0, 0.0, 1.0, cx, cy] })
+                        .concat(Transform2D { m: [c, s, -s, c, 0.0, 0.0] })
+                        .concat(Transform2D { m: [1.0, 0.0, 0.0, 1.0, -cx, -cy] });
+                } else {
+                    acc = acc.concat(Transform2D { m: [c, s, -s, c, 0.0, 0.0] });
+                }
+            }
+            "matrix" if nums.len() >= 6 => {
+                acc = acc.concat(Transform2D {
+                    m: [nums[0], nums[1], nums[2], nums[3], nums[4], nums[5]],
+                });
+            }
+            _ => {}
+        }
+        rest = rest[rp + 1..].trim_start();
+    }
+    acc
+}
+
+fn find_closing_tag(haystack: &str, tag_lower: &str) -> Option<(usize, usize)> {
+    let bytes = haystack.as_bytes();
+    let n = bytes.len();
+    let tbytes = tag_lower.as_bytes();
+    let tlen = tbytes.len();
+    let mut pos = 0usize;
+    while pos + 2 + tlen < n {
+        if bytes[pos] == b'<' && bytes[pos + 1] == b'/' {
+            let name_start = pos + 2;
+            let name_end = name_start + tlen;
+            if name_end <= n && bytes[name_start..name_end].eq_ignore_ascii_case(tbytes) {
+                let mut k = name_end;
+                while k < n && bytes[k].is_ascii_whitespace() {
+                    k += 1;
+                }
+                if k < n && bytes[k] == b'>' {
+                    return Some((pos, k + 1));
+                }
+            }
+        }
+        pos += 1;
+    }
+    None
+}
+
+fn strip_xml_tags(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    let mut in_tag = false;
+    for ch in raw.chars() {
+        match ch {
+            '<' => in_tag = true,
+            '>' => in_tag = false,
+            _ if !in_tag => out.push(ch),
+            _ => {}
+        }
+    }
+    out
+}
+
+fn decode_xml_text(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    let mut chars = raw.chars();
+    while let Some(ch) = chars.next() {
+        if ch == '&' {
+            let mut ent = String::new();
+            let mut closed = false;
+            for c in chars.by_ref() {
+                if c == ';' {
+                    closed = true;
+                    break;
+                }
+                ent.push(c);
+                if ent.len() > 12 {
+                    break;
+                }
+            }
+            if closed {
+                match ent.as_str() {
+                    "amp" => out.push('&'),
+                    "lt" => out.push('<'),
+                    "gt" => out.push('>'),
+                    "quot" => out.push('"'),
+                    "apos" => out.push('\''),
+                    "nbsp" => out.push(' '),
+                    s if s.starts_with("#x") || s.starts_with("#X") => {
+                        if let Some(decoded) = u32::from_str_radix(&s[2..], 16).ok().and_then(char::from_u32) {
+                            out.push(decoded);
+                        }
+                    }
+                    s if s.starts_with('#') => {
+                        if let Some(decoded) = s[1..].parse::<u32>().ok().and_then(char::from_u32) {
+                            out.push(decoded);
+                        }
+                    }
+                    _ => {
+                        out.push('&');
+                        out.push_str(&ent);
+                        out.push(';');
+                    }
+                }
+            } else {
+                out.push('&');
+                out.push_str(&ent);
+            }
+        } else {
+            out.push(ch);
+        }
+    }
+    let mut collapsed = String::with_capacity(out.len());
+    let mut prev_ws = true;
+    for ch in out.chars() {
+        if ch.is_ascii_whitespace() {
+            if !prev_ws {
+                collapsed.push(' ');
+                prev_ws = true;
+            }
+        } else {
+            collapsed.push(ch);
+            prev_ws = false;
+        }
+    }
+    if collapsed.ends_with(' ') {
+        collapsed.pop();
+    }
+    collapsed
 }
 
 fn parse_transform(raw: &str) -> Option<String> {
@@ -633,6 +924,138 @@ fn emit_svg_path_d(out: &mut String, d: &str) {
     }
 }
 
+fn push_svg_text_labels(
+    labels: &mut Vec<VectorLabel>,
+    inner_raw: &str,
+    attrs: &[(String, String)],
+    st: Style,
+    elem_tf: Transform2D,
+) {
+    let base_x = get_attr(attrs, "x").and_then(parse_num).unwrap_or(0.0)
+        + get_attr(attrs, "dx")
+            .and_then(|v| parse_len_with_em(v, st.font_size))
+            .unwrap_or(0.0);
+    let baseline_adj = match get_attr(attrs, "dominant-baseline")
+        .map(|s| s.trim().to_ascii_lowercase())
+        .as_deref()
+    {
+        Some("middle") | Some("central") => st.font_size * 0.35,
+        Some("hanging") | Some("text-before-edge") => st.font_size * 0.75,
+        _ => 0.0,
+    };
+    let base_y = get_attr(attrs, "y").and_then(parse_num).unwrap_or(0.0)
+        + get_attr(attrs, "dy")
+            .and_then(|v| parse_len_with_em(v, st.font_size))
+            .unwrap_or(0.0)
+        + baseline_adj;
+
+    let explicit_fill_none = get_attr(attrs, "fill")
+        .map(|v| v.trim().eq_ignore_ascii_case("none"))
+        .unwrap_or(false);
+
+    let emit_one = |labels: &mut Vec<VectorLabel>,
+                    raw_txt: &str,
+                    lx: f64,
+                    ly: f64,
+                    lst: Style,
+                    skip_none: bool| {
+        let text = decode_xml_text(&strip_xml_tags(raw_txt));
+        if text.is_empty() {
+            return;
+        }
+        let col = if let Some(c) = lst.fill {
+            c
+        } else if skip_none {
+            return;
+        } else if let Some(c) = lst.stroke {
+            c
+        } else {
+            return;
+        };
+        let (px, py) = elem_tf.apply(lx, ly);
+        let size_pt = (lst.font_size * elem_tf.scale_factor()).max(1.0);
+        labels.push(VectorLabel {
+            x: px,
+            y: py,
+            text,
+            size_pt,
+            bold: lst.font_bold,
+            align: lst.text_align,
+            rgb: color_to_u8(col),
+        });
+    };
+
+    let has_tspan = inner_raw
+        .as_bytes()
+        .windows(6)
+        .any(|w| w.eq_ignore_ascii_case(b"<tspan"));
+
+    if has_tspan {
+        let mut positioned_spans: Vec<(String, f64, f64, Style, bool)> = Vec::new();
+        let mut any_positioned = false;
+        let mut cur_x = base_x;
+        let mut cur_y = base_y;
+        let b = inner_raw.as_bytes();
+        let mut p = 0usize;
+        while p < b.len() {
+            if b[p] == b'<' && p + 6 <= b.len() && b[p..p + 6].eq_ignore_ascii_case(b"<tspan") {
+                if let Some(gt_rel) = inner_raw[p..].find('>') {
+                    let open_tag = &inner_raw[p + 1..p + gt_rel];
+                    let self_close = open_tag.trim_end().ends_with('/');
+                    let t_attrs = parse_attrs(open_tag.trim_end_matches('/').get(5..).unwrap_or(""));
+                    let t_st = apply_style(st, &t_attrs);
+                    let mut span_pos = false;
+                    if let Some(vx) = get_attr(&t_attrs, "x").and_then(parse_num) {
+                        cur_x = vx;
+                        span_pos = true;
+                    }
+                    if let Some(vy) = get_attr(&t_attrs, "y").and_then(parse_num) {
+                        cur_y = vy + baseline_adj;
+                        span_pos = true;
+                    }
+                    if let Some(dx) =
+                        get_attr(&t_attrs, "dx").and_then(|v| parse_len_with_em(v, t_st.font_size))
+                    {
+                        cur_x += dx;
+                        span_pos = true;
+                    }
+                    if let Some(dy) =
+                        get_attr(&t_attrs, "dy").and_then(|v| parse_len_with_em(v, t_st.font_size))
+                    {
+                        cur_y += dy;
+                        span_pos = true;
+                    }
+                    if span_pos {
+                        any_positioned = true;
+                    }
+                    p += gt_rel + 1;
+                    if !self_close {
+                        if let Some((cend, cafter)) = find_closing_tag(&inner_raw[p..], "tspan") {
+                            let span_body = &inner_raw[p..p + cend];
+                            let span_none = get_attr(&t_attrs, "fill")
+                                .map(|v| v.trim().eq_ignore_ascii_case("none"))
+                                .unwrap_or(explicit_fill_none);
+                            positioned_spans.push((span_body.to_string(), cur_x, cur_y, t_st, span_none));
+                            p += cafter;
+                            continue;
+                        }
+                    }
+                    continue;
+                }
+            }
+            p += 1;
+        }
+        if any_positioned && !positioned_spans.is_empty() {
+            for (body, sx, sy, sst, snone) in positioned_spans {
+                emit_one(labels, &body, sx, sy, sst, snone);
+            }
+            return;
+        }
+    }
+
+    emit_one(labels, inner_raw, base_x, base_y, st, explicit_fill_none);
+}
+
 /// Parses an SVG XML document into a native PDF vector drawing ready for infinite-DPI embedding.
 pub fn parse_svg(svg_xml: &str) -> Option<VectorSvg> {
     let start_idx = svg_xml.find("<svg")?;
@@ -643,7 +1066,9 @@ pub fn parse_svg(svg_xml: &str) -> Option<VectorSvg> {
     let mut vb_w = 0.0_f64;
     let mut vb_h = 0.0_f64;
     let mut ops = String::new();
-    let mut style_stack: Vec<(Style, bool)> = vec![(Style::default(), false)];
+    let mut labels: Vec<VectorLabel> = Vec::new();
+    let mut style_stack: Vec<(Style, Transform2D, bool)> =
+        vec![(Style::default(), Transform2D::identity(), false)];
 
     let bytes = body.as_bytes();
     let n = bytes.len();
@@ -674,7 +1099,7 @@ pub fn parse_svg(svg_xml: &str) -> Option<VectorSvg> {
             if cname == "defs" || cname == "clippath" || cname == "mask" {
                 in_defs = false;
             } else if cname == "g" && style_stack.len() > 1 {
-                if let Some((_, pushed_q)) = style_stack.pop() {
+                if let Some((_, _, pushed_q)) = style_stack.pop() {
                     if pushed_q {
                         ops.push_str("Q\n");
                     }
@@ -701,7 +1126,10 @@ pub fn parse_svg(svg_xml: &str) -> Option<VectorSvg> {
             continue;
         }
 
-        let parent_style = style_stack.last().map(|(s, _)| *s).unwrap_or_default();
+        let (parent_style, parent_tf) = style_stack
+            .last()
+            .map(|(s, tf, _)| (*s, *tf))
+            .unwrap_or((Style::default(), Transform2D::identity()));
         let st = apply_style(parent_style, &attrs);
 
         match tag_name.as_str() {
@@ -730,15 +1158,34 @@ pub fn parse_svg(svg_xml: &str) -> Option<VectorSvg> {
             }
             "g" => {
                 let mut pushed_q = false;
-                if let Some(tf) = get_attr(&attrs, "transform").and_then(parse_transform) {
-                    ops.push_str("q\n");
-                    ops.push_str(&tf);
-                    pushed_q = true;
-                }
+                let cur_tf = match get_attr(&attrs, "transform") {
+                    Some(raw_tf) => {
+                        if let Some(tf_ops) = parse_transform(raw_tf) {
+                            ops.push_str("q\n");
+                            ops.push_str(&tf_ops);
+                            pushed_q = true;
+                        }
+                        parent_tf.concat(parse_transform_matrix(raw_tf))
+                    }
+                    None => parent_tf,
+                };
                 if !self_closing {
-                    style_stack.push((st, pushed_q));
+                    style_stack.push((st, cur_tf, pushed_q));
                 } else if pushed_q {
                     ops.push_str("Q\n");
+                }
+            }
+            "text" => {
+                if !self_closing {
+                    if let Some((content_end, after_close)) = find_closing_tag(&body[i..], "text") {
+                        let inner_raw = &body[i..i + content_end];
+                        i += after_close;
+                        let elem_tf = match get_attr(&attrs, "transform") {
+                            Some(raw_tf) => parent_tf.concat(parse_transform_matrix(raw_tf)),
+                            None => parent_tf,
+                        };
+                        push_svg_text_labels(&mut labels, inner_raw, &attrs, st, elem_tf);
+                    }
                 }
             }
             "rect" => {
@@ -861,27 +1308,44 @@ pub fn parse_svg(svg_xml: &str) -> Option<VectorSvg> {
         vb_w,
         vb_h,
         pdf_ops: ops,
+        labels,
     })
 }
 
 impl VectorSvg {
+    /// Computes the exact aspect-preserving fit transform `(scale, ox_pt, oy_top_pt)` in top-down
+    /// PDF page points for a MediaBox `(x, y, w, h)` in centipoints:
+    /// - `px_pt = ox_pt + (svg_x - self.vb_x) * scale`
+    /// - `py_pt = oy_top_pt + (svg_y - self.vb_y) * scale`
+    pub fn compute_fit_transform(&self, x: u32, y: u32, w: u32, h: u32) -> (f64, f64, f64) {
+        let x_pt = x as f64 / 100.0;
+        let y_pt = y as f64 / 100.0;
+        let w_pt = w as f64 / 100.0;
+        let h_pt = h as f64 / 100.0;
+
+        let scale = (w_pt / self.vb_w.max(1e-6)).min(h_pt / self.vb_h.max(1e-6));
+        let draw_w = self.vb_w * scale;
+        let draw_h = self.vb_h * scale;
+        let ox_pt = x_pt + (w_pt - draw_w) * 0.5;
+        let oy_top_pt = y_pt + (h_pt - draw_h) * 0.5;
+        (scale, ox_pt, oy_top_pt)
+    }
+
     /// Emits this vector SVG directly into a PDF page stream inside `(x_cpt, y_cpt, w_cpt, h_cpt)`
     /// (top-down layout centipoints), preserving aspect ratio and clipping cleanly to the box.
     pub fn emit_pdf(&self, out: &mut Vec<u8>, page_h_cpt: u32, x_cpt: u32, y_cpt: u32, w_cpt: u32, h_cpt: u32) {
         let x_pt = x_cpt as f64 / 100.0;
         let w_pt = w_cpt as f64 / 100.0;
         let h_pt = h_cpt as f64 / 100.0;
+        let page_h_pt = page_h_cpt as f64 / 100.0;
         let y_bot = (page_h_cpt.saturating_sub(y_cpt + h_cpt)) as f64 / 100.0;
 
-        let scale = (w_pt / self.vb_w.max(1e-6)).min(h_pt / self.vb_h.max(1e-6));
-        let draw_w = self.vb_w * scale;
-        let draw_h = self.vb_h * scale;
-        let ox = x_pt + (w_pt - draw_w) * 0.5;
-        let oy_top = y_bot + (h_pt + draw_h) * 0.5;
+        let (scale, ox_pt, oy_top_pt) = self.compute_fit_transform(x_cpt, y_cpt, w_cpt, h_cpt);
+        let oy_top_pdf = page_h_pt - oy_top_pt;
 
         // Clip to bounding box, then transform SVG top-down (vb_x, vb_y) -> PDF bottom-up
-        let tx = ox - self.vb_x * scale;
-        let ty = oy_top + self.vb_y * scale;
+        let tx = ox_pt - self.vb_x * scale;
+        let ty = oy_top_pdf + self.vb_y * scale;
         out.extend_from_slice(
             format!(
                 "q {x_pt:.2} {y_bot:.2} {w_pt:.2} {h_pt:.2} re W n {scale:.5} 0 0 {:.5} {tx:.3} {ty:.3} cm\n",
@@ -911,5 +1375,94 @@ mod tests {
         assert!(svg.pdf_ops.contains("0.145 0.388 0.922 rg"));
         assert!(svg.pdf_ops.contains("12.000 20.000 m"));
         assert!(svg.pdf_ops.contains("f\n"));
+        assert!(svg.labels.is_empty());
+    }
+
+    #[test]
+    fn parses_svg_text_elements_and_group_transforms() {
+        let xml = r##"<svg viewBox="0 0 400 200" xmlns="http://www.w3.org/2000/svg">
+            <rect x="0" y="0" width="400" height="200" fill="#FFFFFF"/>
+            <text x="200" y="28" font-size="16" font-weight="bold" text-anchor="middle" fill="#0F172A">Q4 Revenue &amp; Margin ($1.4M)</text>
+            <g transform="translate(50, 80) scale(2)">
+                <text x="10" y="15" font-size="10" text-anchor="end" fill="#2563EB">98.4%</text>
+            </g>
+            <text x="24" y="170" style="font-size: 11px; font-weight: 700; fill: #10B981; text-anchor: start">α/β • ₹420 • €99 • 36° • π</text>
+        </svg>"##;
+        let svg = parse_svg(xml).expect("svg with text must parse");
+        assert_eq!(svg.labels.len(), 3);
+
+        let title = &svg.labels[0];
+        assert_eq!(title.text, "Q4 Revenue & Margin ($1.4M)");
+        assert!((title.x - 200.0).abs() < 1e-6);
+        assert!((title.y - 28.0).abs() < 1e-6);
+        assert!((title.size_pt - 16.0).abs() < 1e-6);
+        assert!(title.bold);
+        assert_eq!(title.align, 1);
+        assert_eq!(title.rgb, (0x0F, 0x17, 0x2A));
+
+        let transformed = &svg.labels[1];
+        assert_eq!(transformed.text, "98.4%");
+        assert!((transformed.x - 70.0).abs() < 1e-6); // 50 + 10*2
+        assert!((transformed.y - 110.0).abs() < 1e-6); // 80 + 15*2
+        assert!((transformed.size_pt - 20.0).abs() < 1e-6); // 10 * 2
+        assert!(!transformed.bold);
+        assert_eq!(transformed.align, 2);
+        assert_eq!(transformed.rgb, (0x25, 0x63, 0xEB));
+
+        let uni = &svg.labels[2];
+        assert_eq!(uni.text, "α/β • ₹420 • €99 • 36° • π");
+        assert!(uni.bold);
+        assert_eq!(uni.align, 0);
+        assert_eq!(uni.rgb, (0x10, 0xB9, 0x81));
+    }
+
+    #[test]
+    fn compute_fit_transform_matches_emit_pdf_ctm() {
+        let xml = r##"<svg viewBox="10 20 200 100"><rect x="10" y="20" width="200" height="100" fill="#000"/></svg>"##;
+        let svg = parse_svg(xml).expect("svg must parse");
+        let page_h = 84189u32;
+        let (x, y, w, h) = (5000u32, 10000u32, 40000u32, 30000u32);
+        let (scale, ox_pt, oy_top_pt) = svg.compute_fit_transform(x, y, w, h);
+        // Box is 400x300 pt, viewBox is 200x100 -> scale = min(400/200, 300/100) = 2.0
+        assert!((scale - 2.0).abs() < 1e-9);
+        assert!((ox_pt - 50.0).abs() < 1e-9);
+        // draw_h = 200, h_pt = 300 -> centered vertically at y_pt + 50 = 150.0
+        assert!((oy_top_pt - 150.0).abs() < 1e-9);
+
+        let mut pdf_stream = Vec::new();
+        svg.emit_pdf(&mut pdf_stream, page_h, x, y, w, h);
+        let s = String::from_utf8(pdf_stream).expect("utf8 pdf ops");
+        let expected_tx = ox_pt - svg.vb_x * scale;
+        let expected_ty = (page_h as f64 / 100.0 - oy_top_pt) + svg.vb_y * scale;
+        let expected_cm = format!("{scale:.5} 0 0 {:.5} {expected_tx:.3} {expected_ty:.3} cm", -scale);
+        assert!(s.contains(&expected_cm), "expected CTM '{expected_cm}' in stream:\n{s}");
+    }
+
+    #[test]
+    fn parses_svg_tspan_and_nested_transforms() {
+        let xml = r##"<svg viewBox="0 0 300 150">
+            <g transform="translate(10, 20)" fill="rgba(30, 41, 59, 0.9)" font-size="14">
+                <g transform="scale(1.5)">
+                    <text x="10" y="20" text-anchor="middle">
+                        <tspan x="10" dy="0" font-weight="bold">Line 1</tspan>
+                        <tspan x="10" dy="1.2em">Line 2</tspan>
+                    </text>
+                </g>
+            </g>
+        </svg>"##;
+        let svg = parse_svg(xml).expect("svg must parse");
+        assert_eq!(svg.labels.len(), 2);
+        assert_eq!(svg.labels[0].text, "Line 1");
+        assert!(svg.labels[0].bold);
+        assert_eq!(svg.labels[0].align, 1);
+        assert_eq!(svg.labels[0].rgb, (30, 41, 59));
+        assert!((svg.labels[0].x - 25.0).abs() < 1e-6); // 10 + 10*1.5
+        assert!((svg.labels[0].y - 50.0).abs() < 1e-6); // 20 + 20*1.5
+        assert!((svg.labels[0].size_pt - 21.0).abs() < 1e-6); // 14 * 1.5
+
+        assert_eq!(svg.labels[1].text, "Line 2");
+        assert!(!svg.labels[1].bold);
+        // dy = 1.2 * 14 = 16.8 in local coords -> 20 + (20 + 16.8) * 1.5 = 75.2
+        assert!((svg.labels[1].y - 75.2).abs() < 1e-6);
     }
 }

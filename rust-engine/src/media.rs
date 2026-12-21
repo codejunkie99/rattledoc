@@ -79,6 +79,7 @@ pub struct BrandKit {
     pub attachments: Vec<crate::pdfa_facturx::PdfAttachment>,
     pub encrypt: Option<crate::pdf_crypto::PdfEncryptOptions>,
     pub sign: Option<crate::pdf_crypto::PdfSignOptions>,
+    pub frame_ms: f64,
 }
 
 /// Applies optional Brand Kit overrides onto `.rdoc` frontmatter cleanly without disturbing document body.

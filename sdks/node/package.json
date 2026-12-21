@@ -1,6 +1,6 @@
 {
   "name": "@rattledoc/sdk",
-  "version": "2.7.0",
+  "version": "3.0.0",
   "description": "Zero-Chrome HarfBuzz PDF, PDF/A-3b Factur-X, AES-128, PAdES Signing, HTML/CSS & Merge SDK for Node.js & TypeScript",
   "type": "module",
   "main": "./index.mjs",

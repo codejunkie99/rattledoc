@@ -1,7 +1,7 @@
 //! RattleDoc — Single-Binary PDF 1.4, Retina PNG, OOXML PPTX, REST API & MCP Engine
 //! Core parser & layout authored in Anthropic Rattle (.rt) · Native O3 cross-platform build (zero deps).
 
-use rattledoc::html_css::html_to_rdoc;
+use rattledoc::html_css::html_to_rdoc_at_frame;
 use rattledoc::invoice::{
     build_invoice_from_json, build_report_from_json, build_statement_from_json,
 };
@@ -70,6 +70,12 @@ fn parse_brand_flags(extra: &[String], base_dir: Option<PathBuf>) -> BrandKit {
             "--primary" if i + 1 < extra.len() => { kit.primary = Some(extra[i + 1].clone()); i += 2; }
             "--bg" if i + 1 < extra.len() => { kit.bg = Some(extra[i + 1].clone()); i += 2; }
             "--footer" if i + 1 < extra.len() => { kit.footer = Some(extra[i + 1].clone()); i += 2; }
+            "--frame" | "--frame-ms" if i + 1 < extra.len() => {
+                if let Ok(ms) = extra[i + 1].trim_end_matches("ms").trim().parse::<f64>() {
+                    kit.frame_ms = ms;
+                }
+                i += 2;
+            }
             "--pdfa3" | "--facturx" | "--zugferd" => { kit.pdfa3 = true; i += 1; }
             "--password" if i + 1 < extra.len() => { user_pw = Some(extra[i + 1].clone()); i += 2; }
             "--owner-password" if i + 1 < extra.len() => { owner_pw = Some(extra[i + 1].clone()); i += 2; }
@@ -148,22 +154,23 @@ fn apply_optional_data_flag(source: String, extra: &[String]) -> Result<String, 
 
 fn print_help() {
     println!(
-        r#"RattleDoc 2.5.0 — The Universal Zero-Chrome Document Engine (Markdown, HTML/CSS, LaTeX Math, Syntax Code, Bookmarks/TOC, PDF/A-3b, PAdES, AES-128, PPTX & MCP)
-Core authored in Anthropic Rattle (.rt) · Pure-Rust HarfBuzz (rustybuzz) + RustCrypto · Zero C/Chrome/TeXLive dependencies
+        r#"RattleDoc 3.0.0 — The Universal Zero-Chrome Document & Graphics Engine (Markdown, HTML/CSS, HTML5 <canvas>, Chart.js, 3D WebGL, @keyframes, LaTeX Math, Syntax Code, Bookmarks/TOC, PDF/A-3b, PAdES, AES-128, PPTX & MCP)
+Core authored in Anthropic Rattle (.rt) · Pure-Rust HarfBuzz (rustybuzz) + RustCrypto · Zero C/Chrome/V8/TeXLive dependencies
 
 USAGE:
-  rattledoc <in.md|in.html|in.rdoc|template:ID> <out.pdf|out.pptx> [--toc] [FLAGS]
+  rattledoc <in.md|in.html|in.rdoc|template:ID> <out.pdf|out.pptx> [--toc] [--frame <ms>] [FLAGS]
       Universal zero-flag compile (auto-detects Markdown, HTML+CSS, or .rdoc input and PDF/PPTX output)
 
   rattledoc --md <in.md|-> <out.pdf|-> [--toc] [--data data.json] [FLAGS]
       First-class GitHub Flavored Markdown -> PDF (Auto-TOC, PDF /Outlines bookmarks, LaTeX math,
       syntax-highlighted code blocks, GitHub Alerts, footnotes, tables, task lists)
 
-  rattledoc --html <in.html|-> <out.pdf|-> [--data data.json] [FLAGS]
-      HTML5+CSS print compiler (@page headers/footers, Flexbox/Grid, cards, vector <svg>, {{Mustache}})
+  rattledoc --html <in.html|-> <out.pdf|-> [--frame <ms>] [--data data.json] [FLAGS]
+      HTML5+CSS print compiler (@page headers/footers, Flexbox/Grid, <canvas> 2D JS, Chart.js,
+      3D WebGL surfaces, CSS @keyframes at --frame <ms>, vector <svg>, {{Mustache}})
 
-  rattledoc --pdf <in.rdoc|in.md|template:ID|-> <out.pdf|-> [FLAGS]
-      Render subsetted OpenType PDF (HarfBuzz global scripts, .ttf/.ttc/.otf, charts, SVG, math, code)
+  rattledoc --pdf <in.rdoc|in.md|in.html|template:ID|-> <out.pdf|-> [--frame <ms>] [FLAGS]
+      Render subsetted OpenType PDF (HarfBuzz global scripts, .ttf/.ttc/.otf, Canvas/Chart.js/3D, SVG, math, code)
 
   rattledoc --invoice-json <in.json|-> <out.pdf|-> [--facturx] [FLAGS]
   rattledoc --statement-json <in.json|-> <out.pdf|-> [FLAGS]
@@ -173,6 +180,7 @@ USAGE:
   rattledoc --pptx / --png / --zip / --both / templates / mcp / mcp-config / serve
 
 FLAGS (work across --md, --html, --pdf, --invoice-json, --statement-json, --report-json):
+  --frame MS                Capture HTML5 <canvas>, 3D camera rotation & CSS @keyframes at timestamp (ms)
   --toc                     Auto-generate clickable Table of Contents (2-pass exact page numbers)
   --theme NAME              slate | ocean | forest | warm | dark
   --page PRESET             a4 | a4-landscape | letter | letter-landscape | 16x9 | square
@@ -200,7 +208,7 @@ fn main() {
     match args[1].as_str() {
         "--help" | "-h" | "help" => print_help(),
         "--version" | "-V" => {
-            println!("rattledoc 2.5.0 (Universal Zero-Chrome Doc Engine: Markdown + Math + Syntax Code + Bookmarks/TOC + HTML/CSS + HarfBuzz + PDF/A-3b + AES-128 + PAdES + PPTX + MCP)");
+            println!("rattledoc 3.0.0 (Universal Zero-Chrome Doc & Graphics Engine: HTML5 Canvas + Chart.js + 3D WebGL + @keyframes + Markdown + Math + Syntax Code + Bookmarks/TOC + HTML/CSS + HarfBuzz + PDF/A-3b + AES-128 + PAdES + PPTX + MCP)");
         }
         "mcp" => {
             if let Err(e) = run_mcp_stdio() {
@@ -273,16 +281,16 @@ fn main() {
                         Err(e) => { eprintln!("error: {}", e); std::process::exit(1); }
                     };
                     let force_toc = args[4..].iter().any(|f| f == "--toc");
+                    let kit = parse_brand_flags(&args[4..], base_dir);
                     let rdoc = if rattledoc::markdown::is_markdown_path(&args[2]) {
                         rattledoc::markdown::markdown_to_rdoc(&interp, force_toc)
                     } else if args[2].to_ascii_lowercase().ends_with(".html")
                         || args[2].to_ascii_lowercase().ends_with(".htm")
                     {
-                        html_to_rdoc(&interp)
+                        html_to_rdoc_at_frame(&interp, kit.frame_ms)
                     } else {
                         interp
                     };
-                    let kit = parse_brand_flags(&args[4..], base_dir);
                     let (bytes, _ms) = render_pdf_native(&rdoc, &kit);
                     if let Err(e) = write_output(&args[3], &bytes) {
                         eprintln!("error: {}", e);
@@ -318,8 +326,8 @@ fn main() {
                         Ok(s) => s,
                         Err(e) => { eprintln!("error: {}", e); std::process::exit(1); }
                     };
-                    let rdoc = html_to_rdoc(&html);
                     let kit = parse_brand_flags(&args[4..], base_dir);
+                    let rdoc = html_to_rdoc_at_frame(&html, kit.frame_ms);
                     let (bytes, _ms) = render_pdf_native(&rdoc, &kit);
                     if let Err(e) = write_output(&args[3], &bytes) {
                         eprintln!("error: {}", e);
@@ -517,8 +525,14 @@ fn main() {
         }
         "--pptx" if args.len() >= 4 => {
             match read_input(&args[2]) {
-                Ok((rdoc, base_dir)) => {
+                Ok((raw, base_dir)) => {
                     let kit = parse_brand_flags(&args[4..], base_dir);
+                    let lower = args[2].to_ascii_lowercase();
+                    let rdoc = if lower.ends_with(".html") || lower.ends_with(".htm") {
+                        html_to_rdoc_at_frame(&raw, kit.frame_ms)
+                    } else {
+                        raw
+                    };
                     let (bytes, _slides, _ms) = render_pptx_native(&rdoc, &kit);
                     if let Err(e) = write_output(&args[3], &bytes) {
                         eprintln!("error: {}", e);
@@ -530,8 +544,14 @@ fn main() {
         }
         "--png" if args.len() >= 4 => {
             match read_input(&args[2]) {
-                Ok((rdoc, base_dir)) => {
+                Ok((raw, base_dir)) => {
                     let kit = parse_brand_flags(&args[4..], base_dir);
+                    let lower = args[2].to_ascii_lowercase();
+                    let rdoc = if lower.ends_with(".html") || lower.ends_with(".htm") {
+                        html_to_rdoc_at_frame(&raw, kit.frame_ms)
+                    } else {
+                        raw
+                    };
                     if let Err(e) = std::fs::create_dir_all(&args[3]) {
                         eprintln!("error creating dir '{}': {}", args[3], e);
                         std::process::exit(1);
@@ -550,8 +570,14 @@ fn main() {
         }
         "--zip" if args.len() >= 4 => {
             match read_input(&args[2]) {
-                Ok((rdoc, base_dir)) => {
+                Ok((raw, base_dir)) => {
                     let kit = parse_brand_flags(&args[4..], base_dir);
+                    let lower = args[2].to_ascii_lowercase();
+                    let rdoc = if lower.ends_with(".html") || lower.ends_with(".htm") {
+                        html_to_rdoc_at_frame(&raw, kit.frame_ms)
+                    } else {
+                        raw
+                    };
                     let (pdf_bytes, _) = render_pdf_native(&rdoc, &kit);
                     let (slides, _) = render_pngs_compressed(&rdoc, &kit);
                     let mut entries: Vec<ZipEntry<'_>> = Vec::with_capacity(slides.len() + 1);
@@ -570,8 +596,14 @@ fn main() {
         }
         "--both" if args.len() >= 5 => {
             match read_input(&args[2]) {
-                Ok((rdoc, base_dir)) => {
+                Ok((raw, base_dir)) => {
                     let kit = parse_brand_flags(&args[5..], base_dir);
+                    let lower = args[2].to_ascii_lowercase();
+                    let rdoc = if lower.ends_with(".html") || lower.ends_with(".htm") {
+                        html_to_rdoc_at_frame(&raw, kit.frame_ms)
+                    } else {
+                        raw
+                    };
                     let (pdf_bytes, _) = render_pdf_native(&rdoc, &kit);
                     if let Err(e) = write_output(&args[3], &pdf_bytes) {
                         eprintln!("error: {}", e);
@@ -603,15 +635,15 @@ fn main() {
                         Err(e) => { eprintln!("error: {}", e); std::process::exit(1); }
                     };
                     let force_toc = extra.iter().any(|f| f == "--toc");
+                    let kit = parse_brand_flags(extra, base_dir);
                     let lower_in = in_arg.to_ascii_lowercase();
                     let rdoc = if rattledoc::markdown::is_markdown_path(in_arg) {
                         rattledoc::markdown::markdown_to_rdoc(&interp, force_toc)
                     } else if lower_in.ends_with(".html") || lower_in.ends_with(".htm") {
-                        html_to_rdoc(&interp)
+                        html_to_rdoc_at_frame(&interp, kit.frame_ms)
                     } else {
                         interp
                     };
-                    let kit = parse_brand_flags(extra, base_dir);
                     let bytes = if out_arg.to_ascii_lowercase().ends_with(".pptx") {
                         render_pptx_native(&rdoc, &kit).0
                     } else {

@@ -373,7 +373,7 @@ dependencies = [
 
 [[package]]
 name = "rattledoc"
-version = "2.7.0"
+version = "3.0.0"
 dependencies = [
  "aes",
  "md-5",
@@ -385,7 +385,7 @@ dependencies = [
 
 [[package]]
 name = "rattledoc-app"
-version = "2.7.0"
+version = "3.0.0"
 dependencies = [
  "rattledoc",
  "rune",
