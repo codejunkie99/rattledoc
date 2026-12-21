@@ -1,7 +1,7 @@
 class Rattledoc < Formula
   desc "Universal zero-Chrome document engine: Markdown, HTML/CSS, LaTeX Math, Syntax Code, Bookmarks/TOC, HarfBuzz, PDF/A-3b, PAdES, AES-128 & PPTX"
   homepage "https://github.com/codejunkie99/rattledoc"
-  url "https://github.com/codejunkie99/rattledoc/archive/refs/tags/v2.6.0.tar.gz"
+  url "https://github.com/codejunkie99/rattledoc/archive/refs/tags/v2.7.0.tar.gz"
   license "Apache-2.0"
   head "https://github.com/codejunkie99/rattledoc.git", branch: "main"
 
@@ -13,6 +13,6 @@ class Rattledoc < Formula
   end
 
   test do
-    assert_match "rattledoc 2.6.0", shell_output("#{bin}/rattledoc --version")
+    assert_match "rattledoc 2.7.0", shell_output("#{bin}/rattledoc --version")
   end
 end

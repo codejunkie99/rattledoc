@@ -1,5 +1,5 @@
-//! RattleDoc — Native GPU-rendered Liquid Glass Desktop Studio built with `anomalyco/rune`
-//! over our formally verified Anthropic Rattle / Rust PDF 1.4 & Retina PNG layout engine.
+//! RattleDoc — Native GPU-rendered Obsidian IDE Document Studio built with `anomalyco/rune`
+//! over our formally verified Anthropic Rattle / Rust PDF & Retina PNG layout engine.
 //!
 //! Zero WKWebView · Zero Electron · Zero Localhost · Zero Docker · Pure native GPU Rust.
 
@@ -16,16 +16,14 @@ mod view;
 
 use rune::{App, AppSpec, Chrome, ColorScheme};
 
-use crate::state::{ActiveModal, ActivePopover, AppState, StageMode};
+use crate::state::{ActiveModal, ActivePopover, AppState, RailSection, WorkspaceView};
 
 fn init_app() -> AppState {
     AppState::new(rune::is_headless())
 }
 
 fn main() {
-    // Overlap Metal shader/GPU warmup with NSApplication startup on macOS.
     rune::prewarm_gpu();
-
     rune::set_app_id("dev.rattledoc.studio");
 
     let spec = AppSpec::<AppState> {
@@ -35,69 +33,52 @@ fn main() {
         on_key: Some(desktop::on_key),
         scenes: &[
             ("default", |_: &mut AppState| {}),
-            ("obsidian", |s: &mut AppState| {
-                s.dark_mode = true;
-                s.inspector_open = true;
-                s.stage_mode = StageMode::Focus;
+            ("ai-bar", |s: &mut AppState| {
+                s.ai_bar_open = true;
             }),
-            ("obsidian-spread", |s: &mut AppState| {
-                s.dark_mode = true;
+            ("mcp", |s: &mut AppState| {
+                s.active_rail = RailSection::McpAi;
             }),
-            ("agents", |s: &mut AppState| {
-                s.dark_mode = true;
-                s.popover = Some(ActivePopover::Agents);
-            }),
-            ("source", |s: &mut AppState| {
-                s.inspector_open = true;
+            ("outline", |s: &mut AppState| {
+                s.active_rail = RailSection::Outline;
             }),
             ("templates", |s: &mut AppState| {
-                s.modal = Some(ActiveModal::Templates);
+                s.active_rail = RailSection::Templates;
             }),
-            ("slash", |s: &mut AppState| {
-                s.popover = Some(ActivePopover::SlashMenu);
+            ("math", |s: &mut AppState| {
+                s.active_rail = RailSection::MathSvg;
             }),
-            ("security", |s: &mut AppState| {
-                s.popover = Some(ActivePopover::Security);
+            ("lock", |s: &mut AppState| {
+                s.active_rail = RailSection::LockSign;
             }),
-            ("style", |s: &mut AppState| {
-                s.popover = Some(ActivePopover::Style);
+            ("review", |s: &mut AppState| {
+                s.workspace_view = WorkspaceView::Review;
+            }),
+            ("history", |s: &mut AppState| {
+                s.workspace_view = WorkspaceView::History;
             }),
             ("export", |s: &mut AppState| {
                 s.popover = Some(ActivePopover::Export);
             }),
-            ("focus", |s: &mut AppState| {
-                s.stage_mode = StageMode::Focus;
-                s.active_page = 1;
-            }),
             ("palette", |s: &mut AppState| {
                 s.modal = Some(ActiveModal::CommandPalette);
-            }),
-            ("present", |s: &mut AppState| {
-                s.modal = Some(ActiveModal::Present);
             }),
             ("proofs", |s: &mut AppState| {
                 s.modal = Some(ActiveModal::Proofs);
             }),
         ],
-        ..AppSpec::new(
-            "RattleDoc",
-            (1440.0, 900.0),
-            init_app,
-            view::view,
-        )
+        ..AppSpec::new("RattleDoc", (1440.0, 900.0), init_app, view::view)
     };
 
-    // Dedicated macOS titlebar traffic-light placement & drag_regions-only window movement
-    // (clicking anywhere inside the canvas or inspector never drags the window).
     let chrome = Chrome {
         full_size_content: true,
-        traffic_lights: Some((16.0, 22.0)),
+        traffic_lights: Some((16.0, 16.0)),
         drag_regions: true,
     };
 
     let base = App::new(spec)
         .chrome(chrome)
-        .color_scheme(ColorScheme::Light)
+        .color_scheme(ColorScheme::Dark)
         .on_open_files(|s: &mut AppState, paths, _| {
             if let Some(p) = paths.into_iter().next() {
                 s.load_rdoc_file(p.to_path_buf());
@@ -130,67 +111,57 @@ mod tests {
     }
 
     #[test]
-    fn headless_light_table_obsidian_agents_and_slash_commands() {
-        let env = Env { system_dark: false, scale: 2.0 };
+    fn headless_obsidian_ide_workbench_rail_mcp_and_views() {
+        let env = Env { system_dark: true, scale: 2.0 };
         let mut rt = Runtime::new(AppState::new(true), view::view, (1440.0, 900.0), env);
         rt.frame(0.0);
 
-        assert_eq!(rt.state.stage_mode, StageMode::Spread);
-        assert!(!rt.state.dark_mode, "Launches in Light Table mode");
-        assert!(!rt.state.inspector_open, "Source drawer starts hidden so 90% is open canvas");
-        assert!(rt.state.pages.len() >= 3, "Academic paper starts as a 3-page spread");
+        assert_eq!(rt.state.workspace_view, WorkspaceView::EditorCanvas);
+        assert_eq!(rt.state.active_rail, RailSection::Documents);
+        assert!(rt.state.pages.len() >= 2, "Whitepaper renders multi-page live preview");
 
-        // 1. Toggle Obsidian Dark Glass via Top-Right Corner Pill
-        let (dx, dy) = rt.find("btn-theme-mode").expect("btn-theme-mode visible");
-        rt.pointer_down(dx, dy);
-        rt.pointer_up(dx, dy);
+        // 1. Click MCP / AI on left rail
+        let (mx, my) = rt.find("rail-mcp").expect("rail-mcp visible");
+        rt.pointer_down(mx, my);
+        rt.pointer_up(mx, my);
         rt.frame(0.1);
-        assert!(rt.state.dark_mode, "Switched to Obsidian Dark Glass");
+        assert_eq!(rt.state.active_rail, RailSection::McpAi);
 
-        // 2. Open and close MCP & AI Agents Popover via UI click
-        let (ax, ay) = rt.find("btn-agents").expect("btn-agents visible");
-        rt.pointer_down(ax, ay);
-        rt.pointer_up(ax, ay);
-        rt.frame(0.2);
-        assert_eq!(rt.state.popover, Some(ActivePopover::Agents));
-        // Dismiss popover by clicking backdrop corner
-        rt.pointer_down(10.0, 10.0);
-        rt.pointer_up(10.0, 10.0);
-        rt.frame(0.3);
-        assert_eq!(rt.state.popover, None);
-
-        // 3. Open 14-Template Visual Gallery Modal via Top-Left Corner Pill
-        let (tx, ty) = rt.find("btn-templates").expect("btn-templates visible");
+        // 2. Click Templates on left rail
+        let (tx, ty) = rt.find("rail-templates").expect("rail-templates visible");
         rt.pointer_down(tx, ty);
         rt.pointer_up(tx, ty);
-        rt.frame(0.4);
-        assert_eq!(rt.state.modal, Some(ActiveModal::Templates));
+        rt.frame(0.2);
+        assert_eq!(rt.state.active_rail, RailSection::Templates);
 
-        // 4. Close modal via close button and toggle Floating Glass Source Drawer via `>_`
-        let (cx, cy) = rt.find("tpl-gallery-close").expect("tpl-gallery-close visible");
-        rt.pointer_down(cx, cy);
-        rt.pointer_up(cx, cy);
-        rt.frame(0.5);
-        assert_eq!(rt.state.modal, None);
-
-        let (sx, sy) = rt.find("btn-toggle-source").expect("btn-toggle-source visible");
+        // 3. Click Math/SVG on left rail and insert /math
+        let (sx, sy) = rt.find("rail-math").expect("rail-math visible");
         rt.pointer_down(sx, sy);
         rt.pointer_up(sx, sy);
+        rt.frame(0.3);
+        assert_eq!(rt.state.active_rail, RailSection::MathSvg);
+
+        // 4. Switch top bar to Review mode and History mode
+        let (rx, ry) = rt.find("seg-review").expect("seg-review visible");
+        rt.pointer_down(rx, ry);
+        rt.pointer_up(rx, ry);
+        rt.frame(0.4);
+        assert_eq!(rt.state.workspace_view, WorkspaceView::Review);
+
+        let (hx, hy) = rt.find("seg-history").expect("seg-history visible");
+        rt.pointer_down(hx, hy);
+        rt.pointer_up(hx, hy);
+        rt.frame(0.5);
+        assert_eq!(rt.state.workspace_view, WorkspaceView::History);
+
+        // 5. Return to Editor + Canvas and open Inline AI bar
+        let (ex, ey) = rt.find("seg-editor-canvas").expect("seg-editor-canvas visible");
+        rt.pointer_down(ex, ey);
+        rt.pointer_up(ex, ey);
         rt.frame(0.6);
-        assert!(rt.state.inspector_open, "Floating Glass Source Drawer opened at ({sx}, {sy})");
+        assert_eq!(rt.state.workspace_view, WorkspaceView::EditorCanvas);
 
-        // 5. Click `/ Insert` to open Slash Menu and click `/page` item to add a page
-        let (ix, iy) = rt.find("btn-slash-menu").expect("btn-slash-menu visible");
-        rt.pointer_down(ix, iy);
-        rt.pointer_up(ix, iy);
-        rt.frame(0.7);
-        assert_eq!(rt.state.popover, Some(ActivePopover::SlashMenu));
-
-        let prev_pages = rt.state.pages.len();
-        rt.state.insert_slash_snippet("/page");
-        assert!(rt.state.pages.len() > prev_pages, "Inserting /page adds a page to spread");
-
-        // 6. Test keyboard shortcut Cmd+K opens Command Palette
+        // 6. Test Cmd+K opens Command Palette
         let ev = KeyEvent { key: Key::Command('k'), mods: Mods::default() };
         assert!(desktop::on_key(&mut rt.state, &ev, &mut rune::Tx::default()));
         assert_eq!(rt.state.modal, Some(ActiveModal::CommandPalette));

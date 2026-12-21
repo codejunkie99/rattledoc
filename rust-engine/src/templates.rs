@@ -583,36 +583,46 @@ Headless Chrome | 1,151.55 | 142.31 | 1.0×
         content: r##"---
 mode: report
 page: a4
-theme: ocean
-title: Zero-Browser Document Infrastructure at Global Scale
-subtitle: Architecture Whitepaper for High-Throughput SaaS & AI Agent Teams
-author: RattleDoc Engineering Group
+theme: slate
+title: Architecture Whitepaper
+subtitle: Spatial Document Systems & Zero-Browser Infrastructure v2.7
+author: Systems Architecture Group
 date: December 2026
-footer: Zero-Browser Document Infrastructure · Page {page} of {pages}
+footer: Architecture Whitepaper · Spatial Document Systems · Page {page} of {pages}
 ---
 
 :::cover
-badge: TECHNICAL WHITEPAPER · 2026 EDITION
-title: Zero-Browser Document Infrastructure at Global Scale
-subtitle: Replacing Fleet-Scale Headless Chromium with a 4 MB Verified Binary
-meta: RattleDoc Engineering Group · Global Enterprise Edition · December 2026
+badge: ARCHITECTURE WHITEPAPER · v2.7
+title: Architecture Whitepaper
+subtitle: Spatial Document Systems & Zero-Browser Infrastructure at Global Scale
+meta: Systems Architecture Group · Verified Engine · December 2026
 :::
 
-:::toc
-:::
-
-# 1. Executive Summary
+# 1. Executive Architecture Overview
 
 Document rendering is the hidden bottleneck in modern SaaS and AI agent architectures. Teams routinely run fleets of 2 GB container images with headless Chromium solely to print reports, contracts, statements, and pitch decks.[^1]
 
 :::kpi
-Render Latency | 3.5 ms | -99.7% vs Chrome | up
-Memory Footprint | 4.3 MB | 33× leaner | up
-Throughput | 7,787/s | Batch mode | up
-Binary Size | 4.0 MB | Zero deps | neutral
+Latency | 3.4 ms | -99.7% vs Chrome | up
+Throughput | 7.8k/s | Batch mode | up
+Memory | 4.3 MB | 33× leaner | up
+Integrity | Signed | PDF/A-3b + AnTT | neutral
 :::
 
-# 2. System Architecture
+:::chart bar
+title: Engine Throughput & Cold-Start Efficiency (Speedup vs Chrome)
+unit: ×
+RattleDoc MCP | 332 | #2563EB
+RattleDoc CLI | 177 | #0EA5E9
+Typst 0.15 | 6 | #64748B
+WeasyPrint | 1 | #94A3B8
+:::
+
+# 2. System Architecture & Formats
+
+## 2.1 Universal Input Pipeline
+
+RattleDoc accepts **Markdown (`.md`)**, **HTML+CSS (`--html`)**, **Structured JSON** (`invoice`, `statement`, `report`), and declarative **`.rdoc`** — all converging into one deterministic fixed-point layout engine.
 
 :::svg
 width: 440
@@ -632,10 +642,6 @@ caption: Single-binary zero-browser rendering pipeline (Input -> Layout -> Signe
   <circle cx="390" cy="54" r="14" fill="#38BDF8"/>
 </svg>
 :::
-
-## 2.1 Universal Input Formats
-
-RattleDoc accepts **Markdown (`.md`)**, **HTML+CSS (`--html`)**, **Structured JSON** (`invoice`, `statement`, `report`), and declarative **`.rdoc`** — all converging into the same deterministic layout engine.
 
 ## 2.2 Cryptographic & Archival Guarantees
 

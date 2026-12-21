@@ -2,7 +2,7 @@
 
 use rune::{FileDialogOptions, Key, KeyEvent, MenuItem, Shortcut, Tx};
 
-use crate::state::{ActiveModal, ActivePopover, AppState, EditorMode, StageMode};
+use crate::state::{ActiveModal, AppState};
 
 fn with_accel(item: MenuItem<AppState>, accel: &str) -> MenuItem<AppState> {
     match accel.parse::<Shortcut>() {
@@ -252,12 +252,14 @@ pub fn native_menu_items() -> Vec<MenuItem<AppState>> {
         .id("edit-copy-rdoc")
         .menu("Edit"),
         with_accel(
-            MenuItem::new("Toggle Inspector", |s: &mut AppState, _| {
-                s.inspector_open = !s.inspector_open;
+            MenuItem::new("Toggle Inline AI Writer", |s: &mut AppState, _| {
+                s.workspace_view = crate::state::WorkspaceView::EditorCanvas;
+                s.active_rail = crate::state::RailSection::Documents;
+                s.ai_bar_open = !s.ai_bar_open;
             })
-            .id("view-inspector")
+            .id("view-inline-ai")
             .menu("View"),
-            "mod+\\",
+            "mod+j",
         ),
         with_accel(
             MenuItem::new("Command Palette…", |s: &mut AppState, _| {
@@ -271,28 +273,27 @@ pub fn native_menu_items() -> Vec<MenuItem<AppState>> {
             "mod+k",
         ),
         MenuItem::separator().menu("View"),
-        MenuItem::new("Visual Editor", |s: &mut AppState, _| s.set_editor_mode(EditorMode::Visual))
-            .id("view-visual")
-            .menu("View"),
-        MenuItem::new("Code Editor", |s: &mut AppState, _| s.set_editor_mode(EditorMode::Code))
-            .id("view-code")
-            .menu("View"),
+        MenuItem::new("Editor + Canvas", |s: &mut AppState, _| {
+            s.workspace_view = crate::state::WorkspaceView::EditorCanvas;
+        })
+        .id("view-editor-canvas")
+        .menu("View"),
+        MenuItem::new("Full Canvas Review", |s: &mut AppState, _| {
+            s.workspace_view = crate::state::WorkspaceView::Review;
+        })
+        .id("view-review")
+        .menu("View"),
+        MenuItem::new("Revision History", |s: &mut AppState, _| {
+            s.workspace_view = crate::state::WorkspaceView::History;
+        })
+        .id("view-history")
+        .menu("View"),
         MenuItem::separator().menu("View"),
-        MenuItem::new("Light Table Spread", |s: &mut AppState, _| s.stage_mode = StageMode::Spread)
-            .id("view-spread")
-            .menu("View"),
-        MenuItem::new("Focus Single Page", |s: &mut AppState, _| s.stage_mode = StageMode::Focus)
-            .id("view-focus")
-            .menu("View"),
-        with_accel(
-            MenuItem::new("Toggle Obsidian Dark Glass", |s: &mut AppState, _| s.toggle_dark_mode())
-                .id("view-dark-mode")
-                .menu("View"),
-            "mod+shift+d",
-        ),
-        MenuItem::new("MCP & AI Agents…", |s: &mut AppState, _| s.toggle_popover(ActivePopover::Agents))
-            .id("view-agents")
-            .menu("View"),
+        MenuItem::new("MCP API & AI Agents", |s: &mut AppState, _| {
+            s.select_rail(crate::state::RailSection::McpAi);
+        })
+        .id("view-agents")
+        .menu("View"),
         MenuItem::new("Present Fullscreen", |s: &mut AppState, _| {
             s.popover = None;
             s.modal = Some(ActiveModal::Present);
@@ -331,8 +332,8 @@ pub fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
             s.popover = None;
             return true;
         }
-        if s.inspector_open {
-            s.inspector_open = false;
+        if s.ai_bar_open {
+            s.ai_bar_open = false;
             return true;
         }
         return false;
@@ -372,12 +373,18 @@ pub fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
             }
             return true;
         }
-        Key::Command('d') if ev.mods.shift => {
-            s.toggle_dark_mode();
+        Key::Command('j') => {
+            s.workspace_view = crate::state::WorkspaceView::EditorCanvas;
+            s.active_rail = crate::state::RailSection::Documents;
+            s.ai_bar_open = !s.ai_bar_open;
             return true;
         }
         Key::Command('\\') => {
-            s.inspector_open = !s.inspector_open;
+            s.workspace_view = if s.workspace_view == crate::state::WorkspaceView::Review {
+                crate::state::WorkspaceView::EditorCanvas
+            } else {
+                crate::state::WorkspaceView::Review
+            };
             return true;
         }
         Key::Command('z') if ev.mods.shift => {
@@ -414,10 +421,6 @@ pub fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
         }
         Key::Command('0') => {
             s.zoom_reset();
-            return true;
-        }
-        Key::Text(ref t) if t == "/" && !tx.text_focused() && s.modal.is_none() => {
-            s.popover = Some(ActivePopover::SlashMenu);
             return true;
         }
         Key::Left if !tx.text_focused() && s.modal.is_none() => {

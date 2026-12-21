@@ -1,6 +1,6 @@
 [package]
 name = "rattledoc"
-version = "2.6.0"
+version = "2.7.0"
 edition = "2021"
 description = "Zero-Chrome HarfBuzz OpenType PDF, PDF/A-3b Factur-X/ZUGFeRD, AES-128 Encryption, PAdES Digital Signing, HTML/CSS, SVG, Merge, REST & MCP engine"
 license = "Apache-2.0"

@@ -68,18 +68,31 @@ pub enum InspectorScope {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum WorkspaceView {
+    EditorCanvas,
+    Review,
+    History,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum RailSection {
+    Documents,
+    Outline,
+    Templates,
+    MathSvg,
+    LockSign,
+    McpAi,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum ActivePopover {
     Style,
-    Security,
-    Agents,
     Export,
     Saved,
-    SlashMenu,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum ActiveModal {
-    Templates,
     CommandPalette,
     Present,
     Proofs,
@@ -113,7 +126,6 @@ pub struct AppState {
     pub prompt_edit: TextEdit,
     pub password_edit: TextEdit,
     pub block_edits: HashMap<String, TextEdit>,
-    #[allow(dead_code)]
     pub fallback_edit: TextEdit,
     pub file_path: Option<PathBuf>,
     pub dirty: bool,
@@ -134,6 +146,7 @@ pub struct AppState {
     pub active_page: usize,
     pub render_ms: f64,
     pub pdf_ms: f64,
+    pub pdf_size_kb: f64,
 
     // Native icon & image cache
     pub image_cache: Option<ImageCache>,
@@ -148,22 +161,22 @@ pub struct AppState {
     pub agent_slot: SharedAgentSlot,
     pub live_mcp_watch: bool,
     pub last_mcp_mtime: Option<SystemTime>,
+    pub ai_bar_open: bool,
 
-    // UI chrome & Light-Table / Obsidian Dark Glass panels
-    pub dark_mode: bool,
+    // Obsidian IDE Workbench navigation
+    pub workspace_view: WorkspaceView,
+    pub active_rail: RailSection,
     pub editor_mode: EditorMode,
     pub stage_mode: StageMode,
-    pub inspector_open: bool, // Floating Liquid Glass Source Drawer (default false = 90% open Light Table!)
-    #[allow(dead_code)]
+    pub inspector_open: bool,
     pub inspector_scope: InspectorScope,
-    pub zoom_pct: u16, // 0 = Fit, otherwise 75..=200
+    pub zoom_pct: u16, // 0 = Fit (100%), otherwise 75..=200
     pub popover: Option<ActivePopover>,
     pub modal: Option<ActiveModal>,
     pub template_category: String,
 
     // Command palette
     pub palette_query: TextEdit,
-    #[allow(dead_code)]
     pub palette_selected: usize,
 
     // Saved local library & Sonner toasts
@@ -175,7 +188,9 @@ pub struct AppState {
 
 impl AppState {
     pub fn new(headless: bool) -> Self {
-        let initial = find_template("academic-paper").unwrap_or(&TEMPLATES[0]);
+        let initial = find_template("whitepaper")
+            .or_else(|| find_template("academic-paper"))
+            .unwrap_or(&TEMPLATES[0]);
         let initial_mtime = if headless {
             None
         } else {
@@ -207,6 +222,7 @@ impl AppState {
             active_page: 0,
             render_ms: 0.0,
             pdf_ms: 0.0,
+            pdf_size_kb: 0.0,
             image_cache: None,
             app_icon: None,
             waker: None,
@@ -217,12 +233,14 @@ impl AppState {
             agent_slot: Arc::new(Mutex::new(None)),
             live_mcp_watch: true,
             last_mcp_mtime: initial_mtime,
-            dark_mode: false,
+            ai_bar_open: false,
+            workspace_view: WorkspaceView::EditorCanvas,
+            active_rail: RailSection::Documents,
             editor_mode: EditorMode::Code,
-            stage_mode: StageMode::Spread,
-            inspector_open: false,
+            stage_mode: StageMode::Focus,
+            inspector_open: true,
             inspector_scope: InspectorScope::ThisPage,
-            zoom_pct: 0, // Fit
+            zoom_pct: 0,
             popover: None,
             modal: None,
             template_category: "All".to_string(),
@@ -296,7 +314,8 @@ impl AppState {
                     );
                 }
                 Err(err) => {
-                    self.popover = Some(ActivePopover::Agents);
+                    self.workspace_view = WorkspaceView::EditorCanvas;
+                    self.active_rail = RailSection::McpAi;
                     self.push_toast("AI Agent Needs Setup", Some(err), None);
                 }
             }
@@ -333,14 +352,100 @@ impl AppState {
         changed
     }
 
-    pub fn toggle_dark_mode(&mut self) {
-        self.dark_mode = !self.dark_mode;
-        let lbl = if self.dark_mode {
-            "Obsidian Dark Glass"
+    pub fn select_rail(&mut self, rail: RailSection) {
+        self.popover = None;
+        self.workspace_view = WorkspaceView::EditorCanvas;
+        if self.active_rail == rail && rail != RailSection::Documents {
+            self.active_rail = RailSection::Documents;
         } else {
-            "Light Table"
+            self.active_rail = rail;
+        }
+    }
+
+    pub fn document_filename(&self) -> String {
+        if let Some(ref p) = self.file_path {
+            if let Some(name) = p.file_name().and_then(|s| s.to_str()) {
+                return name.to_string();
+            }
+        }
+        let ext = match self.source_format {
+            SourceFormat::Markdown => "md",
+            SourceFormat::Html => "html",
+            SourceFormat::Rdoc => "md",
         };
-        self.push_toast(format!("Switched to {lbl}"), None, None);
+        let t = self.title_edit.text.trim();
+        let base = if t.is_empty() {
+            "Architecture Whitepaper".to_string()
+        } else {
+            let mut out = String::new();
+            for word in t.split_whitespace() {
+                if !out.is_empty() && out.len() + 1 + word.len() > 26 {
+                    break;
+                }
+                if !out.is_empty() {
+                    out.push(' ');
+                }
+                out.push_str(word);
+            }
+            if out.is_empty() {
+                t.chars().take(24).collect()
+            } else {
+                out
+            }
+        };
+        if base.ends_with(".md") || base.ends_with(".html") || base.ends_with(".rdoc") {
+            base
+        } else {
+            format!("{base}.{ext}")
+        }
+    }
+
+    pub fn page_format_label(&self) -> String {
+        let pg = self
+            .brand
+            .page
+            .as_deref()
+            .or_else(|| self.doc.fm.get("page").map(|v| v.as_str()))
+            .unwrap_or("a4");
+        match pg.to_ascii_lowercase().as_str() {
+            "16x9" => "16:9 Landscape".to_string(),
+            "letter" => "US Letter".to_string(),
+            "a4-landscape" => "A4 Landscape".to_string(),
+            _ => "A4 Portrait".to_string(),
+        }
+    }
+
+    pub fn document_outline(&self) -> Vec<(u8, String, usize)> {
+        let mut items = Vec::new();
+        let mut in_code = false;
+        for (idx, line) in self.code_edit.text.lines().enumerate() {
+            let t = line.trim();
+            if t.starts_with("```") {
+                in_code = !in_code;
+                continue;
+            }
+            if in_code {
+                continue;
+            }
+            if let Some(h) = t.strip_prefix("### ") {
+                items.push((3, h.trim().to_string(), idx + 1));
+            } else if let Some(h) = t.strip_prefix("## ") {
+                items.push((2, h.trim().to_string(), idx + 1));
+            } else if let Some(h) = t.strip_prefix("# ") {
+                items.push((1, h.trim().to_string(), idx + 1));
+            } else if t.starts_with(":::cover") {
+                items.push((1, "Cover Block".to_string(), idx + 1));
+            } else if t.starts_with(":::kpi") {
+                items.push((2, "KPI Metrics".to_string(), idx + 1));
+            } else if t.starts_with(":::chart") {
+                items.push((2, "Vector Chart".to_string(), idx + 1));
+            } else if t.starts_with(":::svg") {
+                items.push((2, "Vector SVG Diagram".to_string(), idx + 1));
+            } else if t.starts_with("$$") || t.starts_with(":::math") {
+                items.push((2, "LaTeX Equation".to_string(), idx + 1));
+            }
+        }
+        items
     }
 
     pub fn set_agent_provider(&mut self, provider: AgentProvider) {
@@ -364,10 +469,11 @@ impl AppState {
         }
         let raw = self.prompt_edit.text.trim().to_string();
         if raw.is_empty() {
-            self.popover = Some(ActivePopover::Agents);
+            self.workspace_view = WorkspaceView::EditorCanvas;
+            self.active_rail = RailSection::McpAi;
             self.push_toast(
-                "Type a prompt or connect MCP",
-                Some("e.g. \"Write a 3-page Series A architecture memo\"".into()),
+                "Enter an AI prompt or connect MCP",
+                Some("e.g. \"Write a 3-page Series A architecture whitepaper\"".into()),
                 None,
             );
             return;
@@ -698,6 +804,8 @@ impl AppState {
         self.active_page = 0;
         self.popover = None;
         self.modal = None;
+        self.active_rail = RailSection::Documents;
+        self.workspace_view = WorkspaceView::EditorCanvas;
         self.restore_raw(t.content);
         self.undo_stack = vec![t.content.to_string()];
         self.redo_stack.clear();
@@ -841,7 +949,8 @@ impl AppState {
             "/callout" | "callout" => "\n:::callout info\ntitle: Key Insight\nDeterministic fixed-point layout guarantees identical page breaks across macOS, Linux, and Windows.\n:::\n",
             "/qr" | "qr" => "\n:::qr\ndata: https://github.com/codejunkie99/rattledoc\nsize: 84\nalign: right\ncaption: Scan to open\n:::\n",
             "/signature" | "/sig" | "signature" => "\n:::signature\nAlex Rivera | Principal Architect | 2026-12-21\nElena Vance | VP Engineering | 2026-12-21\n:::\n",
-            "/page" | "/slide" | "page" => "\n===\n\n# New Page\n\nStart writing here or type `/math`, `/code`, `/chart`, `/table`.\n",
+            "/svg" | "svg" => "\n:::svg\nwidth: 440\nheight: 110\ncaption: Vector Architecture Diagram\n<svg viewBox=\"0 0 440 110\" xmlns=\"http://www.w3.org/2000/svg\">\n  <rect x=\"10\" y=\"24\" width=\"110\" height=\"60\" rx=\"10\" fill=\"#EFF6FF\" stroke=\"#2563EB\" stroke-width=\"1.5\"/>\n  <rect x=\"164\" y=\"24\" width=\"112\" height=\"60\" rx=\"10\" fill=\"#F0FDF4\" stroke=\"#16A34A\" stroke-width=\"1.5\"/>\n  <rect x=\"320\" y=\"24\" width=\"110\" height=\"60\" rx=\"10\" fill=\"#FAF5FF\" stroke=\"#7C3AED\" stroke-width=\"1.5\"/>\n  <line x1=\"120\" y1=\"54\" x2=\"164\" y2=\"54\" stroke=\"#64748B\" stroke-width=\"1.5\"/>\n  <line x1=\"276\" y1=\"54\" x2=\"320\" y2=\"54\" stroke=\"#64748B\" stroke-width=\"1.5\"/>\n</svg>\n:::\n",
+            "/page" | "/slide" | "page" => "\n===\n\n# New Page\n\nStart writing here or insert blocks from Math/SVG.\n",
             _ => {
                 self.push_toast(format!("Unknown command {cmd}"), Some("Try /math, /code, /toc, /chart, /kpi, /table, /qr, /sig, /page".into()), None);
                 return;
@@ -944,9 +1053,10 @@ impl AppState {
 
     pub fn rerender(&mut self) {
         let effective = self.effective_rdoc();
-        // Measure real vector PDF engine latency alongside Retina canvas preview
-        let (_pdf, pdf_ms) = render_pdf_native(&effective, &self.brand);
+        // Measure real vector PDF engine latency & exact output KB alongside Retina canvas preview
+        let (pdf, pdf_ms) = render_pdf_native(&effective, &self.brand);
         self.pdf_ms = pdf_ms;
+        self.pdf_size_kb = (pdf.len() as f64) / 1024.0;
         let (rendered, ms) = render_pages_rgba(&effective, &self.brand);
         self.render_ms = ms;
         let count = rendered.len();
